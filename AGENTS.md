@@ -26,7 +26,7 @@ Vacation-planner/
 ```
 
 Утверждённый стек технологий:
-- **`backend/`**: Python 3.12+, FastAPI, асинхронный SQLAlchemy, PostgreSQL / SQLite, `uv`, `ruff`, `pytest`.
+- **`backend/`**: Python 3.12+, FastAPI, асинхронный SQLAlchemy, PostgreSQL (`asyncpg`), `uv`, `ruff`, `pytest`.
 - **`web/`**: Vite, React, TypeScript, Tailwind CSS, `eslint`, `vitest`.
 - **Корень**: `Makefile` с единой командой `make check` для запуска линтеров и тестов `backend/` и `web/`.
 
