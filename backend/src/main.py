@@ -1,11 +1,33 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from src.config import settings
+from src.db import engine
+from src.routers.health import router as health_router
 
-app = FastAPI(title=settings.app_name, debug=settings.debug)
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """Освобождение пула подключений БД при остановке приложения."""
+    yield
+    await engine.dispose()
 
 
-@app.get("/health", tags=["system"])
-async def healthcheck() -> dict[str, str]:
-    """Проверка доступности сервиса."""
-    return {"status": "ok"}
+app = FastAPI(
+    title=settings.app_name,
+    debug=settings.debug,
+    lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(health_router)

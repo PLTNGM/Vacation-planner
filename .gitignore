@@ -44,6 +44,12 @@ pnpm-debug.log*
 .vite/
 .next/
 out/
+coverage/
+*.tsbuildinfo
+.eslintcache
+
+# Local AI tool configs
+.gemini/
 
 # Environment variables
 .env

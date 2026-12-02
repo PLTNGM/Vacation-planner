@@ -7,6 +7,7 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "alembic",
     "asyncpg",
     "fastapi",
     "greenlet",
@@ -21,6 +22,7 @@ package = false
 [dependency-groups]
 dev = [
     "httpx",
+    "mypy",
     "pytest",
     "pytest-asyncio",
     "ruff",
@@ -36,6 +38,12 @@ fixable = ["ALL"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["src"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+mypy_path = "."
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

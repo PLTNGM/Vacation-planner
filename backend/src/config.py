@@ -7,6 +7,7 @@ class Settings(BaseSettings):
     app_name: str = "Vacation-planner"
     debug: bool = False
     database_url: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/vacation_planner"
+    cors_origins: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
 
     model_config = SettingsConfigDict(
         env_file=".env",

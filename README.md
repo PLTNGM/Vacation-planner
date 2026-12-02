@@ -58,10 +58,14 @@
 
 ```text
 Vacation-planner/
-├── backend/       # Серверная часть (API, доменная логика, работа с БД)
-├── web/           # Клиентский веб-интерфейс (в планах — инициализация фронтенда)
-├── Makefile       # Единые команды запуска и проверки (make check)
-├── AGENTS.md      # Технический паспорт и правила для ИИ-агентов
+├── backend/            # Серверная часть (API, доменная логика, работа с БД)
+│   ├── alembic/        # Миграции БД (async)
+│   ├── src/            # Код приложения (config.py, db.py, main.py, routers/, schemas/)
+│   └── tests/          # Тесты (pytest)
+├── web/                # Клиентский веб-интерфейс (в планах — инициализация фронтенда)
+├── docker-compose.yml  # Локальный контейнер PostgreSQL (db)
+├── Makefile            # Единые команды запуска и проверки (make check, up, down, migrate)
+├── AGENTS.md           # Технический паспорт и правила для ИИ-агентов
 ├── .gitignore
 └── README.md
 ```
@@ -70,19 +74,35 @@ Vacation-planner/
 
 ## Стек технологий
 
-- **Backend (`backend/`):** Python 3.12+, FastAPI, асинхронный SQLAlchemy (PostgreSQL, `asyncpg`), Pydantic Settings, `uv`, `ruff`, `pytest`.
-- **Frontend (`web/`):** Vite, React, TypeScript, Tailwind CSS, `eslint`, `vitest` *(в планах на следующем этапе)*.
+- **Backend (`backend/`):** Python 3.12+, FastAPI, асинхронный SQLAlchemy (`asyncpg`), Alembic, PostgreSQL 16, Pydantic Settings, `uv`, `ruff`, `mypy`, `pytest`.
+- **Frontend (`web/`):** Vite, React, TypeScript (`.tsx`), Tailwind CSS, `eslint`, `vitest` *(в планах на следующем этапе)*.
 
 ## Запуск
 
-Установка зависимостей и запуск backend (из корня репозитория):
+1. Поднять PostgreSQL и установить зависимости backend:
 
 ```bash
-cd backend && uv sync
+make up
+cd backend && cp .env.example .env && uv sync
+```
+
+2. Применить миграции и запустить backend (из корня репозитория):
+
+```bash
+make migrate
 make backend-dev
 ```
 
-После запуска сервис доступен по адресу `http://localhost:8000` (проверка состояния: `GET /health`, документация Swagger: `/docs`).
+После запуска сервис доступен по адресу `http://localhost:8000`:
+- `GET /health` — проверка доступности сервиса;
+- `GET /health/db` — проверка соединения с PostgreSQL (`SELECT 1`);
+- `GET /docs` — интерактивная документация Swagger / OpenAPI (`/openapi.json`).
+
+Остановить контейнеры:
+
+```bash
+make down
+```
 
 ## Тесты и линтеры
 
@@ -95,6 +115,6 @@ make check
 Отдельные команды для backend:
 
 ```bash
-make backend-lint   # ruff check и ruff format --check
-make backend-test   # pytest (включая smoke-тест /health)
+make backend-lint   # ruff check, ruff format --check и mypy src tests
+make backend-test   # pytest (включая smoke-тесты /health и /health/db)
 ```
