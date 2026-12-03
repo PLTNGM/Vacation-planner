@@ -3,7 +3,7 @@ name = "vacation-planner-backend"
 version = "0.1.0"
 description = "Backend for Vacation-planner"
 authors = [
-    { name = "Платоха", email = "platongimp96@gmail.com" },
+    { name = "Платон", email = "platongimp96@gmail.com" },
 ]
 requires-python = ">=3.12"
 dependencies = [
