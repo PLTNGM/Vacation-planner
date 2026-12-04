@@ -18,6 +18,9 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from src.db import Base
 
+MIN_YEAR = 1900
+MAX_YEAR = 2100
+
 
 class DayType(StrEnum):
     """Доменный тип дня-исключения производственного календаря."""
@@ -39,7 +42,7 @@ class CalendarYear(Base):
     """Метаданные ревизии производственного календаря за календарный год."""
 
     __tablename__ = "calendar_years"
-    __table_args__ = (CheckConstraint("year BETWEEN 1900 AND 2100", name="ck_calendar_years_year_range"),)
+    __table_args__ = (CheckConstraint(f"year BETWEEN {MIN_YEAR} AND {MAX_YEAR}", name="ck_calendar_years_year_range"),)
 
     year: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
     xml_date: Mapped[date | None] = mapped_column(Date, nullable=True)
