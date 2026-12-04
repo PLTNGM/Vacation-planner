@@ -59,6 +59,25 @@ class CalendarDayResponse(BaseModel):
     updated_at: datetime
 
 
+class CalendarDayCreate(BaseModel):
+    """Схема ручного создания дня-исключения производственного календаря."""
+
+    day_date: date
+    day_type: DayTypeLiteral
+    holiday_id: int | None = None
+    transferred_from: date | None = None
+    note: str | None = Field(default=None, max_length=255)
+
+
+class CalendarDayUpdate(BaseModel):
+    """Схема частичного обновления дня-исключения производственного календаря."""
+
+    day_type: DayTypeLiteral | None = None
+    holiday_id: int | None = None
+    transferred_from: date | None = None
+    note: str | None = Field(default=None, max_length=255)
+
+
 class CalendarResponse(BaseModel):
     """Схема ответа чтения производственного календаря."""
 
