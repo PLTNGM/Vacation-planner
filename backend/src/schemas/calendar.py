@@ -1,10 +1,8 @@
 from datetime import date, datetime
-from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-DayTypeLiteral = Literal["holiday", "day_off", "shortened", "working_day"]
-DaySourceLiteral = Literal["xml_import", "manual"]
+from src.models.calendar import DaySource, DayType
 
 
 class _HolidayInput(BaseModel):
@@ -50,10 +48,10 @@ class CalendarDayResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     day_date: date
-    day_type: DayTypeLiteral
+    day_type: DayType
     holiday: HolidayResponse | None
     transferred_from: date | None
-    source: DaySourceLiteral
+    source: DaySource
     note: str | None
     created_at: datetime
     updated_at: datetime
@@ -63,7 +61,7 @@ class CalendarDayCreate(BaseModel):
     """Схема ручного создания дня-исключения производственного календаря."""
 
     day_date: date
-    day_type: DayTypeLiteral
+    day_type: DayType
     holiday_id: int | None = None
     transferred_from: date | None = None
     note: str | None = Field(default=None, max_length=255)
@@ -72,7 +70,7 @@ class CalendarDayCreate(BaseModel):
 class CalendarDayUpdate(BaseModel):
     """Схема частичного обновления дня-исключения производственного календаря."""
 
-    day_type: DayTypeLiteral | None = None
+    day_type: DayType | None = None
     holiday_id: int | None = None
     transferred_from: date | None = None
     note: str | None = Field(default=None, max_length=255)

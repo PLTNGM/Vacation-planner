@@ -122,6 +122,73 @@ async def test_import_validates_expected_year_and_accepts_date_formats(client: A
     assert body["xml_date"] == "2026-09-30"
 
 
+async def test_import_accepts_expected_year_and_overwrite_manual_in_multipart_form(client: AsyncClient) -> None:
+    """Параметры expected_year и overwrite_manual принимаются в multipart form-data и конфликты query+form дают 422."""
+    xml_v1 = b'<calendar year="2027" country="ru"/>'
+    first = await client.post(
+        "/api/v1/calendar/import",
+        data={"expected_year": "2027"},
+        files={"file": ("v1.xml", xml_v1, "application/xml")},
+    )
+    assert first.status_code == 200
+    assert first.json()["year"] == 2027
+
+    # Несовпадающий expected_year в form-data -> 422
+    form_mismatch = await client.post(
+        "/api/v1/calendar/import",
+        data={"expected_year": "2026"},
+        files={"file": ("v1.xml", xml_v1, "application/xml")},
+    )
+    assert form_mismatch.status_code == 422
+
+    # Создаём ручной день, который должен быть перезаписан при overwrite_manual=true в form-data
+    manual_res = await client.post(
+        "/api/v1/calendar/days",
+        json={"day_date": "2027-03-01", "day_type": "day_off"},
+    )
+    assert manual_res.status_code == 201
+
+    xml_v2 = b'<calendar year="2027" country="ru"><days><day d="03.01" t="2"/></days></calendar>'
+    form_overwrite = await client.post(
+        "/api/v1/calendar/import",
+        data={"overwrite_manual": "true", "expected_year": "2027"},
+        files={"file": ("v2.xml", xml_v2, "application/xml")},
+    )
+    assert form_overwrite.status_code == 200
+    overwrite_body = form_overwrite.json()
+    assert overwrite_body["overwrite_manual"] is True
+    assert overwrite_body["updated"] == 1
+    assert overwrite_body["skipped_manual"] == 0
+
+    # Конфликт query и form для expected_year -> 422
+    year_conflict = await client.post(
+        "/api/v1/calendar/import",
+        params={"expected_year": 2027},
+        data={"expected_year": "2028"},
+        files={"file": ("v2.xml", xml_v2, "application/xml")},
+    )
+    assert year_conflict.status_code == 422
+
+    # Конфликт query и form для overwrite_manual -> 422
+    overwrite_conflict = await client.post(
+        "/api/v1/calendar/import",
+        params={"overwrite_manual": False},
+        data={"overwrite_manual": "true"},
+        files={"file": ("v2.xml", xml_v2, "application/xml")},
+    )
+    assert overwrite_conflict.status_code == 422
+
+    # Совпадающие значения в query и form разрешены -> 200
+    matching_both = await client.post(
+        "/api/v1/calendar/import",
+        params={"overwrite_manual": True, "expected_year": 2027},
+        data={"overwrite_manual": "true", "expected_year": "2027"},
+        files={"file": ("v2.xml", xml_v2, "application/xml")},
+    )
+    assert matching_both.status_code == 200
+    assert matching_both.json()["overwrite_manual"] is True
+
+
 async def test_import_collects_multiple_root_attribute_errors_in_single_pass(client: AsyncClient) -> None:
     """Несколько ошибок в атрибутах корневого <calendar> возвращаются за один вызов."""
     payload = b'<calendar year="1899" country="by" date="invalid-date"/>'
@@ -186,6 +253,37 @@ async def test_import_accepts_feb_29_in_leap_year_and_rejects_in_non_leap_year(c
     )
     assert non_leap_resp.status_code == 422
     assert tuple(non_leap_resp.json()["detail"][0]["loc"]) == ("body", "file", "days", 0, "@d")
+
+
+@pytest.mark.parametrize(
+    ("day_attrs", "expected_attr"),
+    [
+        ('d="1.5" t="2"', "@d"),
+        ('d="1.05" t="2"', "@d"),
+        ('d="01.5" t="2"', "@d"),
+        ('d="05.08" t="1" f="1.5"', "@f"),
+        ('d="05.08" t="1" f="5.9"', "@f"),
+    ],
+)
+async def test_import_rejects_non_two_digit_month_day_format_with_422(
+    client: AsyncClient,
+    day_attrs: str,
+    expected_attr: str,
+) -> None:
+    """Форматы дат d и f без ровно двух цифр месяца и дня (например, '1.5') отклоняются с 422."""
+    payload = (
+        f'<?xml version="1.0" encoding="UTF-8"?><calendar year="2027" country="ru"><days><day {day_attrs}/></days></calendar>'
+    ).encode()
+
+    response = await client.post(
+        "/api/v1/calendar/import",
+        files={"file": ("bad_mm_dd.xml", payload, "application/xml")},
+    )
+
+    assert response.status_code == 422
+    detail = response.json()["detail"]
+    assert len(detail) == 1
+    assert tuple(detail[0]["loc"]) == ("body", "file", "days", 0, expected_attr)
 
 
 async def test_import_collects_all_errors_across_root_holidays_and_days_in_single_pass(

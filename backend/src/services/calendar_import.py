@@ -9,12 +9,13 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.models.calendar import CalendarDay, CalendarYear, DaySource, DayType, Holiday
+from src.models.calendar import MAX_YEAR, MIN_YEAR, CalendarDay, CalendarYear, DaySource, DayType, Holiday
 from src.schemas.calendar import CalendarImportResponse
+from src.schemas.errors import ValidationErrorItem, validation_error_item
 
 _XML_DATE_RE = re.compile(r"\d{4}(?:\.\d{2}\.\d{2}|-\d{2}-\d{2})")
 _YEAR_RE = re.compile(r"-?\d+")
-_MONTH_DAY_RE = re.compile(r"\d{1,2}\.\d{1,2}")
+_MONTH_DAY_RE = re.compile(r"\d{2}\.\d{2}")
 _NON_HOLIDAY_DAY_TYPE: dict[str, DayType] = {
     "2": DayType.SHORTENED,
     "3": DayType.WORKING_DAY,
@@ -29,9 +30,9 @@ class XmlValidationIssue:
     msg: str
     error_type: str = "value_error"
 
-    def to_dict(self) -> dict[str, object]:
+    def to_dict(self) -> ValidationErrorItem:
         """Преобразует ошибку в элемент стандартного ответа FastAPI detail."""
-        return {"loc": list(self.loc), "msg": self.msg, "type": self.error_type}
+        return validation_error_item(self.loc, self.msg, self.error_type)
 
 
 class CalendarXmlError(ValueError):
@@ -110,11 +111,11 @@ def _parse_root_attributes(
             )
         else:
             parsed_year = int(normalized_year)
-            if not 1900 <= parsed_year <= 2100:
+            if not MIN_YEAR <= parsed_year <= MAX_YEAR:
                 issues.append(
                     XmlValidationIssue(
                         loc=("body", "file", "calendar", "@year"),
-                        msg="Год должен находиться в диапазоне 1900..2100",
+                        msg=f"Год должен находиться в диапазоне {MIN_YEAR}..{MAX_YEAR}",
                     )
                 )
             else:

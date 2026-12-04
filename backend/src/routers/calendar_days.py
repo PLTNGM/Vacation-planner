@@ -10,13 +10,9 @@ from sqlalchemy.orm import selectinload
 from src.db import get_db
 from src.models.calendar import CalendarDay, DaySource, DayType, Holiday
 from src.schemas.calendar import CalendarDayCreate, CalendarDayResponse, CalendarDayUpdate
+from src.schemas.errors import ValidationErrorItem, validation_error_item
 
 router = APIRouter(prefix="/api/v1/calendar/days", tags=["calendar"])
-
-
-def _validation_error(field: str, msg: str) -> dict[str, object]:
-    """Формирует элемент ошибки валидации в стандартном формате FastAPI 422."""
-    return {"loc": ["body", field], "msg": msg, "type": "value_error"}
 
 
 async def _validate_day_state(
@@ -28,26 +24,31 @@ async def _validate_day_state(
     transferred_from: date | None,
 ) -> None:
     """Проверяет доменные инварианты исключения календаря и существование holiday_id."""
-    errors: list[dict[str, object]] = []
+    errors: list[ValidationErrorItem] = []
     weekday = day_date.weekday()
 
     if day_type is DayType.DAY_OFF and weekday >= 5:
-        errors.append(_validation_error("day_type", "Тип day_off запрещён для субботы и воскресенья"))
+        errors.append(validation_error_item(("body", "day_type"), "Тип day_off запрещён для субботы и воскресенья"))
     if day_type is DayType.WORKING_DAY and weekday < 5:
-        errors.append(_validation_error("day_type", "Тип working_day запрещён для понедельника–пятницы"))
+        errors.append(validation_error_item(("body", "day_type"), "Тип working_day запрещён для понедельника–пятницы"))
 
     if day_type is DayType.HOLIDAY and holiday_id is None:
-        errors.append(_validation_error("holiday_id", "Для типа holiday необходимо указать holiday_id"))
+        errors.append(validation_error_item(("body", "holiday_id"), "Для типа holiday необходимо указать holiday_id"))
     if day_type is not DayType.HOLIDAY and holiday_id is not None:
-        errors.append(_validation_error("holiday_id", "Поле holiday_id допустимо только для типа holiday"))
+        errors.append(validation_error_item(("body", "holiday_id"), "Поле holiday_id допустимо только для типа holiday"))
 
     if transferred_from is not None and transferred_from == day_date:
-        errors.append(_validation_error("transferred_from", "Дата переноса transferred_from не может совпадать с day_date"))
+        errors.append(
+            validation_error_item(
+                ("body", "transferred_from"),
+                "Дата переноса transferred_from не может совпадать с day_date",
+            )
+        )
 
     if holiday_id is not None and day_type is DayType.HOLIDAY:
         holiday = await db.get(Holiday, holiday_id)
         if holiday is None:
-            errors.append(_validation_error("holiday_id", f"Праздник с id={holiday_id} не найден"))
+            errors.append(validation_error_item(("body", "holiday_id"), f"Праздник с id={holiday_id} не найден"))
 
     if errors:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=errors)
@@ -86,17 +87,16 @@ async def create_calendar_day(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> CalendarDayResponse:
     """Создаёт день-исключение производственного календаря вручную."""
-    day_type = DayType(payload.day_type)
     await _validate_day_state(
         db,
         day_date=payload.day_date,
-        day_type=day_type,
+        day_type=payload.day_type,
         holiday_id=payload.holiday_id,
         transferred_from=payload.transferred_from,
     )
     day = CalendarDay(
         day_date=payload.day_date,
-        day_type=day_type,
+        day_type=payload.day_type,
         holiday_id=payload.holiday_id,
         transferred_from=payload.transferred_from,
         source=DaySource.MANUAL,
@@ -131,10 +131,10 @@ async def update_calendar_day(
     if "day_type" in fields and payload.day_type is None:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=[_validation_error("day_type", "Поле day_type не может быть null")],
+            detail=[validation_error_item(("body", "day_type"), "Поле day_type не может быть null")],
         )
 
-    new_day_type = DayType(payload.day_type) if payload.day_type is not None else day.day_type
+    new_day_type = payload.day_type if payload.day_type is not None else day.day_type
     if "holiday_id" in fields:
         new_holiday_id = payload.holiday_id
     elif day.day_type is DayType.HOLIDAY and new_day_type is not DayType.HOLIDAY:
