@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from xml.etree.ElementTree import Element, ParseError
@@ -11,9 +12,34 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.models.calendar import CalendarDay, CalendarYear, DaySource, DayType, Holiday
 from src.schemas.calendar import CalendarImportResponse
 
+_XML_DATE_RE = re.compile(r"\d{4}(?:\.\d{2}\.\d{2}|-\d{2}-\d{2})")
+_YEAR_RE = re.compile(r"-?\d+")
+_MONTH_DAY_RE = re.compile(r"\d{1,2}\.\d{1,2}")
+_NON_HOLIDAY_DAY_TYPE: dict[str, DayType] = {
+    "2": DayType.SHORTENED,
+    "3": DayType.WORKING_DAY,
+}
+
+
+@dataclass(frozen=True)
+class XmlValidationIssue:
+    """Единичная ошибка структуры или содержимого XML при импорте календаря."""
+
+    loc: tuple[str | int, ...]
+    msg: str
+    error_type: str = "value_error"
+
+    def to_dict(self) -> dict[str, object]:
+        """Преобразует ошибку в элемент стандартного ответа FastAPI detail."""
+        return {"loc": list(self.loc), "msg": self.msg, "type": self.error_type}
+
 
 class CalendarXmlError(ValueError):
-    """Ошибка разбора или структуры XML производственного календаря."""
+    """Ошибка разбора или валидации XML производственного календаря."""
+
+    def __init__(self, issues: list[XmlValidationIssue]) -> None:
+        self.issues = issues
+        super().__init__("; ".join(issue.msg for issue in issues))
 
 
 @dataclass(frozen=True)
@@ -38,34 +64,121 @@ class ParsedCalendarXml:
     days: list[ParsedCalendarDay]
 
 
-def _parse_xml_date(raw_date: str | None) -> date | None:
+def _parse_xml_date(raw_date: str | None, issues: list[XmlValidationIssue]) -> date | None:
     """Парсит атрибут date из корня XML (формат YYYY.MM.DD или YYYY-MM-DD)."""
-    if raw_date is None or not raw_date.strip():
+    if raw_date is None:
         return None
     normalized = raw_date.strip()
-    for fmt in ("%Y.%m.%d", "%Y-%m-%d"):
-        try:
-            return datetime.strptime(normalized, fmt).date()
-        except ValueError:
-            continue
-    raise CalendarXmlError(f"Некорректный формат атрибута date: {raw_date!r}")
+    if _XML_DATE_RE.fullmatch(normalized):
+        for fmt in ("%Y.%m.%d", "%Y-%m-%d"):
+            try:
+                return datetime.strptime(normalized, fmt).date()
+            except ValueError:
+                continue
+    issues.append(
+        XmlValidationIssue(
+            loc=("body", "file", "calendar", "@date"),
+            msg=f"Некорректный формат атрибута date: {raw_date!r} (ожидается YYYY.MM.DD или YYYY-MM-DD)",
+        )
+    )
+    return None
 
 
-def _parse_month_day(year: int, raw_value: str) -> date:
-    """Парсит дату вида MM.DD в контексте указанного года."""
-    parts = raw_value.strip().split(".")
-    if len(parts) != 2:
-        raise CalendarXmlError(f"Некорректный формат даты MM.DD: {raw_value!r}")
+def _parse_root_attributes(
+    root: Element,
+    expected_year: int | None,
+    issues: list[XmlValidationIssue],
+) -> tuple[int | None, date | None, str | None, str | None]:
+    """Валидирует и извлекает атрибуты корневого элемента <calendar>."""
+    year: int | None = None
+    raw_year = root.attrib.get("year")
+    if raw_year is None or not raw_year.strip():
+        issues.append(
+            XmlValidationIssue(
+                loc=("body", "file", "calendar", "@year"),
+                msg="Отсутствует обязательный атрибут year в <calendar>",
+            )
+        )
+    else:
+        normalized_year = raw_year.strip()
+        if not _YEAR_RE.fullmatch(normalized_year):
+            issues.append(
+                XmlValidationIssue(
+                    loc=("body", "file", "calendar", "@year"),
+                    msg=f"Некорректный год: {raw_year!r}",
+                )
+            )
+        else:
+            parsed_year = int(normalized_year)
+            if not 1900 <= parsed_year <= 2100:
+                issues.append(
+                    XmlValidationIssue(
+                        loc=("body", "file", "calendar", "@year"),
+                        msg="Год должен находиться в диапазоне 1900..2100",
+                    )
+                )
+            else:
+                year = parsed_year
+                if expected_year is not None and year != expected_year:
+                    issues.append(
+                        XmlValidationIssue(
+                            loc=("body", "file", "calendar", "@year"),
+                            msg=f"Год в XML ({year}) не совпадает с ожидаемым expected_year ({expected_year})",
+                        )
+                    )
+
+    xml_date = _parse_xml_date(root.attrib.get("date"), issues)
+
+    raw_lang = root.attrib.get("lang")
+    lang = raw_lang.strip() if raw_lang is not None else None
+    if lang is not None and len(lang) > 10:
+        issues.append(
+            XmlValidationIssue(
+                loc=("body", "file", "calendar", "@lang"),
+                msg="Атрибут lang не должен превышать 10 символов",
+            )
+        )
+
+    raw_country = root.attrib.get("country")
+    country: str | None = None
+    if raw_country is not None:
+        country = raw_country.strip().lower()
+        if country != "ru":
+            issues.append(
+                XmlValidationIssue(
+                    loc=("body", "file", "calendar", "@country"),
+                    msg=f"Недопустимая страна {raw_country!r}: поддерживается только country='ru'",
+                )
+            )
+
+    return year, xml_date, lang, country
+
+
+def _parse_month_day(
+    year: int,
+    raw_value: str | None,
+    *,
+    loc: tuple[str | int, ...],
+    issues: list[XmlValidationIssue],
+) -> date | None:
+    """Парсит дату вида MM.DD в контексте указанного года и фиксирует ошибку при нарушении."""
+    if raw_value is None or not raw_value.strip():
+        issues.append(XmlValidationIssue(loc=loc, msg="Отсутствует или пустая дата формата MM.DD"))
+        return None
+    normalized = raw_value.strip()
+    if not _MONTH_DAY_RE.fullmatch(normalized):
+        issues.append(XmlValidationIssue(loc=loc, msg=f"Некорректный формат даты MM.DD: {raw_value!r}"))
+        return None
+    month_str, day_str = normalized.split(".")
     try:
-        month = int(parts[0])
-        day = int(parts[1])
-        return date(year, month, day)
-    except ValueError as exc:
-        raise CalendarXmlError(f"Несуществующая дата {raw_value!r} для {year} года") from exc
+        return date(year, int(month_str), int(day_str))
+    except ValueError:
+        issues.append(XmlValidationIssue(loc=loc, msg=f"Несуществующая дата {raw_value!r} для {year} года"))
+        return None
 
 
-def _parse_holidays_section(root: Element) -> tuple[dict[str, str], list[str]]:
-    """Извлекает справочник праздников из секции <holidays>."""
+def _parse_holidays_section(root: Element, issues: list[XmlValidationIssue]) -> tuple[dict[str, str], list[str]]:
+    """Извлекает и валидирует справочник праздников из секции <holidays>."""
     holidays_by_id: dict[str, str] = {}
     unique_titles: dict[str, str] = {}
 
@@ -73,103 +186,179 @@ def _parse_holidays_section(root: Element) -> tuple[dict[str, str], list[str]]:
     if holidays_el is None:
         return holidays_by_id, []
 
-    for item in holidays_el.findall("holiday"):
+    for idx, item in enumerate(holidays_el.findall("holiday")):
         local_id = (item.attrib.get("id") or "").strip()
         title = (item.attrib.get("title") or "").strip()
-        if not local_id or not title:
-            raise CalendarXmlError("Элемент <holiday> должен содержать непустые атрибуты id и title")
-        holidays_by_id[local_id] = title
-        unique_titles.setdefault(title.lower(), title)
+
+        if not local_id:
+            issues.append(
+                XmlValidationIssue(
+                    loc=("body", "file", "holidays", idx, "@id"),
+                    msg="Атрибут id в <holiday> должен быть непустым",
+                )
+            )
+        elif local_id in holidays_by_id:
+            issues.append(
+                XmlValidationIssue(
+                    loc=("body", "file", "holidays", idx, "@id"),
+                    msg=f"Дублирующийся id праздника в файле: {local_id!r}",
+                )
+            )
+
+        if not title:
+            issues.append(
+                XmlValidationIssue(
+                    loc=("body", "file", "holidays", idx, "@title"),
+                    msg="Атрибут title в <holiday> должен быть непустым",
+                )
+            )
+        elif len(title) > 255:
+            issues.append(
+                XmlValidationIssue(
+                    loc=("body", "file", "holidays", idx, "@title"),
+                    msg="Название праздника title не должно превышать 255 символов",
+                )
+            )
+        else:
+            lower_title = title.lower()
+            if lower_title in unique_titles:
+                issues.append(
+                    XmlValidationIssue(
+                        loc=("body", "file", "holidays", idx, "@title"),
+                        msg=f"Дублирующееся название праздника в файле (без учёта регистра): {title!r}",
+                    )
+                )
+            else:
+                unique_titles[lower_title] = title
+
+        if local_id and title:
+            holidays_by_id.setdefault(local_id, title)
 
     return holidays_by_id, list(unique_titles.values())
 
 
-def _map_day_element(year: int, item: Element, holidays_by_id: dict[str, str]) -> ParsedCalendarDay:
-    """Преобразует XML-элемент <day> в доменную запись исключения."""
-    raw_d = item.attrib.get("d")
-    if not raw_d:
-        raise CalendarXmlError("Отсутствует обязательный атрибут d в <day>")
-    day_date = _parse_month_day(year, raw_d)
-
-    raw_t = item.attrib.get("t")
-    raw_h = item.attrib.get("h")
-    raw_f = item.attrib.get("f")
-
-    transferred_from = _parse_month_day(year, raw_f) if raw_f else None
-    if transferred_from == day_date:
-        raise CalendarXmlError(f"Дата переноса f не может совпадать с d ({raw_d})")
-
-    if raw_t == "1":
-        if raw_h is not None:
-            holiday_title = holidays_by_id.get(raw_h.strip())
-            if holiday_title is None:
-                raise CalendarXmlError(f"Ссылка на неизвестный праздник h={raw_h!r}")
-            return ParsedCalendarDay(
-                day_date=day_date,
-                day_type=DayType.HOLIDAY,
-                holiday_title=holiday_title,
-                transferred_from=transferred_from,
-            )
-        return ParsedCalendarDay(
-            day_date=day_date,
-            day_type=DayType.DAY_OFF,
-            holiday_title=None,
-            transferred_from=transferred_from,
-        )
-    if raw_t == "2":
-        if raw_h is not None:
-            raise CalendarXmlError("Атрибут h допускается только при t='1'")
-        return ParsedCalendarDay(
-            day_date=day_date,
-            day_type=DayType.SHORTENED,
-            holiday_title=None,
-            transferred_from=transferred_from,
-        )
-    if raw_t == "3":
-        if raw_h is not None:
-            raise CalendarXmlError("Атрибут h допускается только при t='1'")
-        return ParsedCalendarDay(
-            day_date=day_date,
-            day_type=DayType.WORKING_DAY,
-            holiday_title=None,
-            transferred_from=transferred_from,
-        )
-
-    raise CalendarXmlError(f"Некорректный тип дня t={raw_t!r}")
-
-
-def parse_calendar_xml(xml_bytes: bytes) -> ParsedCalendarXml:
-    """Безопасно парсит XML формата xmlcalendar.ru через defusedxml."""
-    try:
-        root = DefusedET.fromstring(xml_bytes)
-    except (DefusedXmlException, ParseError) as exc:
-        raise CalendarXmlError(f"Ошибка разбора XML: {exc}") from exc
-
-    if root.tag != "calendar":
-        raise CalendarXmlError("Корневой элемент должен называться <calendar>")
-
-    raw_year = root.attrib.get("year")
-    if raw_year is None:
-        raise CalendarXmlError("Отсутствует обязательный атрибут year в <calendar>")
-    try:
-        year = int(raw_year)
-    except ValueError as exc:
-        raise CalendarXmlError(f"Некорректный год: {raw_year!r}") from exc
-    if not 1900 <= year <= 2100:
-        raise CalendarXmlError("Год должен находиться в диапазоне 1900..2100")
-
-    xml_date = _parse_xml_date(root.attrib.get("date"))
-    lang = root.attrib.get("lang")
-    raw_country = root.attrib.get("country")
-    country = raw_country.strip().lower() if raw_country is not None else None
-
-    holidays_by_id, holiday_titles = _parse_holidays_section(root)
+def _parse_days_section(
+    root: Element,
+    validation_year: int,
+    holidays_by_id: dict[str, str],
+    issues: list[XmlValidationIssue],
+) -> list[ParsedCalendarDay]:
+    """Валидирует секцию <days> за один проход и возвращает распарсенные дни-исключения."""
+    days_el = root.find("days")
+    if days_el is None:
+        return []
 
     days: list[ParsedCalendarDay] = []
-    days_el = root.find("days")
-    if days_el is not None:
-        for item in days_el.findall("day"):
-            days.append(_map_day_element(year, item, holidays_by_id))
+    seen_dates: set[date] = set()
+
+    for idx, item in enumerate(days_el.findall("day")):
+        day_date = _parse_month_day(
+            validation_year,
+            item.attrib.get("d"),
+            loc=("body", "file", "days", idx, "@d"),
+            issues=issues,
+        )
+        if day_date is not None:
+            if day_date in seen_dates:
+                issues.append(
+                    XmlValidationIssue(
+                        loc=("body", "file", "days", idx, "@d"),
+                        msg=f"Дублирующаяся дата дня в файле: {item.attrib.get('d')!r}",
+                    )
+                )
+            else:
+                seen_dates.add(day_date)
+
+        raw_t = item.attrib.get("t")
+        normalized_t = raw_t.strip() if raw_t is not None else None
+        if normalized_t not in {"1", "2", "3"}:
+            issues.append(
+                XmlValidationIssue(
+                    loc=("body", "file", "days", idx, "@t"),
+                    msg=f"Некорректный тип дня t={raw_t!r} (допустимы '1', '2', '3')",
+                )
+            )
+
+        has_h = "h" in item.attrib
+        raw_h = item.attrib.get("h")
+        holiday_title: str | None = None
+        if has_h:
+            normalized_h = (raw_h or "").strip()
+            if normalized_t in {"2", "3"}:
+                issues.append(
+                    XmlValidationIssue(
+                        loc=("body", "file", "days", idx, "@h"),
+                        msg="Атрибут h допускается только при t='1'",
+                    )
+                )
+            else:
+                holiday_title = holidays_by_id.get(normalized_h) if normalized_h else None
+                if holiday_title is None:
+                    issues.append(
+                        XmlValidationIssue(
+                            loc=("body", "file", "days", idx, "@h"),
+                            msg=f"Ссылка на неизвестный праздник h={raw_h!r}",
+                        )
+                    )
+
+        transferred_from: date | None = None
+        if "f" in item.attrib:
+            transferred_from = _parse_month_day(
+                validation_year,
+                item.attrib.get("f"),
+                loc=("body", "file", "days", idx, "@f"),
+                issues=issues,
+            )
+            if transferred_from is not None and day_date is not None and transferred_from == day_date:
+                issues.append(
+                    XmlValidationIssue(
+                        loc=("body", "file", "days", idx, "@f"),
+                        msg=f"Дата переноса f не может совпадать с d ({item.attrib.get('d')!r})",
+                    )
+                )
+
+        if day_date is not None and normalized_t in {"1", "2", "3"}:
+            if normalized_t == "1":
+                day_type = DayType.HOLIDAY if has_h else DayType.DAY_OFF
+            else:
+                day_type = _NON_HOLIDAY_DAY_TYPE[normalized_t]
+            days.append(
+                ParsedCalendarDay(
+                    day_date=day_date,
+                    day_type=day_type,
+                    holiday_title=holiday_title if day_type == DayType.HOLIDAY else None,
+                    transferred_from=transferred_from,
+                )
+            )
+
+    return days
+
+
+def parse_calendar_xml(xml_bytes: bytes, *, expected_year: int | None = None) -> ParsedCalendarXml:
+    """Безопасно парсит и валидирует XML формата xmlcalendar.ru за один проход через defusedxml."""
+    try:
+        root = DefusedET.fromstring(
+            xml_bytes,
+            forbid_dtd=True,
+            forbid_entities=True,
+            forbid_external=True,
+        )
+    except (DefusedXmlException, ParseError, UnicodeDecodeError) as exc:
+        raise CalendarXmlError(
+            [XmlValidationIssue(loc=("body", "file"), msg=f"Ошибка разбора XML: {exc}", error_type="xml_parse_error")]
+        ) from exc
+
+    if root.tag != "calendar":
+        raise CalendarXmlError([XmlValidationIssue(loc=("body", "file"), msg="Корневой элемент должен называться <calendar>")])
+
+    issues: list[XmlValidationIssue] = []
+    year, xml_date, lang, country = _parse_root_attributes(root, expected_year, issues)
+    holidays_by_id, holiday_titles = _parse_holidays_section(root, issues)
+    validation_year = year if year is not None else 2024
+    days = _parse_days_section(root, validation_year, holidays_by_id, issues)
+
+    if issues or year is None:
+        raise CalendarXmlError(issues)
 
     return ParsedCalendarXml(
         year=year,
@@ -200,15 +389,13 @@ async def _upsert_holidays(db: AsyncSession, titles: list[str]) -> dict[str, int
     return holiday_ids
 
 
-async def import_calendar_xml(
+async def _persist_calendar_import(
     db: AsyncSession,
-    xml_bytes: bytes,
+    parsed: ParsedCalendarXml,
     *,
-    overwrite_manual: bool = False,
+    overwrite_manual: bool,
 ) -> CalendarImportResponse:
-    """Импортирует производственный календарь за год в единой транзакции БД."""
-    parsed = parse_calendar_xml(xml_bytes)
-
+    """Выполняет транзакционное сохранение распарсенного календаря в БД."""
     year_stmt = (
         pg_insert(CalendarYear)
         .values(
@@ -296,3 +483,19 @@ async def import_calendar_xml(
         skipped_manual=len(skipped_manual_dates),
         skipped_manual_dates=sorted(skipped_manual_dates),
     )
+
+
+async def import_calendar_xml(
+    db: AsyncSession,
+    xml_bytes: bytes,
+    *,
+    overwrite_manual: bool = False,
+    expected_year: int | None = None,
+) -> CalendarImportResponse:
+    """Импортирует производственный календарь за год в единой транзакции БД."""
+    parsed = parse_calendar_xml(xml_bytes, expected_year=expected_year)
+    try:
+        return await _persist_calendar_import(db, parsed, overwrite_manual=overwrite_manual)
+    except Exception:
+        await db.rollback()
+        raise

@@ -13,21 +13,34 @@ from src.services.calendar_import import CalendarXmlError, import_calendar_xml
 
 router = APIRouter(prefix="/api/v1/calendar", tags=["calendar"])
 
+MAX_IMPORT_FILE_SIZE_BYTES = 1_048_576
+
 
 @router.post("/import", response_model=CalendarImportResponse)
 async def import_calendar(
     file: Annotated[UploadFile, File(...)],
     db: Annotated[AsyncSession, Depends(get_db)],
     overwrite_manual: bool = False,
+    expected_year: Annotated[int | None, Query(ge=1900, le=2100)] = None,
 ) -> CalendarImportResponse:
     """Импортирует производственный календарь за год из XML-файла формата xmlcalendar.ru."""
-    xml_bytes = await file.read()
+    xml_bytes = await file.read(MAX_IMPORT_FILE_SIZE_BYTES + 1)
+    if len(xml_bytes) > MAX_IMPORT_FILE_SIZE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="Размер загружаемого XML-файла превышает допустимый лимит 1 МБ",
+        )
     try:
-        return await import_calendar_xml(db, xml_bytes, overwrite_manual=overwrite_manual)
+        return await import_calendar_xml(
+            db,
+            xml_bytes,
+            overwrite_manual=overwrite_manual,
+            expected_year=expected_year,
+        )
     except CalendarXmlError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=[{"loc": ["body", "file"], "msg": str(exc), "type": "value_error"}],
+            detail=[issue.to_dict() for issue in exc.issues],
         ) from exc
 
 
