@@ -20,7 +20,7 @@ MAX_IMPORT_FILE_SIZE_BYTES = 1_048_576
 async def import_calendar(
     file: Annotated[UploadFile, File(...)],
     db: Annotated[AsyncSession, Depends(get_db)],
-    overwrite_manual: bool = False,
+    overwrite_manual: Annotated[bool, Query()] = False,
     expected_year: Annotated[int | None, Query(ge=1900, le=2100)] = None,
 ) -> CalendarImportResponse:
     """Импортирует производственный календарь за год из XML-файла формата xmlcalendar.ru."""
