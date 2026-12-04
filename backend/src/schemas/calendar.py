@@ -1,10 +1,26 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 DayTypeLiteral = Literal["holiday", "day_off", "shortened", "working_day"]
 DaySourceLiteral = Literal["xml_import", "manual"]
+
+
+class _HolidayInput(BaseModel):
+    """Общая схема валидации названия праздника."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    title: str = Field(min_length=1, max_length=255)
+
+
+class HolidayCreate(_HolidayInput):
+    """Схема создания праздника в справочнике."""
+
+
+class HolidayUpdate(_HolidayInput):
+    """Схема переименования праздника в справочнике."""
 
 
 class HolidayResponse(BaseModel):
