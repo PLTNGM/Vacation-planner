@@ -9,9 +9,11 @@ requires-python = ">=3.12"
 dependencies = [
     "alembic",
     "asyncpg",
+    "defusedxml>=0.7.1",
     "fastapi",
     "greenlet",
     "pydantic-settings",
+    "python-multipart>=0.0.34",
     "sqlalchemy",
     "uvicorn[standard]",
 ]
@@ -26,6 +28,7 @@ dev = [
     "pytest",
     "pytest-asyncio",
     "ruff",
+    "types-defusedxml>=0.7.0.20260504",
 ]
 
 [tool.ruff]
