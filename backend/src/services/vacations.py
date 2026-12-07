@@ -1,0 +1,66 @@
+from collections.abc import Sequence
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.models.calendar import CalendarDay, CalendarYear, DayType
+from src.schemas.vacations import (
+    VacationCalculateResponse,
+    VacationPeriodInput,
+    VacationPeriodResult,
+    VacationTotals,
+)
+
+
+async def calculate_vacations(
+    db: AsyncSession,
+    periods: Sequence[VacationPeriodInput],
+) -> VacationCalculateResponse:
+    """Рассчитывает списываемые дни отпуска и определяет неподтверждённые годы."""
+    min_date = min(period.start_date for period in periods)
+    max_date = max(period.end_date for period in periods)
+    touched_years = {year for period in periods for year in range(period.start_date.year, period.end_date.year + 1)}
+
+    year_rows = await db.execute(select(CalendarYear.year).where(CalendarYear.year.in_(touched_years)))
+    verified_years = set(year_rows.scalars().all())
+    unverified_years = sorted(touched_years - verified_years)
+
+    holiday_rows = await db.execute(
+        select(CalendarDay.day_date).where(
+            CalendarDay.day_date.between(min_date, max_date),
+            CalendarDay.day_type == DayType.HOLIDAY,
+        )
+    )
+    holiday_dates = set(holiday_rows.scalars().all())
+
+    results: list[VacationPeriodResult] = []
+    total_calendar_days = 0
+    total_vacation_days = 0
+    total_excluded_holidays = 0
+
+    for period in periods:
+        calendar_days = (period.end_date - period.start_date).days + 1
+        excluded_holidays = sum(1 for day in holiday_dates if period.start_date <= day <= period.end_date)
+        vacation_days = calendar_days - excluded_holidays
+        results.append(
+            VacationPeriodResult(
+                start_date=period.start_date,
+                end_date=period.end_date,
+                calendar_days=calendar_days,
+                vacation_days=vacation_days,
+                excluded_holidays=excluded_holidays,
+            )
+        )
+        total_calendar_days += calendar_days
+        total_vacation_days += vacation_days
+        total_excluded_holidays += excluded_holidays
+
+    return VacationCalculateResponse(
+        periods=results,
+        total=VacationTotals(
+            calendar_days=total_calendar_days,
+            vacation_days=total_vacation_days,
+            excluded_holidays=total_excluded_holidays,
+        ),
+        unverified_years=unverified_years,
+    )
