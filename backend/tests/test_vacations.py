@@ -1,3 +1,5 @@
+from datetime import date, timedelta
+
 from httpx import AsyncClient
 
 
@@ -258,3 +260,318 @@ async def test_calculate_openapi_tag_and_single_day_periods(client: AsyncClient)
     )
     assert work_day_res.status_code == 200
     assert work_day_res.json()["total"] == {"calendar_days": 1, "vacation_days": 1, "excluded_holidays": 0}
+
+
+async def test_calculate_rejects_overlapping_and_duplicate_periods_with_422(client: AsyncClient) -> None:
+    """Пересекающиеся и дублирующиеся периоды отклоняются со статусом 422 в стандартном формате."""
+    invalid_cases = [
+        # Полный дубликат (включая однодневный)
+        [
+            {"start_date": "2027-07-01", "end_date": "2027-07-05"},
+            {"start_date": "2027-07-01", "end_date": "2027-07-05"},
+        ],
+        [
+            {"start_date": "2027-07-01", "end_date": "2027-07-01"},
+            {"start_date": "2027-07-01", "end_date": "2027-07-01"},
+        ],
+        # Частичное пересечение
+        [
+            {"start_date": "2027-07-01", "end_date": "2027-07-10"},
+            {"start_date": "2027-07-05", "end_date": "2027-07-15"},
+        ],
+        # Касание по одной общей дате (в прямом и обратном порядке)
+        [
+            {"start_date": "2027-07-01", "end_date": "2027-07-05"},
+            {"start_date": "2027-07-05", "end_date": "2027-07-10"},
+        ],
+        [
+            {"start_date": "2027-07-05", "end_date": "2027-07-10"},
+            {"start_date": "2027-07-01", "end_date": "2027-07-05"},
+        ],
+        # Вложенный период
+        [
+            {"start_date": "2027-07-01", "end_date": "2027-07-20"},
+            {"start_date": "2027-07-05", "end_date": "2027-07-10"},
+        ],
+        # Пересечение при неупорядоченном списке
+        [
+            {"start_date": "2027-08-01", "end_date": "2027-08-05"},
+            {"start_date": "2027-07-01", "end_date": "2027-07-10"},
+            {"start_date": "2027-07-08", "end_date": "2027-07-12"},
+        ],
+    ]
+
+    for periods in invalid_cases:
+        response = await client.post("/api/v1/vacations/calculate", json={"periods": periods})
+        assert response.status_code == 422
+        detail = response.json()["detail"]
+        assert isinstance(detail, list) and detail
+        assert detail[0]["loc"][:2] == ["body", "periods"]
+        assert isinstance(detail[0]["msg"], str) and detail[0]["msg"]
+        assert isinstance(detail[0]["type"], str) and detail[0]["type"]
+
+
+async def test_calculate_enforces_max_50_periods_limit(client: AsyncClient) -> None:
+    """Допускается до 50 периодов включительно; 51 период отклоняется со статусом 422."""
+    base_day = date(2027, 1, 1)
+    fifty_periods = [
+        {
+            "start_date": (base_day + timedelta(days=i * 2)).isoformat(),
+            "end_date": (base_day + timedelta(days=i * 2)).isoformat(),
+        }
+        for i in range(50)
+    ]
+
+    ok_res = await client.post("/api/v1/vacations/calculate", json={"periods": fifty_periods})
+    assert ok_res.status_code == 200
+    assert len(ok_res.json()["periods"]) == 50
+    assert ok_res.json()["total"] == {"calendar_days": 50, "vacation_days": 50, "excluded_holidays": 0}
+
+    fifty_one_periods = [
+        *fifty_periods,
+        {
+            "start_date": (base_day + timedelta(days=50 * 2)).isoformat(),
+            "end_date": (base_day + timedelta(days=50 * 2)).isoformat(),
+        },
+    ]
+    too_many_res = await client.post("/api/v1/vacations/calculate", json={"periods": fifty_one_periods})
+    assert too_many_res.status_code == 422
+    detail = too_many_res.json()["detail"]
+    assert any(item["loc"][:2] == ["body", "periods"] for item in detail)
+
+
+async def test_calculate_enforces_max_3660_total_calendar_days_limit(client: AsyncClient) -> None:
+    """Суммарная длительность до 3660 календарных дней разрешена; свыше 3660 отклоняется с 422."""
+    # 2020-01-01 .. 2030-01-07 = 3653 (2020..2029) + 7 (янв 2030) = 3660 календарных дней
+    single_ok = await client.post(
+        "/api/v1/vacations/calculate",
+        json={"periods": [{"start_date": "2020-01-01", "end_date": "2030-01-07"}]},
+    )
+    assert single_ok.status_code == 200
+    assert single_ok.json()["total"] == {
+        "calendar_days": 3660,
+        "vacation_days": 3660,
+        "excluded_holidays": 0,
+    }
+
+    single_too_long = await client.post(
+        "/api/v1/vacations/calculate",
+        json={"periods": [{"start_date": "2020-01-01", "end_date": "2030-01-08"}]},
+    )
+    assert single_too_long.status_code == 422
+    assert any(item["loc"][:2] == ["body", "periods"] for item in single_too_long.json()["detail"])
+
+    multi_ok = await client.post(
+        "/api/v1/vacations/calculate",
+        json={
+            "periods": [
+                {"start_date": "2020-01-01", "end_date": "2024-12-31"},
+                {"start_date": "2025-01-01", "end_date": "2030-01-07"},
+            ]
+        },
+    )
+    assert multi_ok.status_code == 200
+    assert multi_ok.json()["total"]["calendar_days"] == 3660
+
+    multi_too_long = await client.post(
+        "/api/v1/vacations/calculate",
+        json={
+            "periods": [
+                {"start_date": "2020-01-01", "end_date": "2024-12-31"},
+                {"start_date": "2025-01-01", "end_date": "2030-01-07"},
+                {"start_date": "2030-01-08", "end_date": "2030-01-08"},
+            ]
+        },
+    )
+    assert multi_too_long.status_code == 422
+    assert any(item["loc"][:2] == ["body", "periods"] for item in multi_too_long.json()["detail"])
+
+
+async def test_calculate_preserves_unsorted_input_order_and_computes_accurate_totals(client: AsyncClient) -> None:
+    """Порядок периодов в ответе соответствует порядку запроса, а total корректно суммирует показатели."""
+    xml_2027 = """<?xml version="1.0" encoding="UTF-8"?>
+<calendar year="2027" lang="ru" date="2026.09.30" country="ru">
+    <holidays>
+        <holiday id="1" title="Праздник Весны и Труда"/>
+        <holiday id="2" title="День Победы"/>
+        <holiday id="3" title="День России"/>
+    </holidays>
+    <days>
+        <day d="05.01" t="1" h="1"/>
+        <day d="05.09" t="1" h="2"/>
+        <day d="06.12" t="1" h="3"/>
+    </days>
+</calendar>""".encode()
+    assert (
+        await client.post("/api/v1/calendar/import", files={"file": ("2027.xml", xml_2027, "application/xml")})
+    ).status_code == 200
+
+    holiday = (await client.post("/api/v1/calendar/holidays", json={"title": "Новый год"})).json()
+    assert (
+        await client.post(
+            "/api/v1/calendar/days",
+            json={"day_date": "2028-01-01", "day_type": "holiday", "holiday_id": holiday["id"]},
+        )
+    ).status_code == 201
+
+    response = await client.post(
+        "/api/v1/vacations/calculate",
+        json={
+            "periods": [
+                {"start_date": "2028-01-01", "end_date": "2028-01-07"},
+                {"start_date": "2027-05-01", "end_date": "2027-05-14"},
+                {"start_date": "2027-06-10", "end_date": "2027-06-16"},
+            ]
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "periods": [
+            {
+                "start_date": "2028-01-01",
+                "end_date": "2028-01-07",
+                "calendar_days": 7,
+                "vacation_days": 6,
+                "excluded_holidays": 1,
+            },
+            {
+                "start_date": "2027-05-01",
+                "end_date": "2027-05-14",
+                "calendar_days": 14,
+                "vacation_days": 12,
+                "excluded_holidays": 2,
+            },
+            {
+                "start_date": "2027-06-10",
+                "end_date": "2027-06-16",
+                "calendar_days": 7,
+                "vacation_days": 6,
+                "excluded_holidays": 1,
+            },
+        ],
+        "total": {
+            "calendar_days": 28,
+            "vacation_days": 24,
+            "excluded_holidays": 4,
+        },
+        "unverified_years": [2028],
+    }
+
+
+async def test_calculate_allows_adjacent_back_to_back_periods_and_calculates_separately(client: AsyncClient) -> None:
+    """Смежные периоды встык (включая неупорядоченные) валидны и рассчитываются раздельно."""
+    xml_2027 = """<?xml version="1.0" encoding="UTF-8"?>
+<calendar year="2027" lang="ru" date="2026.09.30" country="ru">
+    <holidays>
+        <holiday id="1" title="Праздник Весны и Труда"/>
+        <holiday id="2" title="День Победы"/>
+    </holidays>
+    <days>
+        <day d="05.01" t="1" h="1"/>
+        <day d="05.09" t="1" h="2"/>
+    </days>
+</calendar>""".encode()
+    assert (
+        await client.post("/api/v1/calendar/import", files={"file": ("2027.xml", xml_2027, "application/xml")})
+    ).status_code == 200
+
+    response = await client.post(
+        "/api/v1/vacations/calculate",
+        json={
+            "periods": [
+                {"start_date": "2027-05-05", "end_date": "2027-05-10"},
+                {"start_date": "2027-04-28", "end_date": "2027-05-04"},
+                {"start_date": "2027-05-11", "end_date": "2027-05-11"},
+            ]
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "periods": [
+            {
+                "start_date": "2027-05-05",
+                "end_date": "2027-05-10",
+                "calendar_days": 6,
+                "vacation_days": 5,
+                "excluded_holidays": 1,
+            },
+            {
+                "start_date": "2027-04-28",
+                "end_date": "2027-05-04",
+                "calendar_days": 7,
+                "vacation_days": 6,
+                "excluded_holidays": 1,
+            },
+            {
+                "start_date": "2027-05-11",
+                "end_date": "2027-05-11",
+                "calendar_days": 1,
+                "vacation_days": 1,
+                "excluded_holidays": 0,
+            },
+        ],
+        "total": {
+            "calendar_days": 14,
+            "vacation_days": 12,
+            "excluded_holidays": 2,
+        },
+        "unverified_years": [],
+    }
+
+
+async def test_calculate_multi_year_period_marks_missing_intermediate_years_unverified(client: AsyncClient) -> None:
+    """Многолетний период учитывает праздники всех лет и включает промежуточный неподтверждённый год в unverified_years."""
+    xml_2026 = """<?xml version="1.0" encoding="UTF-8"?>
+<calendar year="2026" lang="ru" date="2025.09.30" country="ru">
+    <holidays><holiday id="1" title="Предновогодний праздник"/></holidays>
+    <days><day d="12.31" t="1" h="1"/></days>
+</calendar>""".encode()
+    xml_2028 = """<?xml version="1.0" encoding="UTF-8"?>
+<calendar year="2028" lang="ru" date="2027.09.30" country="ru">
+    <holidays><holiday id="1" title="Новый год"/></holidays>
+    <days><day d="01.01" t="1" h="1"/></days>
+</calendar>""".encode()
+    assert (
+        await client.post("/api/v1/calendar/import", files={"file": ("2026.xml", xml_2026, "application/xml")})
+    ).status_code == 200
+    assert (
+        await client.post("/api/v1/calendar/import", files={"file": ("2028.xml", xml_2028, "application/xml")})
+    ).status_code == 200
+
+    holiday = (await client.post("/api/v1/calendar/holidays", json={"title": "Новый год 2027"})).json()
+    assert (
+        await client.post(
+            "/api/v1/calendar/days",
+            json={"day_date": "2027-01-01", "day_type": "holiday", "holiday_id": holiday["id"]},
+        )
+    ).status_code == 201
+
+    response = await client.post(
+        "/api/v1/vacations/calculate",
+        json={"periods": [{"start_date": "2026-12-28", "end_date": "2028-01-05"}]},
+    )
+
+    # 2026: 28..31 = 4 дня (1 праздник 12.31)
+    # 2027: 365 дней (1 праздник 01.01, год не подтверждён)
+    # 2028: 01..05 = 5 дней (1 праздник 01.01)
+    # Итого: 374 календарных дня, 3 праздника, 371 списываемый день
+    assert response.status_code == 200
+    assert response.json() == {
+        "periods": [
+            {
+                "start_date": "2026-12-28",
+                "end_date": "2028-01-05",
+                "calendar_days": 374,
+                "vacation_days": 371,
+                "excluded_holidays": 3,
+            }
+        ],
+        "total": {
+            "calendar_days": 374,
+            "vacation_days": 371,
+            "excluded_holidays": 3,
+        },
+        "unverified_years": [2027],
+    }

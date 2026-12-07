@@ -5,6 +5,9 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 from src.models.calendar import MAX_YEAR, MIN_YEAR
 
+MAX_PERIODS = 50
+MAX_TOTAL_CALENDAR_DAYS = 3660
+
 
 class VacationPeriodInput(BaseModel):
     """Входной период отпуска (обе границы включительно)."""
@@ -31,7 +34,26 @@ class VacationPeriodInput(BaseModel):
 class VacationCalculateRequest(BaseModel):
     """Запрос расчёта отпускных дней для списка периодов отпуска."""
 
-    periods: list[VacationPeriodInput] = Field(min_length=1)
+    periods: list[VacationPeriodInput] = Field(min_length=1, max_length=MAX_PERIODS)
+
+    @field_validator("periods")
+    @classmethod
+    def _validate_no_overlaps(cls, periods: list[VacationPeriodInput]) -> list[VacationPeriodInput]:
+        """Проверяет отсутствие пересечений и дубликатов среди периодов отпуска."""
+        sorted_periods = sorted(periods, key=lambda period: (period.start_date, period.end_date))
+        for prev, curr in zip(sorted_periods, sorted_periods[1:], strict=False):
+            if curr.start_date <= prev.end_date:
+                raise ValueError("Периоды отпуска не должны пересекаться или дублироваться")
+        return periods
+
+    @field_validator("periods")
+    @classmethod
+    def _validate_total_calendar_days(cls, periods: list[VacationPeriodInput]) -> list[VacationPeriodInput]:
+        """Проверяет, что суммарная календарная длительность не превышает допустимый лимит."""
+        total_days = sum((period.end_date - period.start_date).days + 1 for period in periods)
+        if total_days > MAX_TOTAL_CALENDAR_DAYS:
+            raise ValueError(f"Суммарная календарная длительность периодов не должна превышать {MAX_TOTAL_CALENDAR_DAYS} дней")
+        return periods
 
 
 class VacationPeriodResult(BaseModel):

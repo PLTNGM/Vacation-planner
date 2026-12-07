@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.calendar import CalendarDay, CalendarYear, DayType
@@ -17,17 +17,23 @@ async def calculate_vacations(
     periods: Sequence[VacationPeriodInput],
 ) -> VacationCalculateResponse:
     """Рассчитывает списываемые дни отпуска и определяет неподтверждённые годы."""
-    min_date = min(period.start_date for period in periods)
-    max_date = max(period.end_date for period in periods)
+    if not periods:
+        return VacationCalculateResponse(
+            periods=[],
+            total=VacationTotals(calendar_days=0, vacation_days=0, excluded_holidays=0),
+            unverified_years=[],
+        )
+
     touched_years = {year for period in periods for year in range(period.start_date.year, period.end_date.year + 1)}
 
     year_rows = await db.execute(select(CalendarYear.year).where(CalendarYear.year.in_(touched_years)))
     verified_years = set(year_rows.scalars().all())
     unverified_years = sorted(touched_years - verified_years)
 
+    period_filters = or_(*(CalendarDay.day_date.between(period.start_date, period.end_date) for period in periods))
     holiday_rows = await db.execute(
         select(CalendarDay.day_date).where(
-            CalendarDay.day_date.between(min_date, max_date),
+            period_filters,
             CalendarDay.day_type == DayType.HOLIDAY,
         )
     )
