@@ -3,6 +3,15 @@ from datetime import date, timedelta
 from httpx import AsyncClient
 
 
+async def _import_xml(client: AsyncClient, xml_bytes: bytes, *, filename: str = "calendar.xml") -> None:
+    """Импортирует тестовый XML-календарь и проверяет успешный статус ответа."""
+    response = await client.post(
+        "/api/v1/calendar/import",
+        files={"file": (filename, xml_bytes, "application/xml")},
+    )
+    assert response.status_code == 200
+
+
 async def test_calculate_period_without_calendar_entries_marks_year_unverified(client: AsyncClient) -> None:
     """Расчёт без записей календаря считает все дни (включая Сб/Вс) и помещает год в unverified_years."""
     response = await client.post(
@@ -44,11 +53,7 @@ async def test_calculate_excludes_only_holidays_and_counts_other_day_types(clien
         <day d="05.15" t="3"/>
     </days>
 </calendar>""".encode()
-    import_res = await client.post(
-        "/api/v1/calendar/import",
-        files={"file": ("2027.xml", xml_2027, "application/xml")},
-    )
-    assert import_res.status_code == 200
+    await _import_xml(client, xml_2027, filename="2027.xml")
 
     response = await client.post(
         "/api/v1/vacations/calculate",
@@ -88,11 +93,7 @@ async def test_calculate_period_consisting_solely_of_holidays_returns_zero_vacat
         <day d="01.03" t="1" h="1"/>
     </days>
 </calendar>""".encode()
-    import_res = await client.post(
-        "/api/v1/calendar/import",
-        files={"file": ("2027.xml", xml_2027, "application/xml")},
-    )
-    assert import_res.status_code == 200
+    await _import_xml(client, xml_2027, filename="2027.xml")
 
     response = await client.post(
         "/api/v1/vacations/calculate",
@@ -130,12 +131,7 @@ async def test_calculate_manual_exceptions_in_unverified_year_and_sorted_unverif
         <day d="01.01" t="1" h="1"/>
     </days>
 </calendar>""".encode()
-    assert (
-        await client.post(
-            "/api/v1/calendar/import",
-            files={"file": ("2028.xml", xml_2028, "application/xml")},
-        )
-    ).status_code == 200
+    await _import_xml(client, xml_2028, filename="2028.xml")
 
     holiday = (await client.post("/api/v1/calendar/holidays", json={"title": "Корпоративный праздник"})).json()
     for day_date in ("2027-12-31", "2029-01-01"):
@@ -402,9 +398,7 @@ async def test_calculate_preserves_unsorted_input_order_and_computes_accurate_to
         <day d="06.12" t="1" h="3"/>
     </days>
 </calendar>""".encode()
-    assert (
-        await client.post("/api/v1/calendar/import", files={"file": ("2027.xml", xml_2027, "application/xml")})
-    ).status_code == 200
+    await _import_xml(client, xml_2027, filename="2027.xml")
 
     holiday = (await client.post("/api/v1/calendar/holidays", json={"title": "Новый год"})).json()
     assert (
@@ -472,9 +466,7 @@ async def test_calculate_allows_adjacent_back_to_back_periods_and_calculates_sep
         <day d="05.09" t="1" h="2"/>
     </days>
 </calendar>""".encode()
-    assert (
-        await client.post("/api/v1/calendar/import", files={"file": ("2027.xml", xml_2027, "application/xml")})
-    ).status_code == 200
+    await _import_xml(client, xml_2027, filename="2027.xml")
 
     response = await client.post(
         "/api/v1/vacations/calculate",
@@ -533,12 +525,8 @@ async def test_calculate_multi_year_period_marks_missing_intermediate_years_unve
     <holidays><holiday id="1" title="Новый год"/></holidays>
     <days><day d="01.01" t="1" h="1"/></days>
 </calendar>""".encode()
-    assert (
-        await client.post("/api/v1/calendar/import", files={"file": ("2026.xml", xml_2026, "application/xml")})
-    ).status_code == 200
-    assert (
-        await client.post("/api/v1/calendar/import", files={"file": ("2028.xml", xml_2028, "application/xml")})
-    ).status_code == 200
+    await _import_xml(client, xml_2026, filename="2026.xml")
+    await _import_xml(client, xml_2028, filename="2028.xml")
 
     holiday = (await client.post("/api/v1/calendar/holidays", json={"title": "Новый год 2027"})).json()
     assert (

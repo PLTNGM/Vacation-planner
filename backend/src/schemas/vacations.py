@@ -15,6 +15,11 @@ class VacationPeriodInput(BaseModel):
     start_date: date
     end_date: date
 
+    @property
+    def calendar_days(self) -> int:
+        """Возвращает календарную длительность периода в днях (обе границы включительно)."""
+        return (self.end_date - self.start_date).days + 1
+
     @field_validator("start_date", "end_date")
     @classmethod
     def _validate_year_range(cls, value: date) -> date:
@@ -50,7 +55,7 @@ class VacationCalculateRequest(BaseModel):
     @classmethod
     def _validate_total_calendar_days(cls, periods: list[VacationPeriodInput]) -> list[VacationPeriodInput]:
         """Проверяет, что суммарная календарная длительность не превышает допустимый лимит."""
-        total_days = sum((period.end_date - period.start_date).days + 1 for period in periods)
+        total_days = sum(period.calendar_days for period in periods)
         if total_days > MAX_TOTAL_CALENDAR_DAYS:
             raise ValueError(f"Суммарная календарная длительность периодов не должна превышать {MAX_TOTAL_CALENDAR_DAYS} дней")
         return periods

@@ -1,3 +1,4 @@
+from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
 
 from sqlalchemy import or_, select
@@ -37,7 +38,7 @@ async def calculate_vacations(
             CalendarDay.day_type == DayType.HOLIDAY,
         )
     )
-    holiday_dates = set(holiday_rows.scalars().all())
+    sorted_holidays = sorted(holiday_rows.scalars().all())
 
     results: list[VacationPeriodResult] = []
     total_calendar_days = 0
@@ -45,8 +46,8 @@ async def calculate_vacations(
     total_excluded_holidays = 0
 
     for period in periods:
-        calendar_days = (period.end_date - period.start_date).days + 1
-        excluded_holidays = sum(1 for day in holiday_dates if period.start_date <= day <= period.end_date)
+        calendar_days = period.calendar_days
+        excluded_holidays = bisect_right(sorted_holidays, period.end_date) - bisect_left(sorted_holidays, period.start_date)
         vacation_days = calendar_days - excluded_holidays
         results.append(
             VacationPeriodResult(
