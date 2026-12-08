@@ -21,7 +21,12 @@ Vacation-planner/
 ├── backend/            # Серверная часть (FastAPI, SQLAlchemy, Alembic, PostgreSQL)
 │   ├── alembic/        # Асинхронные миграции БД (env.py читает settings.database_url)
 │   ├── src/            # Исходный код (config.py, db.py, main.py, routers/, schemas/)
-│   ├── tests/          # Тесты (pytest + httpx)
+│   ├── tests/          # Тесты (pytest + httpx), сгруппированные по папкам фич
+│   │   ├── conftest.py
+│   │   ├── fixtures/
+│   │   ├── health/
+│   │   ├── production_calendar/
+│   │   └── vacation_calculator/
 │   ├── .env.example
 │   ├── alembic.ini
 │   └── pyproject.toml
@@ -35,6 +40,7 @@ Vacation-planner/
 Утверждённый стек технологий:
 - **`backend/`**: Python 3.12+, FastAPI, асинхронный SQLAlchemy (`asyncpg`), Alembic, Pydantic Settings, `uv`, `ruff`, `mypy` (`strict = true`), `pytest`.
   - **Строгая типизация обязательна:** использовать type hints во всех функциях/методах, Pydantic-схемы как контракты API и типизированные модели SQLAlchemy (`Mapped[...]`).
+  - **Организация `pytest`-тестов по фичам:** не складывайте `test_*.py` в корень `backend/tests/` — там остаются только общие `__init__.py`, `conftest.py` и `fixtures/`. Тесты каждой новой фичи складывайте в отдельную подпапку `backend/tests/<feature_name>/` (в `snake_case`, в соответствии с названием спецификации в `docs/specs/`, например `production_calendar/` или `vacation_calculator/`) и обязательно добавляйте в неё `__init__.py` для корректной проверки `mypy` и `pytest`.
 - **`web/`**: Vite, React, TypeScript (`.tsx`), Tailwind CSS, `eslint`, `vitest` *(будет инициализирован отдельно)*.
 - **Инфраструктура и команды в корне**:
   - `make up` / `make down` — запуск и остановка PostgreSQL в Docker;

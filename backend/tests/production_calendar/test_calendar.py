@@ -2,7 +2,7 @@ from pathlib import Path
 
 from httpx import AsyncClient
 
-FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
+FIXTURES_DIR = Path(__file__).resolve().parents[1] / "fixtures"
 
 
 async def test_get_calendar_empty_year(client: AsyncClient) -> None:
