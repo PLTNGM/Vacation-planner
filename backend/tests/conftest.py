@@ -36,7 +36,10 @@ async def client(apply_migrations: None) -> AsyncIterator[AsyncClient]:
     async def _truncate_tables() -> None:
         async with test_engine.begin() as conn:
             await conn.execute(
-                text("TRUNCATE TABLE employees, roles, calendar_days, holidays, calendar_years RESTART IDENTITY CASCADE")
+                text(
+                    "TRUNCATE TABLE control_groups, employees, roles, calendar_days, holidays, calendar_years "
+                    "RESTART IDENTITY CASCADE"
+                )
             )
 
     async def override_get_db() -> AsyncIterator[AsyncSession]:
