@@ -1,11 +1,10 @@
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from src.schemas.common import normalize_optional_text
 from src.schemas.role import RoleBriefResponse
-
-EntityStatusFilter = Literal["active", "archived", "all"]
 
 
 class _ControlGroupInputBase(BaseModel):
@@ -15,13 +14,11 @@ class _ControlGroupInputBase(BaseModel):
 
     description: str | None = Field(default=None, max_length=255)
 
-    @field_validator("description")
+    @field_validator("description", mode="before")
     @classmethod
-    def _empty_description_to_none(cls, value: str | None) -> str | None:
+    def normalize_description(cls, value: object) -> object:
         """Преобразует пустую после обрезки строку описания в None."""
-        if value == "":
-            return None
-        return value
+        return normalize_optional_text(value)
 
 
 class ControlGroupCreate(_ControlGroupInputBase):

@@ -2,15 +2,9 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from src.schemas.common import normalize_optional_text
+
 HEX_COLOR_PATTERN = r"^#[0-9A-Fa-f]{6}$"
-
-
-def _normalize_optional_text(value: str | None) -> str | None:
-    """Преобразует пустую строку после обрезки пробелов в None."""
-    if value is None:
-        return None
-    stripped = value.strip()
-    return stripped or None
 
 
 class RoleCreate(BaseModel):
@@ -22,11 +16,11 @@ class RoleCreate(BaseModel):
     description: str | None = Field(default=None, max_length=255)
     color: str = Field(pattern=HEX_COLOR_PATTERN)
 
-    @field_validator("description")
+    @field_validator("description", mode="before")
     @classmethod
-    def normalize_description(cls, value: str | None) -> str | None:
+    def normalize_description(cls, value: object) -> object:
         """Преобразует пустое описание роли в None."""
-        return _normalize_optional_text(value)
+        return normalize_optional_text(value)
 
     @field_validator("color")
     @classmethod
@@ -44,11 +38,11 @@ class RoleUpdate(BaseModel):
     description: str | None = Field(default=None, max_length=255)
     color: str | None = Field(default=None, pattern=HEX_COLOR_PATTERN)
 
-    @field_validator("description")
+    @field_validator("description", mode="before")
     @classmethod
-    def normalize_description(cls, value: str | None) -> str | None:
+    def normalize_description(cls, value: object) -> object:
         """Преобразует пустое описание роли в None."""
-        return _normalize_optional_text(value)
+        return normalize_optional_text(value)
 
     @field_validator("color")
     @classmethod

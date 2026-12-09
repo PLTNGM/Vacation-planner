@@ -69,7 +69,7 @@
 | --- | --- | --- | --- |
 | `id` | `INTEGER` | `PRIMARY KEY GENERATED ALWAYS AS IDENTITY` | Суррогатный первичный ключ |
 | `name` | `VARCHAR(150)` | `NOT NULL`, `CHECK (btrim(name) <> '')` | Название контрольной группы |
-| `description` | `VARCHAR(255)` | `NULL`, `CHECK (description IS NULL OR btrim(description) <> '')` | Опциональное описание проекта/контура |
+| `description` | `VARCHAR(255)` | `NULL`, `CHECK (description IS NULL OR btrim(description) <> '')` | Опциональное описание контура планирования |
 | `is_active` | `BOOLEAN` | `NOT NULL`, `DEFAULT true` | Признак активной группы (`false` — в архиве) |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL`, `DEFAULT now()` | Время создания записи |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL`, `DEFAULT now()` | Время последнего обновления записи |

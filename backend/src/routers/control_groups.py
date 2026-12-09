@@ -2,7 +2,6 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from sqlalchemy import ColumnElement, case, delete, func, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db import get_db
@@ -10,6 +9,15 @@ from src.models.control_group import ControlGroup
 from src.models.employee import Employee
 from src.models.group_role_assignment import GroupRoleAssignment
 from src.models.role import Role
+from src.routers._helpers import (
+    commit_or_conflict,
+    ensure_patch_fields_not_null,
+    escape_like_pattern,
+    get_entity_or_404,
+    group_roles_by_parent,
+)
+from src.routers.employees import get_employee_or_404
+from src.schemas.common import EntityStatusFilter
 from src.schemas.control_group import (
     ControlGroupCreate,
     ControlGroupDetailResponse,
@@ -18,11 +26,9 @@ from src.schemas.control_group import (
     ControlGroupMemberResponse,
     ControlGroupResponse,
     ControlGroupUpdate,
-    EntityStatusFilter,
     MemberRolesUpdate,
     RoleCoverageSummaryResponse,
 )
-from src.schemas.errors import validation_error_item
 from src.schemas.role import RoleBriefResponse
 
 router = APIRouter(prefix="/api/v1/control-groups", tags=["control-groups"])
@@ -31,53 +37,22 @@ DEFAULT_PAGE_LIMIT = 50
 MAX_PAGE_LIMIT = 200
 
 
-def _escape_ilike(pattern: str) -> str:
-    """Экранирует спецсимволы LIKE/ILIKE (\\, %, _) для безопасного поиска подстроки."""
-    return pattern.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-
 async def _get_control_group_or_404(db: AsyncSession, group_id: int) -> ControlGroup:
     """Возвращает контрольную группу по ID или выбрасывает 404 Not Found."""
-    group = await db.get(ControlGroup, group_id)
-    if group is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Контрольная группа с id={group_id} не найдена",
-        )
-    return group
-
-
-async def _get_employee_or_404(db: AsyncSession, employee_id: int) -> Employee:
-    """Возвращает сотрудника по ID или выбрасывает 404 Not Found."""
-    employee = await db.get(Employee, employee_id)
-    if employee is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Сотрудник с id={employee_id} не найден",
-        )
-    return employee
+    return await get_entity_or_404(db, ControlGroup, group_id, f"Контрольная группа с id={group_id} не найдена")
 
 
 async def _commit_control_group_or_conflict(db: AsyncSession, group: ControlGroup) -> ControlGroupResponse:
     """Фиксирует изменения контрольной группы и преобразует конфликт уникальности имени в 409 Conflict."""
-    name = group.name
-    exclude_id: int | None = group.id
-    try:
-        await db.commit()
-    except IntegrityError as exc:
-        await db.rollback()
-        stmt = select(ControlGroup.id).where(func.lower(ControlGroup.name) == name.lower())
-        if exclude_id is not None:
-            stmt = stmt.where(ControlGroup.id != exclude_id)
-        conflict_id = (await db.execute(stmt.limit(1))).scalar_one_or_none()
-        if conflict_id is not None:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"Контрольная группа с названием {name!r} уже существует",
-            ) from exc
-        raise
-    await db.refresh(group)
-    return ControlGroupResponse.model_validate(group)
+    saved = await commit_or_conflict(
+        db,
+        group,
+        id_column=ControlGroup.id,
+        unique_column=ControlGroup.name,
+        unique_value=group.name,
+        conflict_detail=f"Контрольная группа с названием {group.name!r} уже существует",
+    )
+    return ControlGroupResponse.model_validate(saved)
 
 
 @router.get("", response_model=ControlGroupListResponse)
@@ -98,7 +73,7 @@ async def list_control_groups(
     if q is not None:
         search = q.strip()
         if search:
-            conditions.append(ControlGroup.name.ilike(f"%{_escape_ilike(search)}%", escape="\\"))
+            conditions.append(ControlGroup.name.ilike(f"%{escape_like_pattern(search)}%", escape="\\"))
 
     total_stmt = select(func.count(ControlGroup.id)).where(*conditions)
     total = (await db.execute(total_stmt)).scalar_one()
@@ -170,14 +145,6 @@ async def get_control_group(
     )
     member_rows = (await db.execute(members_stmt)).all()
 
-    roles_by_employee_id: dict[int, list[RoleBriefResponse]] = {}
-    employees_by_id: dict[int, Employee] = {}
-    for employee, role in member_rows:
-        if employee.id not in employees_by_id:
-            employees_by_id[employee.id] = employee
-            roles_by_employee_id[employee.id] = []
-        roles_by_employee_id[employee.id].append(RoleBriefResponse.model_validate(role))
-
     members = [
         ControlGroupMemberResponse(
             employee_id=emp.id,
@@ -187,9 +154,9 @@ async def get_control_group(
             full_name=emp.full_name,
             email=emp.email,
             is_active=emp.is_active,
-            roles=roles_by_employee_id[emp.id],
+            roles=roles,
         )
-        for emp in employees_by_id.values()
+        for emp, roles in group_roles_by_parent(member_rows)
     ]
 
     summary_stmt = (
@@ -244,25 +211,13 @@ async def update_control_group(
 ) -> ControlGroupResponse:
     """Частично обновляет или реактивирует контрольную группу."""
     group = await _get_control_group_or_404(db, group_id)
-    fields = payload.model_fields_set
+    ensure_patch_fields_not_null(payload, ("name", "is_active"))
 
-    if "name" in fields:
-        if payload.name is None:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=[validation_error_item(("body", "name"), "Поле name не может быть null")],
-            )
+    if payload.name is not None:
         group.name = payload.name
-
-    if "description" in fields:
+    if "description" in payload.model_fields_set:
         group.description = payload.description
-
-    if "is_active" in fields:
-        if payload.is_active is None:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail=[validation_error_item(("body", "is_active"), "Поле is_active не может быть null")],
-            )
+    if payload.is_active is not None:
         group.is_active = payload.is_active
 
     return await _commit_control_group_or_conflict(db, group)
@@ -289,7 +244,7 @@ async def set_member_roles(
 ) -> ControlGroupMemberResponse:
     """Назначает или заменяет набор ролей сотрудника в контрольной группе."""
     group = await _get_control_group_or_404(db, group_id)
-    employee = await _get_employee_or_404(db, employee_id)
+    employee = await get_employee_or_404(db, employee_id)
 
     roles_stmt = select(Role).where(Role.id.in_(payload.role_ids)).order_by(func.lower(Role.name).asc(), Role.id.asc())
     roles = (await db.execute(roles_stmt)).scalars().all()
@@ -362,7 +317,7 @@ async def remove_group_member(
 ) -> None:
     """Исключает сотрудника из контрольной группы, удаляя все его роли в ней."""
     await _get_control_group_or_404(db, group_id)
-    await _get_employee_or_404(db, employee_id)
+    await get_employee_or_404(db, employee_id)
 
     deleted_role_ids = (
         (

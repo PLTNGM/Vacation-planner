@@ -1,8 +1,7 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from fastapi import APIRouter, Depends, Path, Query, status
 from sqlalchemy import ColumnElement, exists, func, or_, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db import get_db
@@ -10,6 +9,14 @@ from src.models.control_group import ControlGroup
 from src.models.employee import Employee
 from src.models.group_role_assignment import GroupRoleAssignment
 from src.models.role import Role
+from src.routers._helpers import (
+    commit_or_conflict,
+    ensure_patch_fields_not_null,
+    escape_like_pattern,
+    get_entity_or_404,
+    group_roles_by_parent,
+)
+from src.schemas.common import EntityStatusFilter
 from src.schemas.employee import (
     EmployeeCreate,
     EmployeeDetailResponse,
@@ -17,50 +24,27 @@ from src.schemas.employee import (
     EmployeeListResponse,
     EmployeeResponse,
     EmployeeUpdate,
-    EntityStatusFilter,
 )
-from src.schemas.errors import ValidationErrorItem, validation_error_item
-from src.schemas.role import RoleBriefResponse
 
 router = APIRouter(prefix="/api/v1/employees", tags=["employees"])
 
 
-def _escape_like_pattern(value: str) -> str:
-    """Экранирует спецсимволы LIKE/ILIKE для безопасного поиска подстроки."""
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-
-async def _get_employee_or_404(db: AsyncSession, employee_id: int) -> Employee:
+async def get_employee_or_404(db: AsyncSession, employee_id: int) -> Employee:
     """Возвращает сотрудника по ID или выбрасывает 404 Not Found."""
-    employee = await db.get(Employee, employee_id)
-    if employee is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Сотрудник с id={employee_id} не найден",
-        )
-    return employee
+    return await get_entity_or_404(db, Employee, employee_id, f"Сотрудник с id={employee_id} не найден")
 
 
 async def _commit_employee_or_conflict(db: AsyncSession, employee: Employee) -> EmployeeResponse:
     """Фиксирует изменения сотрудника и преобразует конфликт уникальности email в 409 Conflict."""
-    email = employee.email
-    exclude_id: int | None = employee.id
-    try:
-        await db.commit()
-    except IntegrityError as exc:
-        await db.rollback()
-        stmt = select(Employee.id).where(func.lower(Employee.email) == email.lower())
-        if exclude_id is not None:
-            stmt = stmt.where(Employee.id != exclude_id)
-        conflict_id = (await db.execute(stmt.limit(1))).scalar_one_or_none()
-        if conflict_id is not None:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"Сотрудник с email {email!r} уже существует",
-            ) from exc
-        raise
-    await db.refresh(employee)
-    return EmployeeResponse.model_validate(employee)
+    saved = await commit_or_conflict(
+        db,
+        employee,
+        id_column=Employee.id,
+        unique_column=Employee.email,
+        unique_value=employee.email,
+        conflict_detail=f"Сотрудник с email {employee.email!r} уже существует",
+    )
+    return EmployeeResponse.model_validate(saved)
 
 
 @router.get("", response_model=EmployeeListResponse)
@@ -93,7 +77,7 @@ async def list_employees(
     if q is not None:
         normalized_q = q.strip()
         if normalized_q:
-            pattern = f"%{_escape_like_pattern(normalized_q)}%"
+            pattern = f"%{escape_like_pattern(normalized_q)}%"
             full_name_expr = func.concat_ws(" ", Employee.last_name, Employee.first_name, Employee.middle_name)
             conditions.append(
                 or_(
@@ -136,7 +120,7 @@ async def get_employee(
     include_archived: Annotated[bool, Query()] = False,
 ) -> EmployeeDetailResponse:
     """Возвращает детальную карточку сотрудника по ID с перечнем контрольных групп и ролей."""
-    employee = await _get_employee_or_404(db, employee_id)
+    employee = await get_employee_or_404(db, employee_id)
 
     stmt = (
         select(ControlGroup, Role)
@@ -154,22 +138,14 @@ async def get_employee(
     )
     rows = (await db.execute(stmt)).all()
 
-    groups_by_id: dict[int, ControlGroup] = {}
-    roles_by_group_id: dict[int, list[RoleBriefResponse]] = {}
-    for group, role in rows:
-        if group.id not in groups_by_id:
-            groups_by_id[group.id] = group
-            roles_by_group_id[group.id] = []
-        roles_by_group_id[group.id].append(RoleBriefResponse.model_validate(role))
-
     control_groups = [
         EmployeeGroupAssignmentResponse(
             control_group_id=group.id,
             control_group_name=group.name,
             control_group_is_active=group.is_active,
-            roles=roles_by_group_id[group.id],
+            roles=roles,
         )
-        for group in groups_by_id.values()
+        for group, roles in group_roles_by_parent(rows)
     ]
 
     base = EmployeeResponse.model_validate(employee)
@@ -192,9 +168,6 @@ async def create_employee(
     return await _commit_employee_or_conflict(db, employee)
 
 
-_REQUIRED_PATCH_FIELDS: tuple[str, ...] = ("last_name", "first_name", "email", "is_active")
-
-
 @router.patch("/{employee_id}", response_model=EmployeeResponse)
 async def update_employee(
     employee_id: Annotated[int, Path(ge=1)],
@@ -202,22 +175,14 @@ async def update_employee(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> EmployeeResponse:
     """Частично обновляет данные сотрудника или изменяет статус активности."""
-    employee = await _get_employee_or_404(db, employee_id)
-    fields = payload.model_fields_set
-
-    errors: list[ValidationErrorItem] = [
-        validation_error_item(("body", field_name), f"Поле {field_name} не может быть null")
-        for field_name in _REQUIRED_PATCH_FIELDS
-        if field_name in fields and getattr(payload, field_name) is None
-    ]
-    if errors:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=errors)
+    employee = await get_employee_or_404(db, employee_id)
+    ensure_patch_fields_not_null(payload, ("last_name", "first_name", "email", "is_active"))
 
     if payload.last_name is not None:
         employee.last_name = payload.last_name
     if payload.first_name is not None:
         employee.first_name = payload.first_name
-    if "middle_name" in fields:
+    if "middle_name" in payload.model_fields_set:
         employee.middle_name = payload.middle_name
     if payload.email is not None:
         employee.email = str(payload.email)
@@ -233,7 +198,7 @@ async def archive_employee(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
     """Мягко архивирует сотрудника (is_active = false), идемпотентно возвращая 204."""
-    employee = await _get_employee_or_404(db, employee_id)
+    employee = await get_employee_or_404(db, employee_id)
     if employee.is_active:
         employee.is_active = False
         await db.commit()
