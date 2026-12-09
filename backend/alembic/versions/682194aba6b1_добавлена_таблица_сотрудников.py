@@ -1,7 +1,7 @@
 """добавлена таблица сотрудников
 
 Revision ID: 682194aba6b1
-Revises: 3de3c13f2030
+Revises: 3f50d14da71c
 Create Date: 2026-12-09 14:50:06.911628
 
 """
@@ -14,7 +14,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "682194aba6b1"
-down_revision: str | Sequence[str] | None = "3de3c13f2030"
+down_revision: str | Sequence[str] | None = "3f50d14da71c"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
