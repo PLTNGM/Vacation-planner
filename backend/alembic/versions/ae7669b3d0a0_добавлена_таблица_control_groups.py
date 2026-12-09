@@ -1,7 +1,7 @@
 """добавлена таблица control_groups
 
 Revision ID: ae7669b3d0a0
-Revises: 3de3c13f2030
+Revises: 682194aba6b1
 Create Date: 2026-12-09 14:51:01.711868
 
 """
@@ -14,7 +14,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "ae7669b3d0a0"
-down_revision: str | Sequence[str] | None = "3de3c13f2030"
+down_revision: str | Sequence[str] | None = "682194aba6b1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
