@@ -1,7 +1,9 @@
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from src.schemas.role import RoleBriefResponse
 
 EntityStatusFilter = Literal["active", "archived", "all"]
 
@@ -63,12 +65,18 @@ class ControlGroupListResponse(BaseModel):
     offset: int
 
 
-class RoleBriefResponse(BaseModel):
-    """Краткое представление роли в карточке контрольной группы."""
+class MemberRolesUpdate(BaseModel):
+    """Схема назначения набора ролей сотрудника в контрольной группе."""
 
-    id: int
-    name: str
-    color: str
+    role_ids: list[Annotated[int, Field(ge=1)]] = Field(min_length=1)
+
+    @field_validator("role_ids")
+    @classmethod
+    def ensure_unique_role_ids(cls, value: list[int]) -> list[int]:
+        """Запрещает дублирующиеся идентификаторы ролей."""
+        if len(set(value)) != len(value):
+            raise ValueError("Список role_ids не должен содержать дубликаты")
+        return value
 
 
 class ControlGroupMemberResponse(BaseModel):

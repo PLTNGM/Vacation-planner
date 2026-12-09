@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db import get_db
+from src.models.group_role_assignment import GroupRoleAssignment
 from src.models.role import Role
 from src.schemas.errors import ValidationErrorItem, validation_error_item
 from src.schemas.role import RoleCreate, RoleResponse, RoleUpdate
@@ -111,7 +112,19 @@ async def delete_role(
     role_id: Annotated[int, Path(ge=1)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
-    """Физически удаляет функциональную роль из справочника."""
+    """Физически удаляет функциональную роль из справочника, если она не назначена участникам групп."""
     role = await _get_role_or_404(db, role_id)
     await db.delete(role)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        in_use = (
+            await db.execute(select(GroupRoleAssignment.role_id).where(GroupRoleAssignment.role_id == role_id).limit(1))
+        ).scalar_one_or_none()
+        if in_use is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Нельзя удалить роль с id={role_id}: она назначена участникам контрольных групп",
+            ) from exc
+        raise

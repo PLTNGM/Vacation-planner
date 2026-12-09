@@ -68,3 +68,13 @@ class RoleResponse(BaseModel):
     color: str
     created_at: datetime
     updated_at: datetime
+
+
+class RoleBriefResponse(BaseModel):
+    """Краткое представление функциональной роли."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    color: str

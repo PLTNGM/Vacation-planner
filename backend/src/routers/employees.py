@@ -1,21 +1,26 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
-from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy import ColumnElement, exists, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db import get_db
+from src.models.control_group import ControlGroup
 from src.models.employee import Employee
+from src.models.group_role_assignment import GroupRoleAssignment
+from src.models.role import Role
 from src.schemas.employee import (
     EmployeeCreate,
     EmployeeDetailResponse,
+    EmployeeGroupAssignmentResponse,
     EmployeeListResponse,
     EmployeeResponse,
     EmployeeUpdate,
     EntityStatusFilter,
 )
 from src.schemas.errors import ValidationErrorItem, validation_error_item
+from src.schemas.role import RoleBriefResponse
 
 router = APIRouter(prefix="/api/v1/employees", tags=["employees"])
 
@@ -63,15 +68,27 @@ async def list_employees(
     db: Annotated[AsyncSession, Depends(get_db)],
     status_filter: Annotated[EntityStatusFilter, Query(alias="status")] = "active",
     q: Annotated[str | None, Query()] = None,
+    control_group_id: Annotated[int | None, Query(ge=1)] = None,
+    role_id: Annotated[int | None, Query(ge=1)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> EmployeeListResponse:
-    """Возвращает пагинированный список сотрудников с фильтрацией по статусу и поиску."""
+    """Возвращает пагинированный список сотрудников с фильтрацией по статусу, поиску, группе и роли."""
     conditions: list[ColumnElement[bool]] = []
     if status_filter == "active":
         conditions.append(Employee.is_active.is_(True))
     elif status_filter == "archived":
         conditions.append(Employee.is_active.is_(False))
+
+    if control_group_id is not None or role_id is not None:
+        assignment_conditions: list[ColumnElement[bool]] = [
+            GroupRoleAssignment.employee_id == Employee.id,
+        ]
+        if control_group_id is not None:
+            assignment_conditions.append(GroupRoleAssignment.control_group_id == control_group_id)
+        if role_id is not None:
+            assignment_conditions.append(GroupRoleAssignment.role_id == role_id)
+        conditions.append(exists(select(1).where(*assignment_conditions)))
 
     if q is not None:
         normalized_q = q.strip()
@@ -118,11 +135,45 @@ async def get_employee(
     db: Annotated[AsyncSession, Depends(get_db)],
     include_archived: Annotated[bool, Query()] = False,
 ) -> EmployeeDetailResponse:
-    """Возвращает детальную карточку сотрудника по ID."""
-    _ = include_archived
+    """Возвращает детальную карточку сотрудника по ID с перечнем контрольных групп и ролей."""
     employee = await _get_employee_or_404(db, employee_id)
+
+    stmt = (
+        select(ControlGroup, Role)
+        .join(GroupRoleAssignment, GroupRoleAssignment.control_group_id == ControlGroup.id)
+        .join(Role, Role.id == GroupRoleAssignment.role_id)
+        .where(GroupRoleAssignment.employee_id == employee_id)
+    )
+    if not include_archived:
+        stmt = stmt.where(ControlGroup.is_active.is_(True))
+    stmt = stmt.order_by(
+        func.lower(ControlGroup.name).asc(),
+        ControlGroup.id.asc(),
+        func.lower(Role.name).asc(),
+        Role.id.asc(),
+    )
+    rows = (await db.execute(stmt)).all()
+
+    groups_by_id: dict[int, ControlGroup] = {}
+    roles_by_group_id: dict[int, list[RoleBriefResponse]] = {}
+    for group, role in rows:
+        if group.id not in groups_by_id:
+            groups_by_id[group.id] = group
+            roles_by_group_id[group.id] = []
+        roles_by_group_id[group.id].append(RoleBriefResponse.model_validate(role))
+
+    control_groups = [
+        EmployeeGroupAssignmentResponse(
+            control_group_id=group.id,
+            control_group_name=group.name,
+            control_group_is_active=group.is_active,
+            roles=roles_by_group_id[group.id],
+        )
+        for group in groups_by_id.values()
+    ]
+
     base = EmployeeResponse.model_validate(employee)
-    return EmployeeDetailResponse(**base.model_dump(), control_groups=[])
+    return EmployeeDetailResponse(**base.model_dump(), control_groups=control_groups)
 
 
 @router.post("", response_model=EmployeeResponse, status_code=status.HTTP_201_CREATED)
