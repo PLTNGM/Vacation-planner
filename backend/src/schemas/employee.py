@@ -1,11 +1,9 @@
 from datetime import datetime
-from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
+from src.schemas.common import normalize_optional_text
 from src.schemas.role import RoleBriefResponse
-
-EntityStatusFilter = Literal["active", "archived", "all"]
 
 
 class _EmployeeInputBase(BaseModel):
@@ -17,10 +15,7 @@ class _EmployeeInputBase(BaseModel):
     @classmethod
     def normalize_middle_name(cls, value: object) -> object:
         """Нормализует опциональное отчество."""
-        if isinstance(value, str):
-            stripped = value.strip()
-            return stripped or None
-        return value
+        return normalize_optional_text(value)
 
     @field_validator("email", mode="before", check_fields=False)
     @classmethod

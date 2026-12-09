@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.db import get_db
 from src.models.group_role_assignment import GroupRoleAssignment
 from src.models.role import Role
-from src.schemas.errors import ValidationErrorItem, validation_error_item
+from src.routers._helpers import commit_or_conflict, ensure_patch_fields_not_null, get_entity_or_404
 from src.schemas.role import RoleCreate, RoleResponse, RoleUpdate
 
 router = APIRouter(prefix="/api/v1/roles", tags=["roles"])
@@ -16,35 +16,20 @@ router = APIRouter(prefix="/api/v1/roles", tags=["roles"])
 
 async def _get_role_or_404(db: AsyncSession, role_id: int) -> Role:
     """Возвращает роль по ID или выбрасывает 404 Not Found."""
-    role = await db.get(Role, role_id)
-    if role is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Роль с id={role_id} не найдена",
-        )
-    return role
+    return await get_entity_or_404(db, Role, role_id, f"Роль с id={role_id} не найдена")
 
 
 async def _commit_role_or_conflict(db: AsyncSession, role: Role) -> RoleResponse:
     """Фиксирует изменения роли и преобразует конфликт уникальности названия в 409 Conflict."""
-    name = role.name
-    exclude_id: int | None = role.id
-    try:
-        await db.commit()
-    except IntegrityError as exc:
-        await db.rollback()
-        stmt = select(Role.id).where(func.lower(Role.name) == name.lower())
-        if exclude_id is not None:
-            stmt = stmt.where(Role.id != exclude_id)
-        conflict_id = (await db.execute(stmt.limit(1))).scalar_one_or_none()
-        if conflict_id is not None:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=f"Роль с названием {name!r} уже существует",
-            ) from exc
-        raise
-    await db.refresh(role)
-    return RoleResponse.model_validate(role)
+    saved = await commit_or_conflict(
+        db,
+        role,
+        id_column=Role.id,
+        unique_column=Role.name,
+        unique_value=role.name,
+        conflict_detail=f"Роль с названием {role.name!r} уже существует",
+    )
+    return RoleResponse.model_validate(saved)
 
 
 @router.get("", response_model=list[RoleResponse])
@@ -87,19 +72,11 @@ async def update_role(
 ) -> RoleResponse:
     """Частично обновляет функциональную роль справочника."""
     role = await _get_role_or_404(db, role_id)
-    fields = payload.model_fields_set
-
-    errors: list[ValidationErrorItem] = []
-    if "name" in fields and payload.name is None:
-        errors.append(validation_error_item(("body", "name"), "Поле name не может быть null"))
-    if "color" in fields and payload.color is None:
-        errors.append(validation_error_item(("body", "color"), "Поле color не может быть null"))
-    if errors:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=errors)
+    ensure_patch_fields_not_null(payload, ("name", "color"))
 
     if payload.name is not None:
         role.name = payload.name
-    if "description" in fields:
+    if "description" in payload.model_fields_set:
         role.description = payload.description
     if payload.color is not None:
         role.color = payload.color
