@@ -1,4 +1,5 @@
 from src.models.calendar import CalendarDay, CalendarYear, DaySource, DayType, Holiday
+from src.models.role import Role
 
 __all__ = [
     "CalendarDay",
@@ -6,4 +7,5 @@ __all__ = [
     "DaySource",
     "DayType",
     "Holiday",
+    "Role",
 ]

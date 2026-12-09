@@ -1,0 +1,36 @@
+from datetime import datetime
+
+from sqlalchemy import CheckConstraint, DateTime, Identity, Index, Integer, String, func
+from sqlalchemy.orm import Mapped, mapped_column
+
+from src.db import Base
+
+
+class Role(Base):
+    """Справочник функциональных ролей сотрудников."""
+
+    __tablename__ = "roles"
+    __table_args__ = (
+        CheckConstraint("btrim(name) <> ''", name="ck_roles_name_non_empty"),
+        CheckConstraint("description IS NULL OR btrim(description) <> ''", name="ck_roles_description_non_empty"),
+        CheckConstraint("color ~ '^#[0-9A-F]{6}$'", name="ck_roles_color_hex"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, Identity(always=True), primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    color: Mapped[str] = mapped_column(String(7), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+Index("uq_roles_lower_name", func.lower(Role.name), unique=True)
