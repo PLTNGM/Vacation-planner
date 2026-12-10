@@ -10,6 +10,7 @@ dependencies = [
     "alembic",
     "asyncpg",
     "defusedxml>=0.7.1",
+    "email-validator>=2.4.0",
     "fastapi",
     "greenlet",
     "pydantic-settings",
