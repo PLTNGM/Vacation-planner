@@ -5,11 +5,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db import get_db
 from src.models.vacation_balance import BalanceEntryType
-from src.routers.employees import EMPLOYEE_ORDER_BY, build_employee_filter_conditions, get_employee_or_404
 from src.schemas.common import EntityStatusFilter
 from src.schemas.vacation_balance import (
     VacationBalanceAccrualCreate,
-    VacationBalanceAccrueYearRequest,
     VacationBalanceAccrueYearResponse,
     VacationBalanceAdjustmentCreate,
     VacationBalanceEntryListResponse,
@@ -17,6 +15,7 @@ from src.schemas.vacation_balance import (
     VacationBalanceListResponse,
     VacationBalanceSummaryResponse,
 )
+from src.services.employees import EMPLOYEE_ORDER_BY, build_employee_filter_conditions, get_employee_or_404
 from src.services.vacation_balances import (
     accrue_year_for_active_employees,
     build_balance_summary,
@@ -84,7 +83,7 @@ async def adjust_employee_vacation_balance(
 
 @router.post("/vacation-balances/accrue-year", response_model=VacationBalanceAccrueYearResponse)
 async def accrue_vacation_balances_for_year(
-    payload: VacationBalanceAccrueYearRequest,
+    payload: VacationBalanceAccrualCreate,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> VacationBalanceAccrueYearResponse:
     """Массово начисляет годовую норму отпуска всем активным сотрудникам за указанный год."""

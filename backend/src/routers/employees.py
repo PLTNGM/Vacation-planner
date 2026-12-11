@@ -1,7 +1,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query, status
-from sqlalchemy import ColumnElement, exists, func, or_, select
+from sqlalchemy import ColumnElement, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db import get_db
@@ -12,8 +12,6 @@ from src.models.role import Role
 from src.routers._helpers import (
     commit_or_conflict,
     ensure_patch_fields_not_null,
-    escape_like_pattern,
-    get_entity_or_404,
     group_roles_by_parent,
 )
 from src.schemas.common import EntityStatusFilter
@@ -25,50 +23,15 @@ from src.schemas.employee import (
     EmployeeResponse,
     EmployeeUpdate,
 )
-from src.services.vacation_balances import lock_employee_or_404
+from src.services.employees import (
+    EMPLOYEE_ORDER_BY,
+    build_employee_filter_conditions,
+    get_employee_or_404,
+    lock_employee_or_404,
+)
 from src.services.vacation_requests import cancel_pending_requests_for_employee
 
 router = APIRouter(prefix="/api/v1/employees", tags=["employees"])
-
-EMPLOYEE_ORDER_BY = (
-    Employee.last_name.asc(),
-    Employee.first_name.asc(),
-    func.coalesce(Employee.middle_name, "").asc(),
-    Employee.id.asc(),
-)
-
-
-def build_employee_filter_conditions(
-    status_filter: EntityStatusFilter,
-    q: str | None,
-) -> list[ColumnElement[bool]]:
-    """Формирует SQL-условия фильтрации сотрудников по статусу активности и строке поиска q."""
-    conditions: list[ColumnElement[bool]] = []
-    if status_filter == "active":
-        conditions.append(Employee.is_active.is_(True))
-    elif status_filter == "archived":
-        conditions.append(Employee.is_active.is_(False))
-
-    if q is not None:
-        normalized_q = q.strip()
-        if normalized_q:
-            pattern = f"%{escape_like_pattern(normalized_q)}%"
-            full_name_expr = func.concat_ws(" ", Employee.last_name, Employee.first_name, Employee.middle_name)
-            conditions.append(
-                or_(
-                    Employee.last_name.ilike(pattern, escape="\\"),
-                    Employee.first_name.ilike(pattern, escape="\\"),
-                    Employee.middle_name.ilike(pattern, escape="\\"),
-                    Employee.email.ilike(pattern, escape="\\"),
-                    full_name_expr.ilike(pattern, escape="\\"),
-                )
-            )
-    return conditions
-
-
-async def get_employee_or_404(db: AsyncSession, employee_id: int) -> Employee:
-    """Возвращает сотрудника по ID или выбрасывает 404 Not Found."""
-    return await get_entity_or_404(db, Employee, employee_id, f"Сотрудник с id={employee_id} не найден")
 
 
 async def _commit_employee_or_conflict(db: AsyncSession, employee: Employee) -> EmployeeResponse:
@@ -183,8 +146,12 @@ async def update_employee(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> EmployeeResponse:
     """Частично обновляет данные сотрудника или изменяет статус активности."""
-    employee = await get_employee_or_404(db, employee_id)
+    employee = await lock_employee_or_404(db, employee_id)
     ensure_patch_fields_not_null(payload, ("last_name", "first_name", "email", "is_active", "annual_vacation_days"))
+
+    target_is_active = payload.is_active if payload.is_active is not None else employee.is_active
+    if not target_is_active:
+        await cancel_pending_requests_for_employee(db, employee.id)
 
     if payload.last_name is not None:
         employee.last_name = payload.last_name
@@ -209,7 +176,9 @@ async def archive_employee(
 ) -> None:
     """Мягко архивирует сотрудника (is_active = false) с автоотменой pending-заявок, идемпотентно возвращая 204."""
     employee = await lock_employee_or_404(db, employee_id)
-    if employee.is_active:
+    was_active = employee.is_active
+    if was_active:
         employee.is_active = False
-        await cancel_pending_requests_for_employee(db, employee.id)
+    cancelled_count = await cancel_pending_requests_for_employee(db, employee.id)
+    if was_active or cancelled_count > 0:
         await db.commit()

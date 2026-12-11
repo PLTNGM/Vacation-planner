@@ -1,5 +1,6 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Literal
 
 from fastapi import HTTPException, status
 from sqlalchemy import ColumnElement, func, select
@@ -10,7 +11,6 @@ from src.models.vacation_balance import BalanceEntryType, VacationBalanceEntry
 from src.models.vacation_request import VacationRequest, VacationRequestStatus
 from src.schemas.vacation_balance import (
     VacationBalanceAccrualCreate,
-    VacationBalanceAccrueYearRequest,
     VacationBalanceAccrueYearResponse,
     VacationBalanceAdjustmentCreate,
     VacationBalanceEntryListResponse,
@@ -18,6 +18,7 @@ from src.schemas.vacation_balance import (
     VacationBalanceListResponse,
     VacationBalanceSummaryResponse,
 )
+from src.services.employees import lock_active_employee_or_error, resolve_employee_or_404
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,58 +109,59 @@ def build_balance_summary(employee: Employee, aggregate: BalanceAggregate | None
         annual_vacation_days=employee.annual_vacation_days,
         total_balance=total_balance,
         reserved_days=reserved_days,
-        available_balance=total_balance - reserved_days,
+        available_balance=compute_available_balance(aggregate),
         used_days=used_days,
         accrued_years=accrued_years,
     )
 
 
-async def lock_employee_or_404(db: AsyncSession, employee_id: int) -> Employee:
-    """Блокирует строку сотрудника (FOR UPDATE) или выбрасывает 404 Not Found."""
-    stmt = select(Employee).where(Employee.id == employee_id).with_for_update()
-    employee = (await db.execute(stmt)).scalar_one_or_none()
-    if employee is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Сотрудник с id={employee_id} не найден",
-        )
-    return employee
+async def _lock_active_employee_for_balance(db: AsyncSession, employee_id: int) -> Employee:
+    """Блокирует строку активного сотрудника для операций баланса или выбрасывает 404/409."""
+    return await lock_active_employee_or_error(
+        db,
+        employee_id,
+        inactive_detail=f"Операции баланса запрещены для архивного сотрудника id={employee_id}",
+    )
 
 
-async def lock_active_employee_or_error(
-    db: AsyncSession,
-    employee_id: int,
-    *,
-    inactive_detail: str | None = None,
-) -> Employee:
-    """Блокирует строку активного сотрудника (FOR UPDATE); выбрасывает 404 или 409."""
-    employee = await lock_employee_or_404(db, employee_id)
-    if not employee.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=inactive_detail or f"Операции баланса запрещены для архивного сотрудника id={employee_id}",
-        )
-    return employee
-
-
-async def resolve_author_employee(
+async def _resolve_balance_author(
     db: AsyncSession,
     author_employee_id: int | None,
     *,
     known_employee: Employee | None = None,
 ) -> Employee | None:
-    """Проверяет существование автора операции (404 при отсутствии)."""
-    if author_employee_id is None:
-        return None
-    if known_employee is not None and known_employee.id == author_employee_id:
-        return known_employee
-    author = await db.get(Employee, author_employee_id)
-    if author is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Автор операции с id={author_employee_id} не найден",
-        )
-    return author
+    """Проверяет существование автора операции баланса (404 при отсутствии)."""
+    return await resolve_employee_or_404(
+        db,
+        author_employee_id,
+        known_employee=known_employee,
+        not_found_detail=(f"Автор операции с id={author_employee_id} не найден" if author_employee_id is not None else None),
+    )
+
+
+def record_request_balance_entry(
+    db: AsyncSession,
+    *,
+    employee_id: int,
+    vacation_request_id: int,
+    entry_type: Literal[BalanceEntryType.VACATION_DEDUCTION, BalanceEntryType.VACATION_REFUND],
+    vacation_days: int,
+    comment: str | None,
+    created_by_employee_id: int | None,
+) -> VacationBalanceEntry:
+    """Добавляет в текущую транзакцию запись списания или возврата дней по заявке на отпуск."""
+    days_delta = -vacation_days if entry_type == BalanceEntryType.VACATION_DEDUCTION else vacation_days
+    entry = VacationBalanceEntry(
+        employee_id=employee_id,
+        entry_type=entry_type,
+        days_delta=days_delta,
+        accrual_year=None,
+        vacation_request_id=vacation_request_id,
+        comment=comment,
+        created_by_employee_id=created_by_employee_id,
+    )
+    db.add(entry)
+    return entry
 
 
 def build_entry_response(
@@ -187,8 +189,8 @@ async def create_spot_annual_accrual(
     payload: VacationBalanceAccrualCreate,
 ) -> VacationBalanceEntryResponse:
     """Начисляет годовую норму отпуска сотруднику за указанный год под блокировкой строки."""
-    employee = await lock_active_employee_or_error(db, employee_id)
-    author = await resolve_author_employee(
+    employee = await _lock_active_employee_for_balance(db, employee_id)
+    author = await _resolve_balance_author(
         db,
         payload.created_by_employee_id,
         known_employee=employee,
@@ -225,8 +227,8 @@ async def create_manual_adjustment(
     payload: VacationBalanceAdjustmentCreate,
 ) -> VacationBalanceEntryResponse:
     """Создаёт ручную корректировку баланса под блокировкой строки сотрудника."""
-    employee = await lock_active_employee_or_error(db, employee_id)
-    author = await resolve_author_employee(
+    employee = await _lock_active_employee_for_balance(db, employee_id)
+    author = await _resolve_balance_author(
         db,
         payload.created_by_employee_id,
         known_employee=employee,
@@ -289,10 +291,10 @@ async def list_balance_entries(
 
 async def accrue_year_for_active_employees(
     db: AsyncSession,
-    payload: VacationBalanceAccrueYearRequest,
+    payload: VacationBalanceAccrualCreate,
 ) -> VacationBalanceAccrueYearResponse:
     """Массово начисляет годовую норму активным сотрудникам в детерминированном порядке id ASC."""
-    await resolve_author_employee(db, payload.created_by_employee_id)
+    await _resolve_balance_author(db, payload.created_by_employee_id)
 
     employees_stmt = select(Employee).where(Employee.is_active.is_(True)).order_by(Employee.id.asc()).with_for_update()
     employees = (await db.execute(employees_stmt)).scalars().all()

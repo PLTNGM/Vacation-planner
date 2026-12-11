@@ -39,7 +39,7 @@ class VacationBalanceEntryResponse(BaseModel):
 
 
 class VacationBalanceAccrualCreate(BaseModel):
-    """Схема точечного начисления годовой нормы отпуска за год."""
+    """Схема точечного и массового начисления годовой нормы отпуска за год."""
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
@@ -52,10 +52,6 @@ class VacationBalanceAccrualCreate(BaseModel):
     def normalize_comment(cls, value: object) -> object:
         """Преобразует пустой комментарий в None."""
         return normalize_optional_text(value)
-
-
-class VacationBalanceAccrueYearRequest(VacationBalanceAccrualCreate):
-    """Схема массового годового начисления активным сотрудникам."""
 
 
 class VacationBalanceAccrueYearResponse(BaseModel):
