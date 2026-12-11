@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StrictInt, field_validator
 
 from src.schemas.common import normalize_optional_text
 from src.schemas.role import RoleBriefResponse
@@ -33,6 +33,7 @@ class EmployeeCreate(_EmployeeInputBase):
     first_name: str = Field(min_length=1, max_length=100)
     middle_name: str | None = Field(default=None, max_length=100)
     email: EmailStr = Field(max_length=255)
+    annual_vacation_days: StrictInt = Field(default=28, ge=0, le=366)
 
 
 class EmployeeUpdate(_EmployeeInputBase):
@@ -43,6 +44,7 @@ class EmployeeUpdate(_EmployeeInputBase):
     middle_name: str | None = Field(default=None, max_length=100)
     email: EmailStr | None = Field(default=None, max_length=255)
     is_active: bool | None = None
+    annual_vacation_days: StrictInt | None = Field(default=None, ge=0, le=366)
 
 
 class EmployeeResponse(BaseModel):
@@ -56,6 +58,7 @@ class EmployeeResponse(BaseModel):
     middle_name: str | None
     full_name: str
     email: str
+    annual_vacation_days: int
     is_active: bool
     created_at: datetime
     updated_at: datetime

@@ -9,6 +9,13 @@ MAX_PERIODS = 50
 MAX_TOTAL_CALENDAR_DAYS = 3660
 
 
+def validate_year_range(value: date) -> date:
+    """Проверяет, что год даты входит в поддерживаемый диапазон календаря."""
+    if not (MIN_YEAR <= value.year <= MAX_YEAR):
+        raise ValueError(f"Год даты должен быть в диапазоне {MIN_YEAR}..{MAX_YEAR}")
+    return value
+
+
 class VacationPeriodInput(BaseModel):
     """Входной период отпуска (обе границы включительно)."""
 
@@ -24,9 +31,7 @@ class VacationPeriodInput(BaseModel):
     @classmethod
     def _validate_year_range(cls, value: date) -> date:
         """Проверяет, что год даты входит в поддерживаемый диапазон календаря."""
-        if not (MIN_YEAR <= value.year <= MAX_YEAR):
-            raise ValueError(f"Год даты должен быть в диапазоне {MIN_YEAR}..{MAX_YEAR}")
-        return value
+        return validate_year_range(value)
 
     @model_validator(mode="after")
     def _validate_date_order(self) -> Self:

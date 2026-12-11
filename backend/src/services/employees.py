@@ -1,0 +1,101 @@
+from fastapi import HTTPException, status
+from sqlalchemy import ColumnElement, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.models.employee import Employee
+from src.routers._helpers import escape_like_pattern
+from src.schemas.common import EntityStatusFilter
+
+EMPLOYEE_ORDER_BY = (
+    Employee.last_name.asc(),
+    Employee.first_name.asc(),
+    func.coalesce(Employee.middle_name, "").asc(),
+    Employee.id.asc(),
+)
+
+
+def build_employee_filter_conditions(
+    status_filter: EntityStatusFilter,
+    q: str | None,
+) -> list[ColumnElement[bool]]:
+    """Формирует SQL-условия фильтрации сотрудников по статусу активности и строке поиска q."""
+    conditions: list[ColumnElement[bool]] = []
+    if status_filter == "active":
+        conditions.append(Employee.is_active.is_(True))
+    elif status_filter == "archived":
+        conditions.append(Employee.is_active.is_(False))
+
+    if q is not None:
+        normalized_q = q.strip()
+        if normalized_q:
+            pattern = f"%{escape_like_pattern(normalized_q)}%"
+            full_name_expr = func.concat_ws(" ", Employee.last_name, Employee.first_name, Employee.middle_name)
+            conditions.append(
+                or_(
+                    Employee.last_name.ilike(pattern, escape="\\"),
+                    Employee.first_name.ilike(pattern, escape="\\"),
+                    Employee.middle_name.ilike(pattern, escape="\\"),
+                    Employee.email.ilike(pattern, escape="\\"),
+                    full_name_expr.ilike(pattern, escape="\\"),
+                )
+            )
+    return conditions
+
+
+async def get_employee_or_404(
+    db: AsyncSession,
+    employee_id: int,
+    *,
+    not_found_detail: str | None = None,
+) -> Employee:
+    """Возвращает сотрудника по ID или выбрасывает 404 Not Found."""
+    employee = await db.get(Employee, employee_id)
+    if employee is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=not_found_detail or f"Сотрудник с id={employee_id} не найден",
+        )
+    return employee
+
+
+async def resolve_employee_or_404(
+    db: AsyncSession,
+    employee_id: int | None,
+    *,
+    known_employee: Employee | None = None,
+    not_found_detail: str | None = None,
+) -> Employee | None:
+    """Проверяет существование опционального сотрудника по ID (404 при отсутствии)."""
+    if employee_id is None:
+        return None
+    if known_employee is not None and known_employee.id == employee_id:
+        return known_employee
+    return await get_employee_or_404(db, employee_id, not_found_detail=not_found_detail)
+
+
+async def lock_employee_or_404(db: AsyncSession, employee_id: int) -> Employee:
+    """Блокирует строку сотрудника (FOR UPDATE) или выбрасывает 404 Not Found."""
+    stmt = select(Employee).where(Employee.id == employee_id).with_for_update()
+    employee = (await db.execute(stmt)).scalar_one_or_none()
+    if employee is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Сотрудник с id={employee_id} не найден",
+        )
+    return employee
+
+
+async def lock_active_employee_or_error(
+    db: AsyncSession,
+    employee_id: int,
+    *,
+    inactive_detail: str | None = None,
+) -> Employee:
+    """Блокирует строку активного сотрудника (FOR UPDATE); выбрасывает 404 или 409."""
+    employee = await lock_employee_or_404(db, employee_id)
+    if not employee.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=inactive_detail or f"Операция запрещена для архивного сотрудника id={employee_id}",
+        )
+    return employee

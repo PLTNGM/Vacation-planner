@@ -37,8 +37,8 @@ async def client(apply_migrations: None) -> AsyncIterator[AsyncClient]:
         async with test_engine.begin() as conn:
             await conn.execute(
                 text(
-                    "TRUNCATE TABLE group_role_assignments, control_groups, employees, roles, "
-                    "calendar_days, holidays, calendar_years RESTART IDENTITY CASCADE"
+                    "TRUNCATE TABLE vacation_balance_entries, vacation_requests, group_role_assignments, control_groups, "
+                    "employees, roles, calendar_days, holidays, calendar_years RESTART IDENTITY CASCADE"
                 )
             )
 
