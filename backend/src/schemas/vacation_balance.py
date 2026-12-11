@@ -31,6 +31,7 @@ class VacationBalanceEntryResponse(BaseModel):
     entry_type: BalanceEntryType
     days_delta: int
     accrual_year: int | None
+    vacation_request_id: int | None
     comment: str | None
     created_by_employee_id: int | None
     created_by_employee_full_name: str | None

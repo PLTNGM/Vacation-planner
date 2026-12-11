@@ -114,13 +114,8 @@ def build_balance_summary(employee: Employee, aggregate: BalanceAggregate | None
     )
 
 
-async def lock_active_employee_or_error(
-    db: AsyncSession,
-    employee_id: int,
-    *,
-    inactive_detail: str | None = None,
-) -> Employee:
-    """Блокирует строку активного сотрудника (FOR UPDATE); выбрасывает 404 или 409."""
+async def lock_employee_or_404(db: AsyncSession, employee_id: int) -> Employee:
+    """Блокирует строку сотрудника (FOR UPDATE) или выбрасывает 404 Not Found."""
     stmt = select(Employee).where(Employee.id == employee_id).with_for_update()
     employee = (await db.execute(stmt)).scalar_one_or_none()
     if employee is None:
@@ -128,6 +123,17 @@ async def lock_active_employee_or_error(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Сотрудник с id={employee_id} не найден",
         )
+    return employee
+
+
+async def lock_active_employee_or_error(
+    db: AsyncSession,
+    employee_id: int,
+    *,
+    inactive_detail: str | None = None,
+) -> Employee:
+    """Блокирует строку активного сотрудника (FOR UPDATE); выбрасывает 404 или 409."""
+    employee = await lock_employee_or_404(db, employee_id)
     if not employee.is_active:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -167,6 +173,7 @@ def build_entry_response(
         entry_type=entry.entry_type,
         days_delta=entry.days_delta,
         accrual_year=entry.accrual_year,
+        vacation_request_id=entry.vacation_request_id,
         comment=entry.comment,
         created_by_employee_id=entry.created_by_employee_id,
         created_by_employee_full_name=author_full_name,

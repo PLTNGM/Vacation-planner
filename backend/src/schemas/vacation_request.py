@@ -8,12 +8,11 @@ from src.schemas.common import normalize_optional_text
 from src.schemas.vacations import MAX_TOTAL_CALENDAR_DAYS, VacationPeriodInput
 
 
-class VacationRequestCreate(VacationPeriodInput):
-    """Схема создания заявки на отпуск за один непрерывный период."""
+class _VacationRequestCommentBase(BaseModel):
+    """Общий базовый класс с нормализацией опционального комментария заявки."""
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    employee_id: StrictInt = Field(ge=1)
     comment: str | None = Field(default=None, max_length=500)
 
     @field_validator("comment", mode="before")
@@ -22,12 +21,30 @@ class VacationRequestCreate(VacationPeriodInput):
         """Преобразует пустой комментарий в None."""
         return normalize_optional_text(value)
 
+
+class VacationRequestCreate(VacationPeriodInput, _VacationRequestCommentBase):
+    """Схема создания заявки на отпуск за один непрерывный период."""
+
+    employee_id: StrictInt = Field(ge=1)
+
     @model_validator(mode="after")
     def _validate_max_calendar_days(self) -> Self:
         """Проверяет, что календарная длительность периода не превышает допустимый лимит."""
         if self.calendar_days > MAX_TOTAL_CALENDAR_DAYS:
             raise ValueError(f"Календарная длительность периода не должна превышать {MAX_TOTAL_CALENDAR_DAYS} дней")
         return self
+
+
+class VacationRequestDecision(_VacationRequestCommentBase):
+    """Схема решения по заявке на отпуск (утверждение или отклонение)."""
+
+    reviewer_id: StrictInt | None = Field(default=None, ge=1)
+
+
+class VacationRequestCancel(_VacationRequestCommentBase):
+    """Схема отмены заявки на отпуск."""
+
+    actor_employee_id: StrictInt | None = Field(default=None, ge=1)
 
 
 class VacationRequestResponse(BaseModel):
