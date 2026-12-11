@@ -25,6 +25,10 @@ class Employee(Base):
         CheckConstraint("btrim(first_name) <> ''", name="ck_employees_first_name_non_empty"),
         CheckConstraint("middle_name IS NULL OR btrim(middle_name) <> ''", name="ck_employees_middle_name_non_empty"),
         CheckConstraint("btrim(email) <> ''", name="ck_employees_email_non_empty"),
+        CheckConstraint(
+            "annual_vacation_days BETWEEN 0 AND 366",
+            name="ck_employees_annual_vacation_days_range",
+        ),
         Index("ix_employees_is_active_name", "is_active", "last_name", "first_name", "id"),
     )
 
@@ -33,6 +37,12 @@ class Employee(Base):
     first_name: Mapped[str] = mapped_column(String(100), nullable=False)
     middle_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     email: Mapped[str] = mapped_column(String(255), nullable=False)
+    annual_vacation_days: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=28,
+        server_default=text("28"),
+    )
     is_active: Mapped[bool] = mapped_column(
         Boolean,
         nullable=False,

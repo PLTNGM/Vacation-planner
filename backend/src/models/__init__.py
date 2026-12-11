@@ -3,8 +3,10 @@ from src.models.control_group import ControlGroup
 from src.models.employee import Employee
 from src.models.group_role_assignment import GroupRoleAssignment
 from src.models.role import Role
+from src.models.vacation_balance import BalanceEntryType, VacationBalanceEntry
 
 __all__ = [
+    "BalanceEntryType",
     "CalendarDay",
     "CalendarYear",
     "ControlGroup",
@@ -14,4 +16,5 @@ __all__ = [
     "GroupRoleAssignment",
     "Holiday",
     "Role",
+    "VacationBalanceEntry",
 ]
