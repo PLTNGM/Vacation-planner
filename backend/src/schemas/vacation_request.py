@@ -8,6 +8,27 @@ from src.schemas.common import normalize_optional_text
 from src.schemas.vacations import MAX_TOTAL_CALENDAR_DAYS, VacationPeriodInput, validate_year_range
 
 
+class PeriodBoundsError(ValueError):
+    """Ошибка валидации границ периода отпуска с признаком причины."""
+
+    def __init__(self, message: str, *, is_date_order: bool = False) -> None:
+        super().__init__(message)
+        self.is_date_order = is_date_order
+
+
+def validate_period_bounds(start_date: date, end_date: date) -> None:
+    """Проверяет порядок дат и максимальную календарную длительность периода."""
+    if start_date > end_date:
+        raise PeriodBoundsError(
+            "Дата начала start_date не может быть позже даты окончания end_date",
+            is_date_order=True,
+        )
+    if (end_date - start_date).days + 1 > MAX_TOTAL_CALENDAR_DAYS:
+        raise PeriodBoundsError(
+            f"Календарная длительность периода не должна превышать {MAX_TOTAL_CALENDAR_DAYS} дней",
+        )
+
+
 class _VacationRequestCommentBase(BaseModel):
     """Общий базовый класс с нормализацией опционального комментария заявки."""
 
@@ -30,8 +51,7 @@ class VacationRequestCreate(VacationPeriodInput, _VacationRequestCommentBase):
     @model_validator(mode="after")
     def _validate_max_calendar_days(self) -> Self:
         """Проверяет, что календарная длительность периода не превышает допустимый лимит."""
-        if self.calendar_days > MAX_TOTAL_CALENDAR_DAYS:
-            raise ValueError(f"Календарная длительность периода не должна превышать {MAX_TOTAL_CALENDAR_DAYS} дней")
+        validate_period_bounds(self.start_date, self.end_date)
         return self
 
 
@@ -53,10 +73,7 @@ class VacationRequestUpdate(_VacationRequestCommentBase):
     def _validate_date_pair(self) -> Self:
         """Проверяет порядок и максимальную длительность периода при передаче обеих дат."""
         if self.start_date is not None and self.end_date is not None:
-            if self.start_date > self.end_date:
-                raise ValueError("Дата начала start_date не может быть позже даты окончания end_date")
-            if (self.end_date - self.start_date).days + 1 > MAX_TOTAL_CALENDAR_DAYS:
-                raise ValueError(f"Календарная длительность периода не должна превышать {MAX_TOTAL_CALENDAR_DAYS} дней")
+            validate_period_bounds(self.start_date, self.end_date)
         return self
 
 

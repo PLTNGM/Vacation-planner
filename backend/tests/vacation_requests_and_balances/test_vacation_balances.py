@@ -2,67 +2,72 @@ import asyncio
 
 from httpx import AsyncClient
 
-
-async def _create_employee(
-    client: AsyncClient,
-    last_name: str,
-    first_name: str,
-    email: str,
-    *,
-    middle_name: str | None = None,
-    annual_vacation_days: int | None = None,
-) -> dict[str, object]:
-    """Создаёт сотрудника через публичный API и возвращает JSON-представление."""
-    payload: dict[str, object] = {
-        "last_name": last_name,
-        "first_name": first_name,
-        "email": email,
-    }
-    if middle_name is not None:
-        payload["middle_name"] = middle_name
-    if annual_vacation_days is not None:
-        payload["annual_vacation_days"] = annual_vacation_days
-    response = await client.post("/api/v1/employees", json=payload)
-    assert response.status_code == 201, response.text
-    result: dict[str, object] = response.json()
-    return result
+from tests.vacation_requests_and_balances._helpers import (
+    accrue_year,
+    adjust_balance,
+    create_employee,
+    get_vacation_balance,
+)
 
 
-async def test_employee_annual_vacation_days_default_create_patch_and_validation(client: AsyncClient) -> None:
-    """Годовая норма отпуска сотрудника по умолчанию равна 28, настраивается при создании/PATCH и валидируется."""
-    default_emp = await _create_employee(client, "Иванов", "Иван", "ivanov@company.ru")
-    assert default_emp["annual_vacation_days"] == 28
+async def test_vacation_balances_openapi_tags(client: AsyncClient) -> None:
+    """Эндпоинты балансов и операций баланса помечены тегом vacation-balances в OpenAPI."""
+    openapi_response = await client.get("/openapi.json")
+    assert openapi_response.status_code == 200
+    paths = openapi_response.json()["paths"]
+    assert paths["/api/v1/vacation-balances"]["get"]["tags"] == ["vacation-balances"]
+    assert paths["/api/v1/vacation-balances/accrue-year"]["post"]["tags"] == ["vacation-balances"]
+    assert paths["/api/v1/employees/{employee_id}/vacation-balance"]["get"]["tags"] == ["vacation-balances"]
+    assert paths["/api/v1/employees/{employee_id}/vacation-balance/entries"]["get"]["tags"] == ["vacation-balances"]
+    assert paths["/api/v1/employees/{employee_id}/vacation-balance/adjustments"]["post"]["tags"] == ["vacation-balances"]
+    assert paths["/api/v1/employees/{employee_id}/vacation-balance/accruals"]["post"]["tags"] == ["vacation-balances"]
 
-    custom_emp = await _create_employee(
+
+async def test_employee_annual_vacation_days_default_and_custom_values(client: AsyncClient) -> None:
+    """Годовая норма отпуска по умолчанию равна 28, настраивается от 0 до 366 и видна в карточке и списке."""
+    default_employee = await create_employee(client, "Иванов", "Иван", "ivanov@company.ru")
+    assert default_employee["annual_vacation_days"] == 28
+
+    custom_employee = await create_employee(
         client,
         "Петрова",
         "Анна",
         "petrova@company.ru",
         annual_vacation_days=31,
     )
-    assert custom_emp["annual_vacation_days"] == 31
+    assert custom_employee["annual_vacation_days"] == 31
 
-    zero_emp = await _create_employee(
+    zero_norm_employee = await create_employee(
         client,
         "Сидоров",
         "Олег",
         "sidorov@company.ru",
         annual_vacation_days=0,
     )
-    assert zero_emp["annual_vacation_days"] == 0
+    assert zero_norm_employee["annual_vacation_days"] == 0
 
-    max_emp = await _create_employee(
+    max_norm_employee = await create_employee(
         client,
         "Козлов",
         "Пётр",
         "kozlov@company.ru",
         annual_vacation_days=366,
     )
-    assert max_emp["annual_vacation_days"] == 366
+    assert max_norm_employee["annual_vacation_days"] == 366
 
-    # Невалидные значения при создании -> 422
+    detail_response = await client.get(f"/api/v1/employees/{custom_employee['id']}")
+    assert detail_response.status_code == 200
+    assert detail_response.json()["annual_vacation_days"] == 31
+
+    list_response = await client.get("/api/v1/employees", params={"q": "petrova@company.ru"})
+    assert list_response.status_code == 200
+    assert list_response.json()["items"][0]["annual_vacation_days"] == 31
+
+
+async def test_employee_annual_vacation_days_patch_and_validation(client: AsyncClient) -> None:
+    """Годовая норма отпуска обновляется через PATCH и отклоняет невалидные значения при создании и правке."""
     for bad_value in (-1, 367, None, True):
-        bad_res = await client.post(
+        bad_create = await client.post(
             "/api/v1/employees",
             json={
                 "last_name": "Тест",
@@ -71,47 +76,37 @@ async def test_employee_annual_vacation_days_default_create_patch_and_validation
                 "annual_vacation_days": bad_value,
             },
         )
-        assert bad_res.status_code == 422
+        assert bad_create.status_code == 422
 
-    # Детальная карточка и список включают annual_vacation_days
-    detail_res = await client.get(f"/api/v1/employees/{custom_emp['id']}")
-    assert detail_res.status_code == 200
-    assert detail_res.json()["annual_vacation_days"] == 31
-
-    list_res = await client.get("/api/v1/employees", params={"q": "petrova@company.ru"})
-    assert list_res.status_code == 200
-    assert list_res.json()["items"][0]["annual_vacation_days"] == 31
-
-    # PATCH обновляет annual_vacation_days и отклоняет явный null / выход за диапазон с 422
-    updated_res = await client.patch(
-        f"/api/v1/employees/{default_emp['id']}",
+    employee = await create_employee(client, "Иванов", "Иван", "ivanov_norm@company.ru")
+    updated_response = await client.patch(
+        f"/api/v1/employees/{employee['id']}",
         json={"annual_vacation_days": 35},
     )
-    assert updated_res.status_code == 200
-    assert updated_res.json()["annual_vacation_days"] == 35
+    assert updated_response.status_code == 200
+    assert updated_response.json()["annual_vacation_days"] == 35
 
-    # Повторный PATCH без annual_vacation_days сохраняет текущее значение
-    noop_res = await client.patch(
-        f"/api/v1/employees/{default_emp['id']}",
+    noop_response = await client.patch(
+        f"/api/v1/employees/{employee['id']}",
         json={"first_name": "Иван"},
     )
-    assert noop_res.status_code == 200
-    assert noop_res.json()["annual_vacation_days"] == 35
+    assert noop_response.status_code == 200
+    assert noop_response.json()["annual_vacation_days"] == 35
 
     for bad_patch in (None, -1, 367, True):
-        bad_patch_res = await client.patch(
-            f"/api/v1/employees/{default_emp['id']}",
+        bad_patch_response = await client.patch(
+            f"/api/v1/employees/{employee['id']}",
             json={"annual_vacation_days": bad_patch},
         )
-        assert bad_patch_res.status_code == 422
+        assert bad_patch_response.status_code == 422
 
 
-async def test_get_employee_vacation_balance_empty_and_not_found(client: AsyncClient) -> None:
-    """GET /employees/{id}/vacation-balance возвращает нулевую сводку или 404 для несуществующего сотрудника."""
-    missing = await client.get("/api/v1/employees/999/vacation-balance")
-    assert missing.status_code == 404
+async def test_get_employee_vacation_balance_empty_archived_and_not_found(client: AsyncClient) -> None:
+    """GET /employees/{id}/vacation-balance возвращает нулевую сводку, читает архивного сотрудника и отдаёт 404."""
+    missing_response = await client.get("/api/v1/employees/999/vacation-balance")
+    assert missing_response.status_code == 404
 
-    emp = await _create_employee(
+    employee = await create_employee(
         client,
         "Смирнов",
         "Алексей",
@@ -119,10 +114,9 @@ async def test_get_employee_vacation_balance_empty_and_not_found(client: AsyncCl
         middle_name="Игоревич",
         annual_vacation_days=30,
     )
-    res = await client.get(f"/api/v1/employees/{emp['id']}/vacation-balance")
-    assert res.status_code == 200
-    assert res.json() == {
-        "employee_id": emp["id"],
+    summary = await get_vacation_balance(client, employee["id"])
+    assert summary == {
+        "employee_id": employee["id"],
         "employee_full_name": "Смирнов Алексей Игоревич",
         "is_active": True,
         "annual_vacation_days": 30,
@@ -133,79 +127,43 @@ async def test_get_employee_vacation_balance_empty_and_not_found(client: AsyncCl
         "accrued_years": [],
     }
 
-    # Архивный сотрудник по-прежнему доступен для чтения баланса
-    assert (await client.delete(f"/api/v1/employees/{emp['id']}")).status_code == 204
-    archived_res = await client.get(f"/api/v1/employees/{emp['id']}/vacation-balance")
-    assert archived_res.status_code == 200
-    assert archived_res.json()["is_active"] is False
+    assert (await client.delete(f"/api/v1/employees/{employee['id']}")).status_code == 204
+    archived_summary = await get_vacation_balance(client, employee["id"])
+    assert archived_summary["is_active"] is False
 
 
-async def test_spot_annual_accrual_and_norm_change_isolation(client: AsyncClient) -> None:
-    """Точечное годовое начисление создаёт annual_accrual, защищено от дублей и не переписывается при смене нормы."""
-    author = await _create_employee(client, "Админов", "Борис", "adminov@company.ru")
-    emp = await _create_employee(client, "Орлов", "Денис", "orlov@company.ru", annual_vacation_days=28)
+async def test_spot_annual_accrual_records_entry_and_isolates_norm_changes(client: AsyncClient) -> None:
+    """Точечное начисление фиксирует годовую норму в журнале и не переписывается при последующем изменении нормы."""
+    author = await create_employee(client, "Админов", "Борис", "adminov@company.ru")
+    employee = await create_employee(client, "Орлов", "Денис", "orlov@company.ru", annual_vacation_days=28)
 
-    # Несуществующий сотрудник или автор -> 404
-    assert (await client.post("/api/v1/employees/999/vacation-balance/accruals", json={"year": 2026})).status_code == 404
-    assert (
-        await client.post(
-            f"/api/v1/employees/{emp['id']}/vacation-balance/accruals",
-            json={"year": 2026, "created_by_employee_id": 999},
-        )
-    ).status_code == 404
-
-    # Невалидный год/комментарий -> 422
-    for bad_payload in (
-        {"year": 1899},
-        {"year": 2101},
-        {"year": True},
-        {"year": 2026, "comment": "x" * 501},
-    ):
-        assert (
-            await client.post(f"/api/v1/employees/{emp['id']}/vacation-balance/accruals", json=bad_payload)
-        ).status_code == 422
-
-    # Сначала начисляем 2027 год с пустым пробельным комментарием (нормализуется в None)
-    accrual_2027 = await client.post(
-        f"/api/v1/employees/{emp['id']}/vacation-balance/accruals",
-        json={"year": 2027, "comment": "   ", "created_by_employee_id": author["id"]},
+    accrual_2027 = await accrue_year(
+        client,
+        employee["id"],
+        2027,
+        comment="   ",
+        created_by_employee_id=author["id"],
     )
-    assert accrual_2027.status_code == 201, accrual_2027.text
-    body_2027 = accrual_2027.json()
-    assert body_2027["employee_id"] == emp["id"]
-    assert body_2027["entry_type"] == "annual_accrual"
-    assert body_2027["days_delta"] == 28
-    assert body_2027["accrual_year"] == 2027
-    assert body_2027["comment"] is None
-    assert body_2027["created_by_employee_id"] == author["id"]
-    assert body_2027["created_by_employee_full_name"] == "Админов Борис"
-    assert body_2027["created_at"] is not None
+    assert accrual_2027["employee_id"] == employee["id"]
+    assert accrual_2027["entry_type"] == "annual_accrual"
+    assert accrual_2027["days_delta"] == 28
+    assert accrual_2027["accrual_year"] == 2027
+    assert accrual_2027["comment"] is None
+    assert accrual_2027["created_by_employee_id"] == author["id"]
+    assert accrual_2027["created_by_employee_full_name"] == "Админов Борис"
+    assert accrual_2027["created_at"] is not None
 
-    # Повторное начисление за 2027 год -> 409 Conflict
-    dup_2027 = await client.post(
-        f"/api/v1/employees/{emp['id']}/vacation-balance/accruals",
-        json={"year": 2027},
-    )
-    assert dup_2027.status_code == 409
+    assert (await client.patch(f"/api/v1/employees/{employee['id']}", json={"annual_vacation_days": 35})).status_code == 200
 
-    # Меняем годовую норму сотрудника на 35 дней и начисляем 2026 год
-    assert (await client.patch(f"/api/v1/employees/{emp['id']}", json={"annual_vacation_days": 35})).status_code == 200
+    accrual_2026 = await accrue_year(client, employee["id"], 2026, comment="  Годовая норма 2026  ")
+    assert accrual_2026["days_delta"] == 35
+    assert accrual_2026["comment"] == "Годовая норма 2026"
+    assert accrual_2026["created_by_employee_id"] is None
+    assert accrual_2026["created_by_employee_full_name"] is None
 
-    accrual_2026 = await client.post(
-        f"/api/v1/employees/{emp['id']}/vacation-balance/accruals",
-        json={"year": 2026, "comment": "  Квота 2026  "},
-    )
-    assert accrual_2026.status_code == 201
-    assert accrual_2026.json()["days_delta"] == 35
-    assert accrual_2026.json()["comment"] == "Квота 2026"
-    assert accrual_2026.json()["created_by_employee_id"] is None
-    assert accrual_2026.json()["created_by_employee_full_name"] is None
-
-    # Сводка: 28 + 35 = 63, accrued_years отсортирован по возрастанию [2026, 2027]
-    summary = await client.get(f"/api/v1/employees/{emp['id']}/vacation-balance")
-    assert summary.status_code == 200
-    assert summary.json() == {
-        "employee_id": emp["id"],
+    summary = await get_vacation_balance(client, employee["id"])
+    assert summary == {
+        "employee_id": employee["id"],
         "employee_full_name": "Орлов Денис",
         "is_active": True,
         "annual_vacation_days": 35,
@@ -216,30 +174,84 @@ async def test_spot_annual_accrual_and_norm_change_isolation(client: AsyncClient
         "accrued_years": [2026, 2027],
     }
 
-    # Допускается годовая норма 0 дней при начислении
-    zero_emp = await _create_employee(client, "Нолев", "Пётр", "nolev@company.ru", annual_vacation_days=0)
-    zero_accrual = await client.post(
-        f"/api/v1/employees/{zero_emp['id']}/vacation-balance/accruals",
-        json={"year": 2026},
-    )
-    assert zero_accrual.status_code == 201
-    assert zero_accrual.json()["days_delta"] == 0
+    zero_norm_employee = await create_employee(client, "Нолев", "Пётр", "nolev@company.ru", annual_vacation_days=0)
+    zero_accrual = await accrue_year(client, zero_norm_employee["id"], 2026)
+    assert zero_accrual["days_delta"] == 0
 
-    # Архивация запрещает точечное начисление -> 409
-    assert (await client.delete(f"/api/v1/employees/{emp['id']}")).status_code == 204
-    archived_accrual = await client.post(
-        f"/api/v1/employees/{emp['id']}/vacation-balance/accruals",
+
+async def test_spot_annual_accrual_rejects_duplicates_invalid_inputs_and_archived(client: AsyncClient) -> None:
+    """Точечное начисление отклоняет дубль года (409), архивного сотрудника (409), 404 и невалидные данные (422)."""
+    employee = await create_employee(client, "Орлов", "Денис", "orlov_guards@company.ru", annual_vacation_days=28)
+
+    assert (await client.post("/api/v1/employees/999/vacation-balance/accruals", json={"year": 2026})).status_code == 404
+    assert (
+        await client.post(
+            f"/api/v1/employees/{employee['id']}/vacation-balance/accruals",
+            json={"year": 2026, "created_by_employee_id": 999},
+        )
+    ).status_code == 404
+
+    for bad_payload in (
+        {"year": 1899},
+        {"year": 2101},
+        {"year": True},
+        {"year": 2026, "comment": "x" * 501},
+    ):
+        assert (
+            await client.post(f"/api/v1/employees/{employee['id']}/vacation-balance/accruals", json=bad_payload)
+        ).status_code == 422
+
+    await accrue_year(client, employee["id"], 2027)
+    duplicate_response = await client.post(
+        f"/api/v1/employees/{employee['id']}/vacation-balance/accruals",
+        json={"year": 2027},
+    )
+    assert duplicate_response.status_code == 409
+
+    assert (await client.delete(f"/api/v1/employees/{employee['id']}")).status_code == 204
+    archived_response = await client.post(
+        f"/api/v1/employees/{employee['id']}/vacation-balance/accruals",
         json={"year": 2028},
     )
-    assert archived_accrual.status_code == 409
+    assert archived_response.status_code == 409
 
 
-async def test_manual_adjustments_validation_balance_guard_and_archived(client: AsyncClient) -> None:
-    """Ручные корректировки требуют непустой comment, days_delta != 0 и блокируют уход баланса в минус."""
-    author = await _create_employee(client, "Админов", "Иван", "admin_adj@company.ru")
-    emp = await _create_employee(client, "Волков", "Сергей", "volkov@company.ru")
+async def test_manual_adjustment_updates_balance_and_allows_exact_zero(client: AsyncClient) -> None:
+    """Ручные положительные и отрицательные корректировки обновляют баланс и допускают списание ровно до 0."""
+    author = await create_employee(client, "Админов", "Иван", "admin_adj@company.ru")
+    employee = await create_employee(client, "Волков", "Сергей", "volkov@company.ru")
 
-    # 404 для отсутствующего сотрудника и отсутствующего автора
+    positive_entry = await adjust_balance(
+        client,
+        employee["id"],
+        10,
+        "  Перенос остатка с 2025  ",
+        created_by_employee_id=author["id"],
+    )
+    assert positive_entry["entry_type"] == "manual_adjustment"
+    assert positive_entry["days_delta"] == 10
+    assert positive_entry["accrual_year"] is None
+    assert positive_entry["comment"] == "Перенос остатка с 2025"
+    assert positive_entry["created_by_employee_id"] == author["id"]
+    assert positive_entry["created_by_employee_full_name"] == "Админов Иван"
+
+    partial_deduction = await adjust_balance(client, employee["id"], -4, "Корректировка ошибки")
+    assert partial_deduction["days_delta"] == -4
+
+    exact_zero_deduction = await adjust_balance(client, employee["id"], -6, "Обнуление остатка")
+    assert exact_zero_deduction["days_delta"] == -6
+
+    summary = await get_vacation_balance(client, employee["id"])
+    assert summary["total_balance"] == 0
+    assert summary["available_balance"] == 0
+    assert summary["used_days"] == 0
+    assert summary["accrued_years"] == []
+
+
+async def test_manual_adjustment_rejects_overdraw_invalid_inputs_and_archived(client: AsyncClient) -> None:
+    """Ручные корректировки отклоняют перерасход (409), архивного сотрудника (409), 404 и ошибки валидации (422)."""
+    employee = await create_employee(client, "Волков", "Сергей", "volkov_guards@company.ru")
+
     assert (
         await client.post(
             "/api/v1/employees/999/vacation-balance/adjustments",
@@ -248,12 +260,11 @@ async def test_manual_adjustments_validation_balance_guard_and_archived(client: 
     ).status_code == 404
     assert (
         await client.post(
-            f"/api/v1/employees/{emp['id']}/vacation-balance/adjustments",
+            f"/api/v1/employees/{employee['id']}/vacation-balance/adjustments",
             json={"days_delta": 5, "comment": "Начальный остаток", "created_by_employee_id": 999},
         )
     ).status_code == 404
 
-    # 422 для days_delta = 0 / bool и пустого/отсутствующего/слишком длинного comment
     for bad_payload in (
         {"days_delta": 0, "comment": "Причина"},
         {"days_delta": True, "comment": "Причина"},
@@ -264,161 +275,106 @@ async def test_manual_adjustments_validation_balance_guard_and_archived(client: 
     ):
         assert (
             await client.post(
-                f"/api/v1/employees/{emp['id']}/vacation-balance/adjustments",
+                f"/api/v1/employees/{employee['id']}/vacation-balance/adjustments",
                 json=bad_payload,
             )
         ).status_code == 422
 
-    # Отрицательная корректировка при нулевом балансе -> 409
     overdraw_empty = await client.post(
-        f"/api/v1/employees/{emp['id']}/vacation-balance/adjustments",
+        f"/api/v1/employees/{employee['id']}/vacation-balance/adjustments",
         json={"days_delta": -1, "comment": "Списание"},
     )
     assert overdraw_empty.status_code == 409
 
-    # Положительная корректировка +10
-    pos_res = await client.post(
-        f"/api/v1/employees/{emp['id']}/vacation-balance/adjustments",
-        json={"days_delta": 10, "comment": "  Перенос остатка с 2025  ", "created_by_employee_id": author["id"]},
-    )
-    assert pos_res.status_code == 201, pos_res.text
-    pos_body = pos_res.json()
-    assert pos_body["entry_type"] == "manual_adjustment"
-    assert pos_body["days_delta"] == 10
-    assert pos_body["accrual_year"] is None
-    assert pos_body["comment"] == "Перенос остатка с 2025"
-    assert pos_body["created_by_employee_id"] == author["id"]
-    assert pos_body["created_by_employee_full_name"] == "Админов Иван"
-
-    # Попытка списать -11 при доступном балансе 10 -> 409
+    await adjust_balance(client, employee["id"], 10, "Начальный остаток")
     overdraw = await client.post(
-        f"/api/v1/employees/{emp['id']}/vacation-balance/adjustments",
+        f"/api/v1/employees/{employee['id']}/vacation-balance/adjustments",
         json={"days_delta": -11, "comment": "Лишнее списание"},
     )
     assert overdraw.status_code == 409
 
-    # Списание -4 оставляет 6, затем -6 ровно до 0 разрешено
-    neg_partial = await client.post(
-        f"/api/v1/employees/{emp['id']}/vacation-balance/adjustments",
-        json={"days_delta": -4, "comment": "Корректировка ошибки"},
-    )
-    assert neg_partial.status_code == 201
-    assert neg_partial.json()["days_delta"] == -4
-
-    neg_exact_zero = await client.post(
-        f"/api/v1/employees/{emp['id']}/vacation-balance/adjustments",
-        json={"days_delta": -6, "comment": "Обнуление остатка"},
-    )
-    assert neg_exact_zero.status_code == 201
-
-    summary = await client.get(f"/api/v1/employees/{emp['id']}/vacation-balance")
-    assert summary.status_code == 200
-    assert summary.json()["total_balance"] == 0
-    assert summary.json()["available_balance"] == 0
-    assert summary.json()["used_days"] == 0
-    assert summary.json()["accrued_years"] == []
-
-    # Архивация запрещает корректировки -> 409
-    assert (await client.delete(f"/api/v1/employees/{emp['id']}")).status_code == 204
-    archived_adj = await client.post(
-        f"/api/v1/employees/{emp['id']}/vacation-balance/adjustments",
+    assert (await client.delete(f"/api/v1/employees/{employee['id']}")).status_code == 204
+    archived_adjustment = await client.post(
+        f"/api/v1/employees/{employee['id']}/vacation-balance/adjustments",
         json={"days_delta": 5, "comment": "После архивации"},
     )
-    assert archived_adj.status_code == 409
+    assert archived_adjustment.status_code == 409
 
 
-async def test_list_balance_entries_pagination_filtering_and_ordering(client: AsyncClient) -> None:
-    """GET /employees/{id}/vacation-balance/entries возвращает историю в порядке created_at DESC, id DESC."""
+async def test_list_balance_entries_supports_pagination_type_filter_and_archived_history(client: AsyncClient) -> None:
+    """GET /employees/{id}/vacation-balance/entries фильтрует по entry_type, пагинирует и сохраняет историю в архиве."""
     assert (await client.get("/api/v1/employees/999/vacation-balance/entries")).status_code == 404
 
-    author = await _create_employee(client, "Бухгалтеров", "Антон", "buh@company.ru")
-    emp = await _create_employee(client, "Соколов", "Максим", "sokolov@company.ru", annual_vacation_days=28)
-    other = await _create_employee(client, "Чужой", "Сотрудник", "other@company.ru")
+    author = await create_employee(client, "Бухгалтеров", "Антон", "buh@company.ru")
+    employee = await create_employee(client, "Соколов", "Максим", "sokolov@company.ru", annual_vacation_days=28)
+    other_employee = await create_employee(client, "Чужой", "Сотрудник", "other@company.ru")
 
-    # Пустая история
-    empty_res = await client.get(f"/api/v1/employees/{emp['id']}/vacation-balance/entries")
-    assert empty_res.status_code == 200
-    assert empty_res.json() == {"items": [], "total": 0, "limit": 50, "offset": 0}
+    empty_response = await client.get(f"/api/v1/employees/{employee['id']}/vacation-balance/entries")
+    assert empty_response.status_code == 200
+    assert empty_response.json() == {"items": [], "total": 0, "limit": 50, "offset": 0}
 
-    # Создаём операции для emp (и одну для other, которая не должна попасть в выборку)
-    e1 = (
-        await client.post(
-            f"/api/v1/employees/{emp['id']}/vacation-balance/accruals",
-            json={"year": 2026, "comment": "Начисление 2026", "created_by_employee_id": author["id"]},
-        )
-    ).json()
-    e2 = (
-        await client.post(
-            f"/api/v1/employees/{emp['id']}/vacation-balance/adjustments",
-            json={"days_delta": 3, "comment": "Бонус"},
-        )
-    ).json()
-    e3 = (
-        await client.post(
-            f"/api/v1/employees/{emp['id']}/vacation-balance/adjustments",
-            json={"days_delta": -2, "comment": "Списание", "created_by_employee_id": author["id"]},
-        )
-    ).json()
-    assert (
-        await client.post(
-            f"/api/v1/employees/{other['id']}/vacation-balance/accruals",
-            json={"year": 2026},
-        )
-    ).status_code == 201
+    accrual_entry = await accrue_year(
+        client,
+        employee["id"],
+        2026,
+        comment="Начисление 2026",
+        created_by_employee_id=author["id"],
+    )
+    bonus_entry = await adjust_balance(client, employee["id"], 3, "Бонус")
+    deduction_entry = await adjust_balance(
+        client,
+        employee["id"],
+        -2,
+        "Списание",
+        created_by_employee_id=author["id"],
+    )
+    await accrue_year(client, other_employee["id"], 2026)
 
-    all_entries = await client.get(f"/api/v1/employees/{emp['id']}/vacation-balance/entries")
+    all_entries = await client.get(f"/api/v1/employees/{employee['id']}/vacation-balance/entries")
     assert all_entries.status_code == 200
     body = all_entries.json()
     assert body["total"] == 3
     assert body["limit"] == 50
     assert body["offset"] == 0
-    assert [item["id"] for item in body["items"]] == [e3["id"], e2["id"], e1["id"]]
+    assert [item["id"] for item in body["items"]] == [deduction_entry["id"], bonus_entry["id"], accrual_entry["id"]]
     assert [item["created_by_employee_full_name"] for item in body["items"]] == [
         "Бухгалтеров Антон",
         None,
         "Бухгалтеров Антон",
     ]
 
-    # Пагинация
-    page = await client.get(
-        f"/api/v1/employees/{emp['id']}/vacation-balance/entries",
+    page_response = await client.get(
+        f"/api/v1/employees/{employee['id']}/vacation-balance/entries",
         params={"limit": 1, "offset": 1},
     )
-    assert page.status_code == 200
-    assert page.json()["total"] == 3
-    assert [item["id"] for item in page.json()["items"]] == [e2["id"]]
+    assert page_response.status_code == 200
+    assert page_response.json()["total"] == 3
+    assert [item["id"] for item in page_response.json()["items"]] == [bonus_entry["id"]]
 
-    # Фильтр по entry_type
     only_adjustments = await client.get(
-        f"/api/v1/employees/{emp['id']}/vacation-balance/entries",
+        f"/api/v1/employees/{employee['id']}/vacation-balance/entries",
         params={"entry_type": "manual_adjustment"},
     )
     assert only_adjustments.status_code == 200
     assert only_adjustments.json()["total"] == 2
-    assert [item["id"] for item in only_adjustments.json()["items"]] == [e3["id"], e2["id"]]
+    assert [item["id"] for item in only_adjustments.json()["items"]] == [deduction_entry["id"], bonus_entry["id"]]
 
-    # Невалидные query-параметры -> 422
-    for bad_params in (
-        {"limit": 0},
-        {"limit": 201},
-        {"offset": -1},
-        {"entry_type": "unknown"},
-    ):
-        assert (await client.get(f"/api/v1/employees/{emp['id']}/vacation-balance/entries", params=bad_params)).status_code == 422
+    for bad_params in ({"limit": 0}, {"limit": 201}, {"offset": -1}, {"entry_type": "unknown"}):
+        assert (
+            await client.get(f"/api/v1/employees/{employee['id']}/vacation-balance/entries", params=bad_params)
+        ).status_code == 422
 
-    # Архивация сотрудника сохраняет историю операций
-    assert (await client.delete(f"/api/v1/employees/{emp['id']}")).status_code == 204
-    archived_history = await client.get(f"/api/v1/employees/{emp['id']}/vacation-balance/entries")
+    assert (await client.delete(f"/api/v1/employees/{employee['id']}")).status_code == 204
+    archived_history = await client.get(f"/api/v1/employees/{employee['id']}/vacation-balance/entries")
     assert archived_history.status_code == 200
     assert archived_history.json()["total"] == 3
 
 
-async def test_mass_accrue_year_is_idempotent_skips_archived_and_respects_norms(client: AsyncClient) -> None:
-    """POST /vacation-balances/accrue-year начисляет активным по ORDER BY id, пропускает начисленных и архивных."""
-    # Когда нет сотрудников -> пустая сводка 200 OK
-    empty_res = await client.post("/api/v1/vacation-balances/accrue-year", json={"year": 2026})
-    assert empty_res.status_code == 200
-    assert empty_res.json() == {
+async def test_mass_accrue_year_handles_empty_company_and_skips_accrued_and_archived(client: AsyncClient) -> None:
+    """POST /vacation-balances/accrue-year идемпотентно начисляет только активным без начисления за год."""
+    empty_response = await client.post("/api/v1/vacation-balances/accrue-year", json={"year": 2026})
+    assert empty_response.status_code == 200
+    assert empty_response.json() == {
         "year": 2026,
         "accrued_count": 0,
         "skipped_count": 0,
@@ -426,82 +382,72 @@ async def test_mass_accrue_year_is_idempotent_skips_archived_and_respects_norms(
         "skipped_employee_ids": [],
     }
 
-    emp1 = await _create_employee(client, "Первый", "Иван", "first@company.ru", annual_vacation_days=28)
-    emp2 = await _create_employee(client, "Второй", "Пётр", "second@company.ru", annual_vacation_days=31)
-    emp3_archived = await _create_employee(client, "Третий", "Архив", "third@company.ru", annual_vacation_days=28)
-    assert (await client.delete(f"/api/v1/employees/{emp3_archived['id']}")).status_code == 204
+    first_employee = await create_employee(client, "Первый", "Иван", "first@company.ru", annual_vacation_days=28)
+    second_employee = await create_employee(client, "Второй", "Пётр", "second@company.ru", annual_vacation_days=31)
+    archived_employee = await create_employee(client, "Третий", "Архив", "third@company.ru", annual_vacation_days=28)
+    assert (await client.delete(f"/api/v1/employees/{archived_employee['id']}")).status_code == 204
 
-    # Несуществующий автор -> 404; невалидный год -> 422
-    assert (
-        await client.post(
-            "/api/v1/vacation-balances/accrue-year",
-            json={"year": 2026, "created_by_employee_id": 999},
-        )
-    ).status_code == 404
-    assert (
-        await client.post(
-            "/api/v1/vacation-balances/accrue-year",
-            json={"year": 1899},
-        )
-    ).status_code == 422
+    await accrue_year(client, first_employee["id"], 2026)
 
-    # Точечно начисляем emp1 за 2026 заранее
-    assert (
-        await client.post(
-            f"/api/v1/employees/{emp1['id']}/vacation-balance/accruals",
-            json={"year": 2026},
-        )
-    ).status_code == 201
-
-    # Массовое начисление: emp1 пропускается, emp2 начисляется 31 день, emp3_archived не участвует
     first_mass = await client.post(
         "/api/v1/vacation-balances/accrue-year",
-        json={"year": 2026, "comment": "  Массовое открытие 2026  ", "created_by_employee_id": emp1["id"]},
+        json={
+            "year": 2026,
+            "comment": "  Массовое открытие 2026  ",
+            "created_by_employee_id": first_employee["id"],
+        },
     )
     assert first_mass.status_code == 200, first_mass.text
     assert first_mass.json() == {
         "year": 2026,
         "accrued_count": 1,
         "skipped_count": 1,
-        "accrued_employee_ids": [emp2["id"]],
-        "skipped_employee_ids": [emp1["id"]],
+        "accrued_employee_ids": [second_employee["id"]],
+        "skipped_employee_ids": [first_employee["id"]],
     }
 
-    # Добавляем новичка emp4 и повторяем вызов за 2026: идемпотентно пропускает emp1 и emp2, начисляет emp4
-    emp4 = await _create_employee(client, "Четвёртый", "Новичок", "fourth@company.ru", annual_vacation_days=35)
-    second_mass = await client.post(
-        "/api/v1/vacation-balances/accrue-year",
-        json={"year": 2026},
-    )
+    newcomer = await create_employee(client, "Четвёртый", "Новичок", "fourth@company.ru", annual_vacation_days=35)
+    second_mass = await client.post("/api/v1/vacation-balances/accrue-year", json={"year": 2026})
     assert second_mass.status_code == 200
     assert second_mass.json() == {
         "year": 2026,
         "accrued_count": 1,
         "skipped_count": 2,
-        "accrued_employee_ids": [emp4["id"]],
-        "skipped_employee_ids": [emp1["id"], emp2["id"]],
+        "accrued_employee_ids": [newcomer["id"]],
+        "skipped_employee_ids": [first_employee["id"], second_employee["id"]],
     }
 
-    # Проверяем балансы и авторство записи у emp2
-    emp2_bal = await client.get(f"/api/v1/employees/{emp2['id']}/vacation-balance")
-    assert emp2_bal.json()["total_balance"] == 31
-    emp2_entries = await client.get(f"/api/v1/employees/{emp2['id']}/vacation-balance/entries")
-    assert emp2_entries.json()["items"][0]["comment"] == "Массовое открытие 2026"
-    assert emp2_entries.json()["items"][0]["created_by_employee_id"] == emp1["id"]
+    second_balance = await get_vacation_balance(client, second_employee["id"])
+    assert second_balance["total_balance"] == 31
+    second_entries = (await client.get(f"/api/v1/employees/{second_employee['id']}/vacation-balance/entries")).json()
+    assert second_entries["items"][0]["comment"] == "Массовое открытие 2026"
+    assert second_entries["items"][0]["created_by_employee_id"] == first_employee["id"]
 
-    emp3_bal = await client.get(f"/api/v1/employees/{emp3_archived['id']}/vacation-balance")
-    assert emp3_bal.json()["total_balance"] == 0
-    assert emp3_bal.json()["accrued_years"] == []
+    archived_balance = await get_vacation_balance(client, archived_employee["id"])
+    assert archived_balance["total_balance"] == 0
+    assert archived_balance["accrued_years"] == []
 
 
-async def test_list_vacation_balances_filters_search_pagination_and_aggregates(client: AsyncClient) -> None:
-    """GET /vacation-balances фильтрует по status/q, пагинирует и возвращает пакетные агрегаты балансов."""
-    empty = await client.get("/api/v1/vacation-balances")
-    assert empty.status_code == 200
-    assert empty.json() == {"items": [], "total": 0, "limit": 50, "offset": 0}
+async def test_mass_accrue_year_validates_author_and_year(client: AsyncClient) -> None:
+    """POST /vacation-balances/accrue-year отклоняет несуществующего автора (404) и невалидный год (422)."""
+    missing_author = await client.post(
+        "/api/v1/vacation-balances/accrue-year",
+        json={"year": 2026, "created_by_employee_id": 999},
+    )
+    assert missing_author.status_code == 404
 
-    e_ivanov = await _create_employee(client, "Иванов", "Пётр", "ivanov@company.ru", annual_vacation_days=28)
-    e_alekseev = await _create_employee(
+    invalid_year = await client.post("/api/v1/vacation-balances/accrue-year", json={"year": 1899})
+    assert invalid_year.status_code == 422
+
+
+async def test_list_vacation_balances_filters_searches_and_paginates(client: AsyncClient) -> None:
+    """GET /vacation-balances возвращает сводки по всем сотрудникам с фильтрацией по status/q и пагинацией."""
+    empty_response = await client.get("/api/v1/vacation-balances")
+    assert empty_response.status_code == 200
+    assert empty_response.json() == {"items": [], "total": 0, "limit": 50, "offset": 0}
+
+    ivanov = await create_employee(client, "Иванов", "Пётр", "ivanov@company.ru", annual_vacation_days=28)
+    alekseev = await create_employee(
         client,
         "Алексеев",
         "Дмитрий",
@@ -509,40 +455,21 @@ async def test_list_vacation_balances_filters_search_pagination_and_aggregates(c
         middle_name="Сергеевич",
         annual_vacation_days=31,
     )
-    e_archived = await _create_employee(client, "Архивов", "Олег", "archived@company.ru", annual_vacation_days=28)
+    archived_employee = await create_employee(client, "Архивов", "Олег", "archived@company.ru", annual_vacation_days=28)
 
-    # Начисления и корректировки
-    assert (
-        await client.post(f"/api/v1/employees/{e_ivanov['id']}/vacation-balance/accruals", json={"year": 2027})
-    ).status_code == 201
-    assert (
-        await client.post(f"/api/v1/employees/{e_ivanov['id']}/vacation-balance/accruals", json={"year": 2026})
-    ).status_code == 201
-    assert (
-        await client.post(
-            f"/api/v1/employees/{e_ivanov['id']}/vacation-balance/adjustments",
-            json={"days_delta": -3, "comment": "Корректировка"},
-        )
-    ).status_code == 201
-    # Для e_archived начисляем до архивации, у e_alekseev только ручная корректировка (0 начисленных лет)
-    assert (
-        await client.post(f"/api/v1/employees/{e_archived['id']}/vacation-balance/accruals", json={"year": 2026})
-    ).status_code == 201
-    assert (
-        await client.post(
-            f"/api/v1/employees/{e_alekseev['id']}/vacation-balance/adjustments",
-            json={"days_delta": 5, "comment": "Стартовый остаток"},
-        )
-    ).status_code == 201
-    assert (await client.delete(f"/api/v1/employees/{e_archived['id']}")).status_code == 204
+    await accrue_year(client, ivanov["id"], 2027)
+    await accrue_year(client, ivanov["id"], 2026)
+    await adjust_balance(client, ivanov["id"], -3, "Корректировка")
+    await accrue_year(client, archived_employee["id"], 2026)
+    await adjust_balance(client, alekseev["id"], 5, "Стартовый остаток")
+    assert (await client.delete(f"/api/v1/employees/{archived_employee['id']}")).status_code == 204
 
-    # По умолчанию status=active, сортировка по ФИО
     active_list = await client.get("/api/v1/vacation-balances")
     assert active_list.status_code == 200
     assert active_list.json() == {
         "items": [
             {
-                "employee_id": e_alekseev["id"],
+                "employee_id": alekseev["id"],
                 "employee_full_name": "Алексеев Дмитрий Сергеевич",
                 "is_active": True,
                 "annual_vacation_days": 31,
@@ -553,7 +480,7 @@ async def test_list_vacation_balances_filters_search_pagination_and_aggregates(c
                 "accrued_years": [],
             },
             {
-                "employee_id": e_ivanov["id"],
+                "employee_id": ivanov["id"],
                 "employee_full_name": "Иванов Пётр",
                 "is_active": True,
                 "annual_vacation_days": 28,
@@ -569,69 +496,56 @@ async def test_list_vacation_balances_filters_search_pagination_and_aggregates(c
         "offset": 0,
     }
 
-    # status=archived и status=all
     archived_list = await client.get("/api/v1/vacation-balances", params={"status": "archived"})
     assert archived_list.status_code == 200
     assert archived_list.json()["total"] == 1
-    assert archived_list.json()["items"][0]["employee_id"] == e_archived["id"]
+    assert archived_list.json()["items"][0]["employee_id"] == archived_employee["id"]
     assert archived_list.json()["items"][0]["total_balance"] == 28
 
     all_list = await client.get("/api/v1/vacation-balances", params={"status": "all", "limit": 1, "offset": 1})
     assert all_list.status_code == 200
     assert all_list.json()["total"] == 3
-    assert [item["employee_id"] for item in all_list.json()["items"]] == [e_archived["id"]]
+    assert [item["employee_id"] for item in all_list.json()["items"]] == [archived_employee["id"]]
 
-    # Поиск q по полному ФИО / email / отчеству
-    search_res = await client.get("/api/v1/vacation-balances", params={"q": "  сергеевич  "})
-    assert search_res.status_code == 200
-    assert [item["employee_id"] for item in search_res.json()["items"]] == [e_alekseev["id"]]
+    search_response = await client.get("/api/v1/vacation-balances", params={"q": "  сергеевич  "})
+    assert search_response.status_code == 200
+    assert [item["employee_id"] for item in search_response.json()["items"]] == [alekseev["id"]]
 
-    # Невалидные параметры -> 422
     for bad_params in ({"limit": 0}, {"limit": 201}, {"offset": -1}, {"status": "bad"}):
         assert (await client.get("/api/v1/vacation-balances", params=bad_params)).status_code == 422
 
 
-async def test_concurrent_adjustments_and_accruals_and_openapi_tags(client: AsyncClient) -> None:
-    """Параллельные корректировки и начисления сериализуются блокировкой строки сотрудника; тег OpenAPI корректен."""
-    openapi_res = await client.get("/openapi.json")
-    assert openapi_res.status_code == 200
-    paths = openapi_res.json()["paths"]
-    assert paths["/api/v1/vacation-balances"]["get"]["tags"] == ["vacation-balances"]
-    assert paths["/api/v1/vacation-balances/accrue-year"]["post"]["tags"] == ["vacation-balances"]
-    assert paths["/api/v1/employees/{employee_id}/vacation-balance"]["get"]["tags"] == ["vacation-balances"]
-    assert paths["/api/v1/employees/{employee_id}/vacation-balance/entries"]["get"]["tags"] == ["vacation-balances"]
-    assert paths["/api/v1/employees/{employee_id}/vacation-balance/adjustments"]["post"]["tags"] == ["vacation-balances"]
-    assert paths["/api/v1/employees/{employee_id}/vacation-balance/accruals"]["post"]["tags"] == ["vacation-balances"]
+async def test_concurrent_spot_accruals_allow_only_one_per_year(client: AsyncClient) -> None:
+    """Параллельные точечные начисления за один год выполняются только один раз (201 и 409)."""
+    employee = await create_employee(client, "Гонкин", "Тест", "race_accrual@company.ru", annual_vacation_days=28)
 
-    emp = await _create_employee(client, "Гонкин", "Тест", "race@company.ru", annual_vacation_days=28)
-
-    # Два параллельных точечных начисления за один и тот же год -> одно 201, второе 409
     accrual_results = await asyncio.gather(
-        client.post(f"/api/v1/employees/{emp['id']}/vacation-balance/accruals", json={"year": 2026}),
-        client.post(f"/api/v1/employees/{emp['id']}/vacation-balance/accruals", json={"year": 2026}),
+        client.post(f"/api/v1/employees/{employee['id']}/vacation-balance/accruals", json={"year": 2026}),
+        client.post(f"/api/v1/employees/{employee['id']}/vacation-balance/accruals", json={"year": 2026}),
     )
-    assert sorted(res.status_code for res in accrual_results) == [201, 409]
+    assert sorted(response.status_code for response in accrual_results) == [201, 409]
 
-    # Оставляем 10 дней на балансе и запускаем два параллельных списания по -6 дней
-    assert (
-        await client.post(
-            f"/api/v1/employees/{emp['id']}/vacation-balance/adjustments",
-            json={"days_delta": -18, "comment": "Подготовка баланса 10"},
-        )
-    ).status_code == 201
+    summary = await get_vacation_balance(client, employee["id"])
+    assert summary["total_balance"] == 28
+    assert summary["accrued_years"] == [2026]
 
-    adj_results = await asyncio.gather(
+
+async def test_concurrent_manual_adjustments_prevent_negative_balance(client: AsyncClient) -> None:
+    """Параллельные отрицательные корректировки не допускают отрицательного доступного баланса."""
+    employee = await create_employee(client, "Гонкин", "Баланс", "race_adj@company.ru", annual_vacation_days=10)
+    await accrue_year(client, employee["id"], 2026)
+
+    adjustment_results = await asyncio.gather(
         client.post(
-            f"/api/v1/employees/{emp['id']}/vacation-balance/adjustments",
+            f"/api/v1/employees/{employee['id']}/vacation-balance/adjustments",
             json={"days_delta": -6, "comment": "Списание А"},
         ),
         client.post(
-            f"/api/v1/employees/{emp['id']}/vacation-balance/adjustments",
+            f"/api/v1/employees/{employee['id']}/vacation-balance/adjustments",
             json={"days_delta": -6, "comment": "Списание Б"},
         ),
     )
-    assert sorted(res.status_code for res in adj_results) == [201, 409]
+    assert sorted(response.status_code for response in adjustment_results) == [201, 409]
 
-    summary = await client.get(f"/api/v1/employees/{emp['id']}/vacation-balance")
-    assert summary.status_code == 200
-    assert summary.json()["available_balance"] == 4
+    summary = await get_vacation_balance(client, employee["id"])
+    assert summary["available_balance"] == 4

@@ -2,96 +2,75 @@ import asyncio
 
 from httpx import AsyncClient
 
-
-async def _create_employee(
-    client: AsyncClient,
-    last_name: str,
-    first_name: str,
-    email: str,
-    *,
-    middle_name: str | None = None,
-    annual_vacation_days: int = 28,
-) -> dict[str, object]:
-    """Создаёт сотрудника через публичный HTTP API."""
-    payload: dict[str, object] = {
-        "last_name": last_name,
-        "first_name": first_name,
-        "email": email,
-        "annual_vacation_days": annual_vacation_days,
-    }
-    if middle_name is not None:
-        payload["middle_name"] = middle_name
-    response = await client.post("/api/v1/employees", json=payload)
-    assert response.status_code == 201, response.text
-    result: dict[str, object] = response.json()
-    return result
+from tests.vacation_requests_and_balances._helpers import (
+    accrue_year,
+    approve_vacation_request,
+    cancel_vacation_request,
+    create_employee,
+    create_vacation_request,
+    get_vacation_balance,
+    get_vacation_request,
+    reject_vacation_request,
+)
 
 
-async def _accrue_year(client: AsyncClient, employee_id: object, year: int) -> None:
-    """Начисляет годовую норму отпуска сотруднику через публичный HTTP API."""
-    response = await client.post(
-        f"/api/v1/employees/{employee_id}/vacation-balance/accruals",
-        json={"year": year},
-    )
-    assert response.status_code == 201, response.text
+async def test_vacation_request_lifecycle_openapi_tags(client: AsyncClient) -> None:
+    """Эндпоинты согласования и отмены заявок помечены тегом vacation-requests в OpenAPI."""
+    openapi_response = await client.get("/openapi.json")
+    assert openapi_response.status_code == 200
+    paths = openapi_response.json()["paths"]
+    for suffix in ("approve", "reject", "cancel"):
+        assert paths[f"/api/v1/vacation-requests/{{request_id}}/{suffix}"]["post"]["tags"] == ["vacation-requests"]
 
 
-async def test_approve_vacation_request_deducts_balance_and_updates_used_days(client: AsyncClient) -> None:
-    """POST /approve переводит pending-заявку в approved, списывает дни в журнал и сохраняет available_balance."""
-    emp = await _create_employee(client, "Иванов", "Иван", "ivanov_app@company.ru", annual_vacation_days=28)
-    reviewer = await _create_employee(
+async def test_approve_vacation_request_deducts_balance_and_blocks_overlap(client: AsyncClient) -> None:
+    """POST /approve переводит pending-заявку в approved, списывает дни в журнал и блокирует пересечение."""
+    employee = await create_employee(client, "Иванов", "Иван", "ivanov_app@company.ru", annual_vacation_days=28)
+    reviewer = await create_employee(
         client,
         "Руководителев",
         "Пётр",
         "boss_app@company.ru",
         middle_name="Сергеевич",
     )
-    await _accrue_year(client, emp["id"], 2026)
+    await accrue_year(client, employee["id"], 2026)
 
-    req_res = await client.post(
-        "/api/v1/vacation-requests",
-        json={
-            "employee_id": emp["id"],
-            "start_date": "2026-07-06",
-            "end_date": "2026-07-12",
-            "comment": "Июльский отпуск",
-        },
+    pending_request = await create_vacation_request(
+        client,
+        employee["id"],
+        "2026-07-06",
+        "2026-07-12",
+        comment="Июльский отпуск",
     )
-    assert req_res.status_code == 201, req_res.text
-    req = req_res.json()
-    assert req["vacation_days"] == 7
+    assert pending_request["vacation_days"] == 7
 
-    approve_res = await client.post(
-        f"/api/v1/vacation-requests/{req['id']}/approve",
-        json={"reviewer_id": reviewer["id"], "comment": "  Согласовано  "},
+    approved = await approve_vacation_request(
+        client,
+        pending_request["id"],
+        reviewer_id=reviewer["id"],
+        comment="  Согласовано  ",
     )
-    assert approve_res.status_code == 200, approve_res.text
-    approved = approve_res.json()
-    assert approved["id"] == req["id"]
+    assert approved["id"] == pending_request["id"]
     assert approved["status"] == "approved"
     assert approved["reviewer_id"] == reviewer["id"]
     assert approved["reviewer_full_name"] == "Руководителев Пётр Сергеевич"
     assert approved["reviewed_at"] is not None
     assert approved["decision_comment"] == "Согласовано"
 
-    detail_res = await client.get(f"/api/v1/vacation-requests/{req['id']}")
-    assert detail_res.status_code == 200
-    assert detail_res.json() == approved
+    assert await get_vacation_request(client, pending_request["id"]) == approved
 
-    # Пересечение с approved-заявкой запрещено (409), а фильтр status=approved находит её
-    overlap_approved = await client.post(
+    overlap_attempt = await client.post(
         "/api/v1/vacation-requests",
-        json={"employee_id": emp["id"], "start_date": "2026-07-10", "end_date": "2026-07-14"},
+        json={"employee_id": employee["id"], "start_date": "2026-07-10", "end_date": "2026-07-14"},
     )
-    assert overlap_approved.status_code == 409
+    assert overlap_attempt.status_code == 409
+
     approved_list = await client.get("/api/v1/vacation-requests", params={"status": "approved"})
     assert approved_list.status_code == 200
-    assert [item["id"] for item in approved_list.json()["items"]] == [req["id"]]
+    assert [item["id"] for item in approved_list.json()["items"]] == [pending_request["id"]]
 
-    balance_res = await client.get(f"/api/v1/employees/{emp['id']}/vacation-balance")
-    assert balance_res.status_code == 200
-    assert balance_res.json() == {
-        "employee_id": emp["id"],
+    assert await get_vacation_balance(client, employee["id"]) == {
+        "employee_id": employee["id"],
         "employee_full_name": "Иванов Иван",
         "is_active": True,
         "annual_vacation_days": 28,
@@ -102,281 +81,249 @@ async def test_approve_vacation_request_deducts_balance_and_updates_used_days(cl
         "accrued_years": [2026],
     }
 
-    list_bal_res = await client.get("/api/v1/vacation-balances", params={"q": "ivanov_app@company.ru"})
-    assert list_bal_res.status_code == 200
-    assert list_bal_res.json()["items"][0]["used_days"] == 7
-    assert list_bal_res.json()["items"][0]["available_balance"] == 21
+    list_balance = await client.get("/api/v1/vacation-balances", params={"q": "ivanov_app@company.ru"})
+    assert list_balance.status_code == 200
+    assert list_balance.json()["items"][0]["used_days"] == 7
+    assert list_balance.json()["items"][0]["available_balance"] == 21
 
-    entries_res = await client.get(
-        f"/api/v1/employees/{emp['id']}/vacation-balance/entries",
+    entries_response = await client.get(
+        f"/api/v1/employees/{employee['id']}/vacation-balance/entries",
         params={"entry_type": "vacation_deduction"},
     )
-    assert entries_res.status_code == 200
-    entries_body = entries_res.json()
+    assert entries_response.status_code == 200
+    entries_body = entries_response.json()
     assert entries_body["total"] == 1
     deduction = entries_body["items"][0]
-    assert deduction["employee_id"] == emp["id"]
+    assert deduction["employee_id"] == employee["id"]
     assert deduction["entry_type"] == "vacation_deduction"
     assert deduction["days_delta"] == -7
     assert deduction["accrual_year"] is None
-    assert deduction["vacation_request_id"] == req["id"]
+    assert deduction["vacation_request_id"] == pending_request["id"]
     assert deduction["comment"] == "Согласовано"
     assert deduction["created_by_employee_id"] == reviewer["id"]
     assert deduction["created_by_employee_full_name"] == "Руководителев Пётр Сергеевич"
 
 
-async def test_approve_vacation_request_validation_optional_body_and_guards(client: AsyncClient) -> None:
-    """POST /approve поддерживает пустое тело, сохраняет available_balance и отклоняет ошибки 404/409/422."""
-    emp = await _create_employee(client, "Волков", "Максим", "volkov_app@company.ru", annual_vacation_days=28)
-    archived_reviewer = await _create_employee(client, "Бывший", "Начальник", "old_boss@company.ru")
+async def test_approve_vacation_request_supports_empty_body_and_preserves_available_balance(
+    client: AsyncClient,
+) -> None:
+    """POST /approve работает без тела запроса, нормализует пробельный комментарий и не меняет available_balance."""
+    employee = await create_employee(client, "Волков", "Максим", "volkov_app_empty@company.ru", annual_vacation_days=28)
+    await accrue_year(client, employee["id"], 2026)
+
+    first_request = await create_vacation_request(client, employee["id"], "2026-06-01", "2026-06-07")
+    second_request = await create_vacation_request(client, employee["id"], "2026-08-01", "2026-08-05")
+
+    empty_body_response = await client.post(f"/api/v1/vacation-requests/{first_request['id']}/approve")
+    assert empty_body_response.status_code == 200, empty_body_response.text
+    approved_first = empty_body_response.json()
+    assert approved_first["status"] == "approved"
+    assert approved_first["reviewer_id"] is None
+    assert approved_first["reviewer_full_name"] is None
+    assert approved_first["decision_comment"] is None
+    assert approved_first["reviewed_at"] is not None
+
+    balance = await get_vacation_balance(client, employee["id"])
+    assert balance["total_balance"] == 21
+    assert balance["reserved_days"] == 5
+    assert balance["available_balance"] == 16
+    assert balance["used_days"] == 7
+
+    blank_comment = await approve_vacation_request(client, second_request["id"], comment="   ")
+    assert blank_comment["decision_comment"] is None
+
+
+async def test_approve_vacation_request_rejects_invalid_inputs_self_review_and_archived_reviewer(
+    client: AsyncClient,
+) -> None:
+    """POST /approve отклоняет повторное утверждение (409), самосогласование (422), архивного ревьюера (409) и 404."""
+    employee = await create_employee(client, "Волков", "Максим", "volkov_app_guard@company.ru", annual_vacation_days=28)
+    archived_reviewer = await create_employee(client, "Бывший", "Начальник", "old_boss@company.ru")
     assert (await client.delete(f"/api/v1/employees/{archived_reviewer['id']}")).status_code == 204
-    await _accrue_year(client, emp["id"], 2026)
+    await accrue_year(client, employee["id"], 2026)
 
-    req1 = (
-        await client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp["id"], "start_date": "2026-06-01", "end_date": "2026-06-07"},
-        )
-    ).json()
-    req2 = (
-        await client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp["id"], "start_date": "2026-08-01", "end_date": "2026-08-05"},
-        )
-    ).json()
+    approved_request = await create_vacation_request(client, employee["id"], "2026-06-01", "2026-06-07")
+    await approve_vacation_request(client, approved_request["id"])
+    assert (await client.post(f"/api/v1/vacation-requests/{approved_request['id']}/approve", json={})).status_code == 409
 
-    # Утверждение без тела запроса (None) -> 200 OK, available_balance (16) не меняется
-    no_body_res = await client.post(f"/api/v1/vacation-requests/{req1['id']}/approve")
-    assert no_body_res.status_code == 200, no_body_res.text
-    assert no_body_res.json()["status"] == "approved"
-    assert no_body_res.json()["reviewer_id"] is None
-    assert no_body_res.json()["reviewer_full_name"] is None
-    assert no_body_res.json()["decision_comment"] is None
-    assert no_body_res.json()["reviewed_at"] is not None
+    pending_request = await create_vacation_request(client, employee["id"], "2026-08-01", "2026-08-05")
 
-    bal = (await client.get(f"/api/v1/employees/{emp['id']}/vacation-balance")).json()
-    assert bal["total_balance"] == 21
-    assert bal["reserved_days"] == 5
-    assert bal["available_balance"] == 16
-    assert bal["used_days"] == 7
-
-    # Повторное утверждение уже approved-заявки -> 409 Conflict
-    assert (await client.post(f"/api/v1/vacation-requests/{req1['id']}/approve", json={})).status_code == 409
-
-    # Несуществующая заявка или ревьюер -> 404; некорректный ID пути -> 422
     assert (await client.post("/api/v1/vacation-requests/999/approve", json={})).status_code == 404
     assert (await client.post("/api/v1/vacation-requests/0/approve", json={})).status_code == 422
-    assert (await client.post(f"/api/v1/vacation-requests/{req2['id']}/approve", json={"reviewer_id": 999})).status_code == 404
+    assert (
+        await client.post(f"/api/v1/vacation-requests/{pending_request['id']}/approve", json={"reviewer_id": 999})
+    ).status_code == 404
 
-    # Невалидный payload и самосогласование (reviewer_id == employee_id) -> 422
     for bad_payload in (
         {"reviewer_id": 0},
         {"reviewer_id": True},
         {"comment": "x" * 501},
-        {"reviewer_id": emp["id"]},
+        {"reviewer_id": employee["id"]},
     ):
-        bad_res = await client.post(f"/api/v1/vacation-requests/{req2['id']}/approve", json=bad_payload)
-        assert bad_res.status_code == 422, f"Expected 422 for {bad_payload}, got {bad_res.status_code}"
+        bad_response = await client.post(f"/api/v1/vacation-requests/{pending_request['id']}/approve", json=bad_payload)
+        assert bad_response.status_code == 422, f"Expected 422 for {bad_payload}, got {bad_response.status_code}"
 
-    # Архивный ревьюер -> 409 Conflict
-    archived_rev_res = await client.post(
-        f"/api/v1/vacation-requests/{req2['id']}/approve",
+    archived_reviewer_response = await client.post(
+        f"/api/v1/vacation-requests/{pending_request['id']}/approve",
         json={"reviewer_id": archived_reviewer["id"]},
     )
-    assert archived_rev_res.status_code == 409
+    assert archived_reviewer_response.status_code == 409
 
-    # Пробельный комментарий нормализуется в None
-    blank_comment_res = await client.post(
-        f"/api/v1/vacation-requests/{req2['id']}/approve",
-        json={"comment": "   "},
+
+async def test_reject_vacation_request_frees_reserve_without_ledger_entry_and_allows_recreation(
+    client: AsyncClient,
+) -> None:
+    """POST /reject переводит pending-заявку в rejected, освобождает резерв без записи в журнал и открывает даты."""
+    employee = await create_employee(client, "Соколов", "Артём", "sokolov_rej@company.ru", annual_vacation_days=14)
+    reviewer = await create_employee(client, "Директоров", "Игорь", "dir_rej@company.ru")
+    await accrue_year(client, employee["id"], 2026)
+
+    pending_request = await create_vacation_request(client, employee["id"], "2026-07-06", "2026-07-12")
+    assert (await get_vacation_balance(client, employee["id"]))["reserved_days"] == 7
+
+    rejected = await reject_vacation_request(
+        client,
+        pending_request["id"],
+        reviewer_id=reviewer["id"],
+        comment="  Критичный релиз в июле  ",
     )
-    assert blank_comment_res.status_code == 200
-    assert blank_comment_res.json()["decision_comment"] is None
-
-
-async def test_reject_vacation_request_frees_reserve_and_enforces_guards(client: AsyncClient) -> None:
-    """POST /reject переводит pending-заявку в rejected, освобождает резерв без записи в журнал и валидирует статусы."""
-    emp = await _create_employee(client, "Соколов", "Артём", "sokolov_rej@company.ru", annual_vacation_days=14)
-    reviewer = await _create_employee(client, "Директоров", "Игорь", "dir_rej@company.ru")
-    archived_reviewer = await _create_employee(client, "Архивов", "Борис", "arch_rej@company.ru")
-    assert (await client.delete(f"/api/v1/employees/{archived_reviewer['id']}")).status_code == 204
-    await _accrue_year(client, emp["id"], 2026)
-
-    req1 = (
-        await client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp["id"], "start_date": "2026-07-06", "end_date": "2026-07-12"},
-        )
-    ).json()
-    assert (await client.get(f"/api/v1/employees/{emp['id']}/vacation-balance")).json()["reserved_days"] == 7
-
-    # Отклонение с ревьюером и комментарием
-    rej_res = await client.post(
-        f"/api/v1/vacation-requests/{req1['id']}/reject",
-        json={"reviewer_id": reviewer["id"], "comment": "  Критичный релиз в июле  "},
-    )
-    assert rej_res.status_code == 200, rej_res.text
-    rejected = rej_res.json()
     assert rejected["status"] == "rejected"
     assert rejected["reviewer_id"] == reviewer["id"]
     assert rejected["reviewer_full_name"] == "Директоров Игорь"
     assert rejected["reviewed_at"] is not None
     assert rejected["decision_comment"] == "Критичный релиз в июле"
 
-    # Резерв освобождён, в журнале только 1 запись (annual_accrual)
-    bal = (await client.get(f"/api/v1/employees/{emp['id']}/vacation-balance")).json()
-    assert bal["total_balance"] == 14
-    assert bal["reserved_days"] == 0
-    assert bal["available_balance"] == 14
-    assert bal["used_days"] == 0
-    entries = (await client.get(f"/api/v1/employees/{emp['id']}/vacation-balance/entries")).json()
+    balance = await get_vacation_balance(client, employee["id"])
+    assert balance["total_balance"] == 14
+    assert balance["reserved_days"] == 0
+    assert balance["available_balance"] == 14
+    assert balance["used_days"] == 0
+
+    entries = (await client.get(f"/api/v1/employees/{employee['id']}/vacation-balance/entries")).json()
     assert entries["total"] == 1
     assert entries["items"][0]["entry_type"] == "annual_accrual"
 
-    # Терминальный статус rejected запрещает повторное отклонение и утверждение -> 409
-    assert (await client.post(f"/api/v1/vacation-requests/{req1['id']}/reject", json={})).status_code == 409
-    assert (await client.post(f"/api/v1/vacation-requests/{req1['id']}/approve", json={})).status_code == 409
+    recreated = await create_vacation_request(client, employee["id"], "2026-07-06", "2026-07-12")
+    assert recreated["status"] == "pending"
 
-    # Повторная подача заявки на те же даты после reject разрешена -> 201
-    recreate_res = await client.post(
-        "/api/v1/vacation-requests",
-        json={"employee_id": emp["id"], "start_date": "2026-07-06", "end_date": "2026-07-12"},
-    )
-    assert recreate_res.status_code == 201
-    req2 = recreate_res.json()
+    empty_body_reject = await client.post(f"/api/v1/vacation-requests/{recreated['id']}/reject")
+    assert empty_body_reject.status_code == 200
+    assert empty_body_reject.json()["status"] == "rejected"
 
-    # Ошибки валидации и доступов для reject
+
+async def test_reject_vacation_request_enforces_status_and_reviewer_guards(client: AsyncClient) -> None:
+    """POST /reject отклоняет не-pending статусы (409), самосогласование (422), архивного ревьюера (409) и 404."""
+    employee = await create_employee(client, "Соколов", "Артём", "sokolov_rej_guard@company.ru", annual_vacation_days=14)
+    archived_reviewer = await create_employee(client, "Архивов", "Борис", "arch_rej@company.ru")
+    assert (await client.delete(f"/api/v1/employees/{archived_reviewer['id']}")).status_code == 204
+    await accrue_year(client, employee["id"], 2026)
+
+    rejected_request = await create_vacation_request(client, employee["id"], "2026-07-06", "2026-07-12")
+    await reject_vacation_request(client, rejected_request["id"])
+    assert (await client.post(f"/api/v1/vacation-requests/{rejected_request['id']}/reject", json={})).status_code == 409
+    assert (await client.post(f"/api/v1/vacation-requests/{rejected_request['id']}/approve", json={})).status_code == 409
+
+    approved_request = await create_vacation_request(client, employee["id"], "2026-09-01", "2026-09-03")
+    await approve_vacation_request(client, approved_request["id"])
+    assert (await client.post(f"/api/v1/vacation-requests/{approved_request['id']}/reject")).status_code == 409
+
+    pending_request = await create_vacation_request(client, employee["id"], "2026-10-01", "2026-10-03")
     assert (await client.post("/api/v1/vacation-requests/999/reject")).status_code == 404
     assert (await client.post("/api/v1/vacation-requests/0/reject")).status_code == 422
-    assert (await client.post(f"/api/v1/vacation-requests/{req2['id']}/reject", json={"reviewer_id": 999})).status_code == 404
     assert (
-        await client.post(f"/api/v1/vacation-requests/{req2['id']}/reject", json={"reviewer_id": emp["id"]})
+        await client.post(f"/api/v1/vacation-requests/{pending_request['id']}/reject", json={"reviewer_id": 999})
+    ).status_code == 404
+    assert (
+        await client.post(f"/api/v1/vacation-requests/{pending_request['id']}/reject", json={"reviewer_id": employee["id"]})
     ).status_code == 422
-    assert (await client.post(f"/api/v1/vacation-requests/{req2['id']}/reject", json={"comment": "x" * 501})).status_code == 422
+    assert (
+        await client.post(f"/api/v1/vacation-requests/{pending_request['id']}/reject", json={"comment": "x" * 501})
+    ).status_code == 422
     assert (
         await client.post(
-            f"/api/v1/vacation-requests/{req2['id']}/reject",
+            f"/api/v1/vacation-requests/{pending_request['id']}/reject",
             json={"reviewer_id": archived_reviewer["id"]},
         )
     ).status_code == 409
 
-    # Отклонение без тела запроса и невозможность отклонить approved-заявку
-    assert (await client.post(f"/api/v1/vacation-requests/{req2['id']}/reject")).status_code == 200
-    req3 = (
-        await client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp["id"], "start_date": "2026-09-01", "end_date": "2026-09-03"},
-        )
-    ).json()
-    assert (await client.post(f"/api/v1/vacation-requests/{req3['id']}/approve")).status_code == 200
-    assert (await client.post(f"/api/v1/vacation-requests/{req3['id']}/reject")).status_code == 409
 
+async def test_cancel_pending_vacation_request_frees_reserve_without_ledger_entry(client: AsyncClient) -> None:
+    """POST /cancel отменяет pending-заявку (включая самого сотрудника и пустое тело) без записи в журнал."""
+    employee = await create_employee(client, "Орлова", "Мария", "orlova_can_p@company.ru", annual_vacation_days=28)
+    await accrue_year(client, employee["id"], 2026)
 
-async def test_cancel_vacation_request_from_pending_and_approved_with_refund(client: AsyncClient) -> None:
-    """POST /cancel отменяет pending (без журнала) и approved независимо от даты (с возвратом vacation_refund)."""
-    emp = await _create_employee(client, "Орлова", "Мария", "orlova_can@company.ru", annual_vacation_days=28)
-    boss = await _create_employee(client, "Начальников", "Олег", "boss_can@company.ru")
-    await _accrue_year(client, emp["id"], 2026)
+    pending_request = await create_vacation_request(client, employee["id"], "2026-07-01", "2026-07-05")
+    assert (await get_vacation_balance(client, employee["id"]))["reserved_days"] == 5
 
-    # 1. Отмена pending самим сотрудником (actor_employee_id == employee_id) -> 200, резерв снят, записей возврата нет
-    pending_req = (
-        await client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp["id"], "start_date": "2026-07-01", "end_date": "2026-07-05"},
-        )
-    ).json()
-    assert (await client.get(f"/api/v1/employees/{emp['id']}/vacation-balance")).json()["reserved_days"] == 5
-
-    cancel_pending_res = await client.post(
-        f"/api/v1/vacation-requests/{pending_req['id']}/cancel",
-        json={"actor_employee_id": emp["id"], "comment": "  Изменились планы  "},
+    cancelled = await cancel_vacation_request(
+        client,
+        pending_request["id"],
+        actor_employee_id=employee["id"],
+        comment="  Изменились планы  ",
     )
-    assert cancel_pending_res.status_code == 200, cancel_pending_res.text
-    cancelled_pending = cancel_pending_res.json()
-    assert cancelled_pending["status"] == "cancelled"
-    assert cancelled_pending["reviewer_id"] is None
-    assert cancelled_pending["reviewer_full_name"] is None
-    assert cancelled_pending["reviewed_at"] is not None
-    assert cancelled_pending["decision_comment"] == "Изменились планы"
+    assert cancelled["status"] == "cancelled"
+    assert cancelled["reviewer_id"] is None
+    assert cancelled["reviewer_full_name"] is None
+    assert cancelled["reviewed_at"] is not None
+    assert cancelled["decision_comment"] == "Изменились планы"
 
-    bal_after_pending_cancel = (await client.get(f"/api/v1/employees/{emp['id']}/vacation-balance")).json()
-    assert bal_after_pending_cancel["total_balance"] == 28
-    assert bal_after_pending_cancel["reserved_days"] == 0
-    assert bal_after_pending_cancel["available_balance"] == 28
-    assert bal_after_pending_cancel["used_days"] == 0
-    entries_after_pending = (await client.get(f"/api/v1/employees/{emp['id']}/vacation-balance/entries")).json()
-    assert entries_after_pending["total"] == 1  # только annual_accrual
+    balance = await get_vacation_balance(client, employee["id"])
+    assert balance["total_balance"] == 28
+    assert balance["reserved_days"] == 0
+    assert balance["available_balance"] == 28
+    assert balance["used_days"] == 0
 
-    # Повторная отмена, approve или reject отменённой заявки -> 409; подача на те же даты -> 201
-    assert (await client.post(f"/api/v1/vacation-requests/{pending_req['id']}/cancel")).status_code == 409
-    assert (await client.post(f"/api/v1/vacation-requests/{pending_req['id']}/approve")).status_code == 409
-    assert (await client.post(f"/api/v1/vacation-requests/{pending_req['id']}/reject")).status_code == 409
-    reused_res = await client.post(
-        "/api/v1/vacation-requests",
-        json={"employee_id": emp["id"], "start_date": "2026-07-01", "end_date": "2026-07-04"},
+    entries = (await client.get(f"/api/v1/employees/{employee['id']}/vacation-balance/entries")).json()
+    assert entries["total"] == 1
+
+    reused_request = await create_vacation_request(client, employee["id"], "2026-07-01", "2026-07-04")
+    empty_cancel = await client.post(f"/api/v1/vacation-requests/{reused_request['id']}/cancel")
+    assert empty_cancel.status_code == 200
+    assert empty_cancel.json()["status"] == "cancelled"
+
+
+async def test_cancel_approved_vacation_request_refunds_balance_including_past_dates(client: AsyncClient) -> None:
+    """POST /cancel отменяет approved-заявку (включая прошедшие даты) с возвратом дней vacation_refund в журнал."""
+    employee = await create_employee(client, "Орлова", "Мария", "orlova_can_a@company.ru", annual_vacation_days=28)
+    boss = await create_employee(client, "Начальников", "Олег", "boss_can@company.ru")
+    await accrue_year(client, employee["id"], 2026)
+
+    past_request = await create_vacation_request(client, employee["id"], "2020-05-04", "2020-05-08")
+    future_request = await create_vacation_request(client, employee["id"], "2026-08-10", "2026-08-13")
+    await approve_vacation_request(client, past_request["id"], reviewer_id=boss["id"], comment="Прошлый период")
+    await approve_vacation_request(client, future_request["id"], reviewer_id=boss["id"])
+
+    balance_before = await get_vacation_balance(client, employee["id"])
+    assert balance_before["total_balance"] == 19
+    assert balance_before["available_balance"] == 19
+    assert balance_before["used_days"] == 9
+
+    cancelled_past = await cancel_vacation_request(
+        client,
+        past_request["id"],
+        actor_employee_id=boss["id"],
+        comment="  Исправление исторической ошибки  ",
     )
-    assert reused_res.status_code == 201
-    # Отмена pending без тела запроса
-    assert (await client.post(f"/api/v1/vacation-requests/{reused_res.json()['id']}/cancel")).status_code == 200
-
-    # 2. Создаём и утверждаем две заявки: прошлую (2020) на 5 дней и будущую (2026) на 4 дня
-    past_req = (
-        await client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp["id"], "start_date": "2020-05-04", "end_date": "2020-05-08"},
-        )
-    ).json()
-    future_req = (
-        await client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp["id"], "start_date": "2026-08-10", "end_date": "2026-08-13"},
-        )
-    ).json()
-    assert (
-        await client.post(
-            f"/api/v1/vacation-requests/{past_req['id']}/approve",
-            json={"reviewer_id": boss["id"], "comment": "Прошлый период"},
-        )
-    ).status_code == 200
-    assert (
-        await client.post(
-            f"/api/v1/vacation-requests/{future_req['id']}/approve",
-            json={"reviewer_id": boss["id"]},
-        )
-    ).status_code == 200
-
-    bal_before_refund = (await client.get(f"/api/v1/employees/{emp['id']}/vacation-balance")).json()
-    assert bal_before_refund["total_balance"] == 19
-    assert bal_before_refund["available_balance"] == 19
-    assert bal_before_refund["used_days"] == 9
-
-    # Отмена прошедшей approved-заявки разрешена и создаёт vacation_refund (+5)
-    cancel_past_res = await client.post(
-        f"/api/v1/vacation-requests/{past_req['id']}/cancel",
-        json={"actor_employee_id": boss["id"], "comment": "  Исправление исторической ошибки  "},
-    )
-    assert cancel_past_res.status_code == 200, cancel_past_res.text
-    cancelled_past = cancel_past_res.json()
     assert cancelled_past["status"] == "cancelled"
     assert cancelled_past["reviewer_id"] == boss["id"]
     assert cancelled_past["reviewer_full_name"] == "Начальников Олег"
     assert cancelled_past["decision_comment"] == "Исправление исторической ошибки"
     assert cancelled_past["reviewed_at"] is not None
-    assert (await client.get(f"/api/v1/vacation-requests/{past_req['id']}")).json() == cancelled_past
+    assert await get_vacation_request(client, past_request["id"]) == cancelled_past
 
-    bal_after_first_refund = (await client.get(f"/api/v1/employees/{emp['id']}/vacation-balance")).json()
-    assert bal_after_first_refund["total_balance"] == 24
-    assert bal_after_first_refund["reserved_days"] == 0
-    assert bal_after_first_refund["available_balance"] == 24
-    assert bal_after_first_refund["used_days"] == 4
+    balance_after_first = await get_vacation_balance(client, employee["id"])
+    assert balance_after_first["total_balance"] == 24
+    assert balance_after_first["reserved_days"] == 0
+    assert balance_after_first["available_balance"] == 24
+    assert balance_after_first["used_days"] == 4
 
-    list_bal = (await client.get("/api/v1/vacation-balances", params={"q": "orlova_can@company.ru"})).json()["items"][0]
-    assert list_bal["used_days"] == 4
-    assert list_bal["available_balance"] == 24
+    list_balance = (await client.get("/api/v1/vacation-balances", params={"q": "orlova_can_a@company.ru"})).json()["items"][0]
+    assert list_balance["used_days"] == 4
+    assert list_balance["available_balance"] == 24
 
     refund_entries = (
         await client.get(
-            f"/api/v1/employees/{emp['id']}/vacation-balance/entries",
+            f"/api/v1/employees/{employee['id']}/vacation-balance/entries",
             params={"entry_type": "vacation_refund"},
         )
     ).json()
@@ -384,288 +331,385 @@ async def test_cancel_vacation_request_from_pending_and_approved_with_refund(cli
     refund = refund_entries["items"][0]
     assert refund["days_delta"] == 5
     assert refund["accrual_year"] is None
-    assert refund["vacation_request_id"] == past_req["id"]
+    assert refund["vacation_request_id"] == past_request["id"]
     assert refund["comment"] == "Исправление исторической ошибки"
     assert refund["created_by_employee_id"] == boss["id"]
     assert refund["created_by_employee_full_name"] == "Начальников Олег"
 
-    # Отмена второй approved-заявки самим сотрудником без комментария -> used_days = 0, даты освобождаются
-    cancel_future_res = await client.post(
-        f"/api/v1/vacation-requests/{future_req['id']}/cancel",
-        json={"actor_employee_id": emp["id"]},
-    )
-    assert cancel_future_res.status_code == 200
-    assert (await client.get(f"/api/v1/employees/{emp['id']}/vacation-balance")).json()["used_days"] == 0
-    assert (await client.get(f"/api/v1/employees/{emp['id']}/vacation-balance")).json()["available_balance"] == 28
-    assert (
-        await client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp["id"], "start_date": "2026-08-10", "end_date": "2026-08-13"},
-        )
-    ).status_code == 201
+    await cancel_vacation_request(client, future_request["id"], actor_employee_id=employee["id"])
+    balance_after_second = await get_vacation_balance(client, employee["id"])
+    assert balance_after_second["used_days"] == 0
+    assert balance_after_second["available_balance"] == 28
 
-    # Ошибки 404 / 422 / 409 для cancel
+    recreated = await create_vacation_request(client, employee["id"], "2026-08-10", "2026-08-13")
+    assert recreated["status"] == "pending"
+
+
+async def test_cancel_vacation_request_enforces_guards_and_reports_missing_actor(client: AsyncClient) -> None:
+    """POST /cancel отклоняет терминальные статусы (409), 404 (с текстом про инициатора отмены) и 422."""
+    employee = await create_employee(client, "Орлова", "Мария", "orlova_can_guard@company.ru", annual_vacation_days=28)
+    await accrue_year(client, employee["id"], 2026)
+
     assert (await client.post("/api/v1/vacation-requests/999/cancel")).status_code == 404
     assert (await client.post("/api/v1/vacation-requests/0/cancel")).status_code == 422
 
-    pending_for_errors = (
-        await client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp["id"], "start_date": "2026-10-01", "end_date": "2026-10-03"},
-        )
-    ).json()
-    assert (
-        await client.post(
-            f"/api/v1/vacation-requests/{pending_for_errors['id']}/cancel",
-            json={"actor_employee_id": 999},
-        )
-    ).status_code == 404
+    pending_request = await create_vacation_request(client, employee["id"], "2026-10-01", "2026-10-03")
+    missing_actor = await client.post(
+        f"/api/v1/vacation-requests/{pending_request['id']}/cancel",
+        json={"actor_employee_id": 999},
+    )
+    assert missing_actor.status_code == 404
+    assert "Инициатор отмены" in missing_actor.json()["detail"]
+
     for bad_payload in ({"actor_employee_id": 0}, {"actor_employee_id": True}, {"comment": "x" * 501}):
         assert (
-            await client.post(
-                f"/api/v1/vacation-requests/{pending_for_errors['id']}/cancel",
-                json=bad_payload,
-            )
+            await client.post(f"/api/v1/vacation-requests/{pending_request['id']}/cancel", json=bad_payload)
         ).status_code == 422
 
-    # Отмена rejected-заявки -> 409 Conflict
-    assert (await client.post(f"/api/v1/vacation-requests/{pending_for_errors['id']}/reject")).status_code == 200
-    assert (await client.post(f"/api/v1/vacation-requests/{pending_for_errors['id']}/cancel")).status_code == 409
+    await cancel_vacation_request(client, pending_request["id"])
+    assert (await client.post(f"/api/v1/vacation-requests/{pending_request['id']}/cancel")).status_code == 409
+    assert (await client.post(f"/api/v1/vacation-requests/{pending_request['id']}/approve")).status_code == 409
+    assert (await client.post(f"/api/v1/vacation-requests/{pending_request['id']}/reject")).status_code == 409
+
+    rejected_request = await create_vacation_request(client, employee["id"], "2026-11-01", "2026-11-03")
+    await reject_vacation_request(client, rejected_request["id"])
+    assert (await client.post(f"/api/v1/vacation-requests/{rejected_request['id']}/cancel")).status_code == 409
 
 
-async def test_archive_employee_cancels_pending_requests_preserves_approved_and_blocks_mutations(
-    client: AsyncClient,
-) -> None:
-    """Архивация сотрудника отменяет его pending-заявки, сохраняет approved и историю, блокирует мутации (409)."""
-    emp = await _create_employee(client, "Морозов", "Иван", "morozov_arch@company.ru", annual_vacation_days=28)
-    boss = await _create_employee(client, "Главов", "Сергей", "boss_arch@company.ru")
-    await _accrue_year(client, emp["id"], 2026)
+async def test_archive_employee_via_delete_cancels_pending_and_preserves_approved(client: AsyncClient) -> None:
+    """DELETE /employees/{id} отменяет pending-заявки, сохраняет approved/историю и блокирует мутации (409)."""
+    employee = await create_employee(client, "Морозов", "Иван", "morozov_arch@company.ru", annual_vacation_days=28)
+    boss = await create_employee(client, "Главов", "Сергей", "boss_arch@company.ru")
+    await accrue_year(client, employee["id"], 2026)
 
-    # Создаём 1 approved (5 дней), 1 rejected (3 дня) и 2 pending (4 + 6 дней) заявки
-    approved_req = (
-        await client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp["id"], "start_date": "2026-05-04", "end_date": "2026-05-08"},
-        )
-    ).json()
-    assert (
-        await client.post(
-            f"/api/v1/vacation-requests/{approved_req['id']}/approve",
-            json={"reviewer_id": boss["id"], "comment": "Утверждено до архивации"},
-        )
-    ).status_code == 200
+    approved_request = await create_vacation_request(client, employee["id"], "2026-05-04", "2026-05-08")
+    await approve_vacation_request(
+        client,
+        approved_request["id"],
+        reviewer_id=boss["id"],
+        comment="Утверждено до архивации",
+    )
 
-    rejected_req = (
-        await client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp["id"], "start_date": "2026-06-01", "end_date": "2026-06-03"},
-        )
-    ).json()
-    assert (
-        await client.post(
-            f"/api/v1/vacation-requests/{rejected_req['id']}/reject",
-            json={"reviewer_id": boss["id"], "comment": "Отклонено до архивации"},
-        )
-    ).status_code == 200
+    rejected_request = await create_vacation_request(client, employee["id"], "2026-06-01", "2026-06-03")
+    await reject_vacation_request(
+        client,
+        rejected_request["id"],
+        reviewer_id=boss["id"],
+        comment="Отклонено до архивации",
+    )
 
-    pending1 = (
-        await client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp["id"], "start_date": "2026-07-06", "end_date": "2026-07-09"},
-        )
-    ).json()
-    pending2 = (
-        await client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp["id"], "start_date": "2026-08-10", "end_date": "2026-08-15"},
-        )
-    ).json()
+    first_pending = await create_vacation_request(client, employee["id"], "2026-07-06", "2026-07-09")
+    second_pending = await create_vacation_request(client, employee["id"], "2026-08-10", "2026-08-15")
 
-    bal_before = (await client.get(f"/api/v1/employees/{emp['id']}/vacation-balance")).json()
-    assert bal_before["total_balance"] == 23
-    assert bal_before["reserved_days"] == 10
-    assert bal_before["available_balance"] == 13
-    assert bal_before["used_days"] == 5
+    balance_before = await get_vacation_balance(client, employee["id"])
+    assert balance_before["total_balance"] == 23
+    assert balance_before["reserved_days"] == 10
+    assert balance_before["available_balance"] == 13
+    assert balance_before["used_days"] == 5
 
-    # Архивация сотрудника -> 204; повторная архивация идемпотентна -> 204
-    assert (await client.delete(f"/api/v1/employees/{emp['id']}")).status_code == 204
-    assert (await client.delete(f"/api/v1/employees/{emp['id']}")).status_code == 204
+    assert (await client.delete(f"/api/v1/employees/{employee['id']}")).status_code == 204
+    assert (await client.delete(f"/api/v1/employees/{employee['id']}")).status_code == 204
 
-    # Оба pending переведены в cancelled с системным decision_comment и reviewed_at
-    for p_id in (pending1["id"], pending2["id"]):
-        p_detail = (await client.get(f"/api/v1/vacation-requests/{p_id}")).json()
-        assert p_detail["status"] == "cancelled"
-        assert p_detail["reviewer_id"] is None
-        assert p_detail["reviewed_at"] is not None
-        assert isinstance(p_detail["decision_comment"], str) and p_detail["decision_comment"].strip()
+    for pending_id in (first_pending["id"], second_pending["id"]):
+        pending_detail = await get_vacation_request(client, pending_id)
+        assert pending_detail["status"] == "cancelled"
+        assert pending_detail["reviewer_id"] is None
+        assert pending_detail["reviewed_at"] is not None
+        assert isinstance(pending_detail["decision_comment"], str) and pending_detail["decision_comment"].strip()
 
-    # approved и rejected сохранены без изменений
-    app_after = (await client.get(f"/api/v1/vacation-requests/{approved_req['id']}")).json()
-    assert app_after["status"] == "approved"
-    assert app_after["decision_comment"] == "Утверждено до архивации"
-    rej_after = (await client.get(f"/api/v1/vacation-requests/{rejected_req['id']}")).json()
-    assert rej_after["status"] == "rejected"
-    assert rej_after["decision_comment"] == "Отклонено до архивации"
+    approved_after = await get_vacation_request(client, approved_request["id"])
+    assert approved_after["status"] == "approved"
+    assert approved_after["decision_comment"] == "Утверждено до архивации"
+    rejected_after = await get_vacation_request(client, rejected_request["id"])
+    assert rejected_after["status"] == "rejected"
+    assert rejected_after["decision_comment"] == "Отклонено до архивации"
 
-    # Резерв освобождён, used_days=5 и история операций сохранены
-    bal_after = (await client.get(f"/api/v1/employees/{emp['id']}/vacation-balance")).json()
-    assert bal_after["is_active"] is False
-    assert bal_after["total_balance"] == 23
-    assert bal_after["reserved_days"] == 0
-    assert bal_after["available_balance"] == 23
-    assert bal_after["used_days"] == 5
-    entries_after = (await client.get(f"/api/v1/employees/{emp['id']}/vacation-balance/entries")).json()
-    assert entries_after["total"] == 2  # annual_accrual + vacation_deduction
+    balance_after = await get_vacation_balance(client, employee["id"])
+    assert balance_after["is_active"] is False
+    assert balance_after["total_balance"] == 23
+    assert balance_after["reserved_days"] == 0
+    assert balance_after["available_balance"] == 23
+    assert balance_after["used_days"] == 5
 
-    # Для архивного сотрудника операции с заявками и балансом блокируются с 409
+    entries_after = (await client.get(f"/api/v1/employees/{employee['id']}/vacation-balance/entries")).json()
+    assert entries_after["total"] == 2
+
     assert (
         await client.post(
             "/api/v1/vacation-requests",
-            json={"employee_id": emp["id"], "start_date": "2026-09-01", "end_date": "2026-09-03"},
+            json={"employee_id": employee["id"], "start_date": "2026-09-01", "end_date": "2026-09-03"},
         )
     ).status_code == 409
-    assert (await client.post(f"/api/v1/vacation-requests/{approved_req['id']}/cancel")).status_code == 409
-    assert (await client.post(f"/api/v1/vacation-requests/{pending1['id']}/approve")).status_code == 409
-    assert (await client.post(f"/api/v1/vacation-requests/{pending1['id']}/reject")).status_code == 409
+    assert (await client.post(f"/api/v1/vacation-requests/{approved_request['id']}/cancel")).status_code == 409
+    assert (await client.post(f"/api/v1/vacation-requests/{first_pending['id']}/approve")).status_code == 409
+    assert (await client.post(f"/api/v1/vacation-requests/{first_pending['id']}/reject")).status_code == 409
     assert (
-        await client.post(
-            f"/api/v1/employees/{emp['id']}/vacation-balance/accruals",
-            json={"year": 2027},
-        )
+        await client.post(f"/api/v1/employees/{employee['id']}/vacation-balance/accruals", json={"year": 2027})
     ).status_code == 409
     assert (
         await client.post(
-            f"/api/v1/employees/{emp['id']}/vacation-balance/adjustments",
+            f"/api/v1/employees/{employee['id']}/vacation-balance/adjustments",
             json={"days_delta": 1, "comment": "Запрещено"},
         )
     ).status_code == 409
-
-    # Самосогласование даже для архивного автора сохраняет 422 при передаче reviewer_id == employee_id
     assert (
         await client.post(
-            f"/api/v1/vacation-requests/{pending1['id']}/approve",
-            json={"reviewer_id": emp["id"]},
+            f"/api/v1/vacation-requests/{first_pending['id']}/approve",
+            json={"reviewer_id": employee["id"]},
         )
     ).status_code == 422
 
-    # Реактивация возвращает возможность отменить approved и подавать новые заявки, но отменённые pending не воскрешаются
-    assert (await client.patch(f"/api/v1/employees/{emp['id']}", json={"is_active": True})).status_code == 200
-    assert (await client.get(f"/api/v1/vacation-requests/{pending1['id']}")).json()["status"] == "cancelled"
+
+async def test_repeated_delete_employee_is_idempotent_and_preserves_state(client: AsyncClient) -> None:
+    """Повторный DELETE /employees/{id} (в том числе после деактивации) идемпотентно возвращает 204 без висячего резерва."""
+    employee = await create_employee(client, "Повторов", "Олег", "repeat_delete@company.ru", annual_vacation_days=28)
+    await accrue_year(client, employee["id"], 2026)
+
+    approved_request = await create_vacation_request(client, employee["id"], "2026-05-04", "2026-05-08")
+    await approve_vacation_request(client, approved_request["id"])
+    pending_request = await create_vacation_request(client, employee["id"], "2026-07-06", "2026-07-09")
+
+    assert (await client.delete(f"/api/v1/employees/{employee['id']}")).status_code == 204
+    assert (await client.delete(f"/api/v1/employees/{employee['id']}")).status_code == 204
+
+    assert (await get_vacation_request(client, pending_request["id"]))["status"] == "cancelled"
+    assert (await get_vacation_request(client, approved_request["id"]))["status"] == "approved"
+    balance = await get_vacation_balance(client, employee["id"])
+    assert balance["is_active"] is False
+    assert balance["reserved_days"] == 0
+    assert balance["used_days"] == 5
+
+
+async def test_deactivate_employee_via_patch_cancels_pending_and_preserves_approved(client: AsyncClient) -> None:
+    """PATCH /employees/{id} с is_active=false отменяет pending-заявки, освобождает резерв и сохраняет approved."""
+    employee = await create_employee(client, "Семёнов", "Павел", "semenov_patch_arch@company.ru", annual_vacation_days=28)
+    reviewer = await create_employee(client, "Контролёров", "Иван", "boss_patch_arch@company.ru")
+    await accrue_year(client, employee["id"], 2026)
+
+    approved_request = await create_vacation_request(client, employee["id"], "2026-05-04", "2026-05-08")
+    await approve_vacation_request(
+        client,
+        approved_request["id"],
+        reviewer_id=reviewer["id"],
+        comment="Утверждено до деактивации",
+    )
+
+    first_pending = await create_vacation_request(client, employee["id"], "2026-07-06", "2026-07-09")
+    second_pending = await create_vacation_request(client, employee["id"], "2026-08-10", "2026-08-15")
+
+    deactivate_response = await client.patch(f"/api/v1/employees/{employee['id']}", json={"is_active": False})
+    assert deactivate_response.status_code == 200
+    assert deactivate_response.json()["is_active"] is False
+
+    for pending_id in (first_pending["id"], second_pending["id"]):
+        detail = await get_vacation_request(client, pending_id)
+        assert detail["status"] == "cancelled"
+        assert detail["reviewer_id"] is None
+        assert detail["reviewed_at"] is not None
+        assert isinstance(detail["decision_comment"], str) and detail["decision_comment"].strip()
+
+    approved_after = await get_vacation_request(client, approved_request["id"])
+    assert approved_after["status"] == "approved"
+    assert approved_after["decision_comment"] == "Утверждено до деактивации"
+
+    balance_after = await get_vacation_balance(client, employee["id"])
+    assert balance_after["is_active"] is False
+    assert balance_after["total_balance"] == 23
+    assert balance_after["reserved_days"] == 0
+    assert balance_after["available_balance"] == 23
+    assert balance_after["used_days"] == 5
+
+    entries_after = (await client.get(f"/api/v1/employees/{employee['id']}/vacation-balance/entries")).json()
+    assert entries_after["total"] == 2
+
     assert (
         await client.post(
-            f"/api/v1/vacation-requests/{approved_req['id']}/cancel",
-            json={"actor_employee_id": emp["id"], "comment": "Отмена после реактивации"},
+            "/api/v1/vacation-requests",
+            json={"employee_id": employee["id"], "start_date": "2026-09-01", "end_date": "2026-09-03"},
         )
-    ).status_code == 200
+    ).status_code == 409
+    assert (await client.post(f"/api/v1/vacation-requests/{approved_request['id']}/cancel")).status_code == 409
+    assert (await client.post(f"/api/v1/vacation-requests/{first_pending['id']}/approve")).status_code == 409
+    assert (await client.patch(f"/api/v1/vacation-requests/{first_pending['id']}", json={"comment": "Нет"})).status_code == 409
+    assert (
+        await client.post(f"/api/v1/employees/{employee['id']}/vacation-balance/accruals", json={"year": 2027})
+    ).status_code == 409
     assert (
         await client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp["id"], "start_date": "2026-07-06", "end_date": "2026-07-09"},
+            f"/api/v1/employees/{employee['id']}/vacation-balance/adjustments",
+            json={"days_delta": 1, "comment": "Запрещено"},
         )
-    ).status_code == 201
-    assert (await client.get(f"/api/v1/employees/{emp['id']}/vacation-balance")).json()["used_days"] == 0
+    ).status_code == 409
+    assert (await client.delete(f"/api/v1/employees/{employee['id']}")).status_code == 204
 
 
-async def test_concurrent_lifecycle_transitions_archival_and_openapi_tags(client: AsyncClient) -> None:
-    """Параллельные approve/reject/cancel и архивация сериализуются блокировкой сотрудника без гонок баланса."""
-    openapi_res = await client.get("/openapi.json")
-    assert openapi_res.status_code == 200
-    paths = openapi_res.json()["paths"]
-    for suffix in ("approve", "reject", "cancel"):
-        assert paths[f"/api/v1/vacation-requests/{{request_id}}/{suffix}"]["post"]["tags"] == ["vacation-requests"]
+async def test_deactivate_via_patch_email_conflict_rolls_back_pending_cancellation(client: AsyncClient) -> None:
+    """Конфликт email (409) при PATCH с is_active=false не отменяет pending-заявки и сохраняет резерв."""
+    other_employee = await create_employee(client, "Занятов", "Олег", "taken@company.ru")
+    employee = await create_employee(client, "Свободов", "Иван", "free@company.ru", annual_vacation_days=28)
+    await accrue_year(client, employee["id"], 2026)
+    pending_request = await create_vacation_request(client, employee["id"], "2026-07-01", "2026-07-05")
 
-    boss = await _create_employee(client, "Старший", "Ревьюер", "boss_race@company.ru")
-
-    # 1. Два параллельных approve одной заявки -> [200, 409], ровно одно списание
-    emp1 = await _create_employee(client, "Гонка", "Аппрув", "race_app@company.ru", annual_vacation_days=28)
-    await _accrue_year(client, emp1["id"], 2026)
-    r_app = (
-        await client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp1["id"], "start_date": "2026-07-01", "end_date": "2026-07-05"},
-        )
-    ).json()
-    app_race = await asyncio.gather(
-        client.post(f"/api/v1/vacation-requests/{r_app['id']}/approve", json={"reviewer_id": boss["id"]}),
-        client.post(f"/api/v1/vacation-requests/{r_app['id']}/approve", json={"reviewer_id": boss["id"]}),
+    conflict_response = await client.patch(
+        f"/api/v1/employees/{employee['id']}",
+        json={"is_active": False, "email": other_employee["email"]},
     )
-    assert sorted(res.status_code for res in app_race) == [200, 409]
-    bal1 = (await client.get(f"/api/v1/employees/{emp1['id']}/vacation-balance")).json()
-    assert bal1["used_days"] == 5
-    assert bal1["available_balance"] == 23
+    assert conflict_response.status_code == 409
 
-    # 2. Параллельные approve и reject -> [200, 409], консистентный баланс и reserved_days == 0
-    emp2 = await _create_employee(client, "Гонка", "Реджект", "race_rej@company.ru", annual_vacation_days=28)
-    await _accrue_year(client, emp2["id"], 2026)
-    r_ar = (
-        await client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp2["id"], "start_date": "2026-07-01", "end_date": "2026-07-05"},
-        )
-    ).json()
-    ar_race = await asyncio.gather(
-        client.post(f"/api/v1/vacation-requests/{r_ar['id']}/approve", json={"reviewer_id": boss["id"]}),
-        client.post(f"/api/v1/vacation-requests/{r_ar['id']}/reject", json={"reviewer_id": boss["id"]}),
+    detail = await get_vacation_request(client, pending_request["id"])
+    assert detail["status"] == "pending"
+    balance = await get_vacation_balance(client, employee["id"])
+    assert balance["is_active"] is True
+    assert balance["reserved_days"] == 5
+
+
+async def test_reactivate_employee_allows_new_mutations_without_restoring_cancelled_requests(
+    client: AsyncClient,
+) -> None:
+    """Реактивация сотрудника разрешает отмену approved и подачу новых заявок, не воскрешая отменённые."""
+    employee = await create_employee(client, "Морозов", "Иван", "morozov_react@company.ru", annual_vacation_days=28)
+    await accrue_year(client, employee["id"], 2026)
+
+    approved_request = await create_vacation_request(client, employee["id"], "2026-05-04", "2026-05-08")
+    await approve_vacation_request(client, approved_request["id"])
+    auto_cancelled_request = await create_vacation_request(client, employee["id"], "2026-07-06", "2026-07-09")
+
+    assert (await client.delete(f"/api/v1/employees/{employee['id']}")).status_code == 204
+    assert (await client.patch(f"/api/v1/employees/{employee['id']}", json={"is_active": True})).status_code == 200
+
+    assert (await get_vacation_request(client, auto_cancelled_request["id"]))["status"] == "cancelled"
+    await cancel_vacation_request(
+        client,
+        approved_request["id"],
+        actor_employee_id=employee["id"],
+        comment="Отмена после реактивации",
     )
-    assert sorted(res.status_code for res in ar_race) == [200, 409]
-    bal2 = (await client.get(f"/api/v1/employees/{emp2['id']}/vacation-balance")).json()
-    assert bal2["reserved_days"] == 0
-    assert bal2["available_balance"] in (23, 28)
-    assert bal2["total_balance"] + bal2["used_days"] == 28
+    reopened_request = await create_vacation_request(client, employee["id"], "2026-07-06", "2026-07-09")
+    assert reopened_request["status"] == "pending"
+    assert (await get_vacation_balance(client, employee["id"]))["used_days"] == 0
 
-    # 3. Параллельные approve и cancel pending-заявки -> итоговый статус cancelled, баланс полностью сохранён
-    emp3 = await _create_employee(client, "Гонка", "Отмена", "race_ac@company.ru", annual_vacation_days=28)
-    await _accrue_year(client, emp3["id"], 2026)
-    r_ac = (
-        await client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp3["id"], "start_date": "2026-07-01", "end_date": "2026-07-05"},
-        )
-    ).json()
-    res_app, res_can = await asyncio.gather(
-        client.post(f"/api/v1/vacation-requests/{r_ac['id']}/approve", json={"reviewer_id": boss["id"]}),
-        client.post(f"/api/v1/vacation-requests/{r_ac['id']}/cancel", json={"actor_employee_id": emp3["id"]}),
+
+async def test_concurrent_approve_allows_single_deduction(client: AsyncClient) -> None:
+    """Два параллельных POST /approve одной заявки приводят ровно к одному списанию (200 и 409)."""
+    boss = await create_employee(client, "Старший", "Ревьюер", "boss_race_app@company.ru")
+    employee = await create_employee(client, "Гонка", "Аппрув", "race_app@company.ru", annual_vacation_days=28)
+    await accrue_year(client, employee["id"], 2026)
+    target_request = await create_vacation_request(client, employee["id"], "2026-07-01", "2026-07-05")
+
+    results = await asyncio.gather(
+        client.post(f"/api/v1/vacation-requests/{target_request['id']}/approve", json={"reviewer_id": boss["id"]}),
+        client.post(f"/api/v1/vacation-requests/{target_request['id']}/approve", json={"reviewer_id": boss["id"]}),
     )
-    assert res_app.status_code in (200, 409)
-    assert res_can.status_code == 200
-    assert (await client.get(f"/api/v1/vacation-requests/{r_ac['id']}")).json()["status"] == "cancelled"
-    bal3 = (await client.get(f"/api/v1/employees/{emp3['id']}/vacation-balance")).json()
-    assert bal3["total_balance"] == 28
-    assert bal3["reserved_days"] == 0
-    assert bal3["available_balance"] == 28
-    assert bal3["used_days"] == 0
+    assert sorted(response.status_code for response in results) == [200, 409]
 
-    # 4. Два параллельных cancel одной approved-заявки -> [200, 409], ровно один возврат
-    r_cc = (
-        await client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp3["id"], "start_date": "2026-08-01", "end_date": "2026-08-04"},
-        )
-    ).json()
-    assert (await client.post(f"/api/v1/vacation-requests/{r_cc['id']}/approve")).status_code == 200
-    cc_race = await asyncio.gather(
-        client.post(f"/api/v1/vacation-requests/{r_cc['id']}/cancel"),
-        client.post(f"/api/v1/vacation-requests/{r_cc['id']}/cancel"),
+    balance = await get_vacation_balance(client, employee["id"])
+    assert balance["used_days"] == 5
+    assert balance["available_balance"] == 23
+
+
+async def test_concurrent_approve_and_reject_leave_consistent_balance(client: AsyncClient) -> None:
+    """Параллельные approve и reject одной заявки дают 200 и 409 с нулевым резервом и согласованным балансом."""
+    boss = await create_employee(client, "Старший", "Ревьюер", "boss_race_ar@company.ru")
+    employee = await create_employee(client, "Гонка", "Реджект", "race_rej@company.ru", annual_vacation_days=28)
+    await accrue_year(client, employee["id"], 2026)
+    target_request = await create_vacation_request(client, employee["id"], "2026-07-01", "2026-07-05")
+
+    results = await asyncio.gather(
+        client.post(f"/api/v1/vacation-requests/{target_request['id']}/approve", json={"reviewer_id": boss["id"]}),
+        client.post(f"/api/v1/vacation-requests/{target_request['id']}/reject", json={"reviewer_id": boss["id"]}),
     )
-    assert sorted(res.status_code for res in cc_race) == [200, 409]
-    bal3_after = (await client.get(f"/api/v1/employees/{emp3['id']}/vacation-balance")).json()
-    assert bal3_after["total_balance"] == 28
-    assert bal3_after["used_days"] == 0
+    assert sorted(response.status_code for response in results) == [200, 409]
 
-    # 5. Параллельные создание заявки и архивация сотрудника -> резерв не зависает
-    emp4 = await _create_employee(client, "Гонка", "Архив", "race_arch@company.ru", annual_vacation_days=28)
-    await _accrue_year(client, emp4["id"], 2026)
-    res_create, res_del = await asyncio.gather(
+    balance = await get_vacation_balance(client, employee["id"])
+    assert balance["reserved_days"] == 0
+    assert balance["available_balance"] in (23, 28)
+    total_balance = balance["total_balance"]
+    used_days = balance["used_days"]
+    assert isinstance(total_balance, int) and isinstance(used_days, int)
+    assert total_balance + used_days == 28
+
+
+async def test_concurrent_approve_and_cancel_leave_cancelled_and_full_balance(client: AsyncClient) -> None:
+    """Параллельные approve и cancel переводят заявку в cancelled с полностью восстановленным балансом."""
+    boss = await create_employee(client, "Старший", "Ревьюер", "boss_race_ac@company.ru")
+    employee = await create_employee(client, "Гонка", "Отмена", "race_ac@company.ru", annual_vacation_days=28)
+    await accrue_year(client, employee["id"], 2026)
+    target_request = await create_vacation_request(client, employee["id"], "2026-07-01", "2026-07-05")
+
+    approve_response, cancel_response = await asyncio.gather(
+        client.post(f"/api/v1/vacation-requests/{target_request['id']}/approve", json={"reviewer_id": boss["id"]}),
+        client.post(f"/api/v1/vacation-requests/{target_request['id']}/cancel", json={"actor_employee_id": employee["id"]}),
+    )
+    assert approve_response.status_code in (200, 409)
+    assert cancel_response.status_code == 200
+    assert (await get_vacation_request(client, target_request["id"]))["status"] == "cancelled"
+
+    balance = await get_vacation_balance(client, employee["id"])
+    assert balance["total_balance"] == 28
+    assert balance["reserved_days"] == 0
+    assert balance["available_balance"] == 28
+    assert balance["used_days"] == 0
+
+
+async def test_concurrent_cancel_approved_creates_single_refund(client: AsyncClient) -> None:
+    """Два параллельных POST /cancel для approved-заявки создают ровно один возврат дней (200 и 409)."""
+    employee = await create_employee(client, "Гонка", "Возврат", "race_cc@company.ru", annual_vacation_days=28)
+    await accrue_year(client, employee["id"], 2026)
+    approved_request = await create_vacation_request(client, employee["id"], "2026-08-01", "2026-08-04")
+    await approve_vacation_request(client, approved_request["id"])
+
+    results = await asyncio.gather(
+        client.post(f"/api/v1/vacation-requests/{approved_request['id']}/cancel"),
+        client.post(f"/api/v1/vacation-requests/{approved_request['id']}/cancel"),
+    )
+    assert sorted(response.status_code for response in results) == [200, 409]
+
+    balance = await get_vacation_balance(client, employee["id"])
+    assert balance["total_balance"] == 28
+    assert balance["used_days"] == 0
+
+
+async def test_concurrent_create_request_and_delete_employee_leave_zero_reserved_days(client: AsyncClient) -> None:
+    """Параллельное создание заявки и архивация сотрудника через DELETE не оставляют висячего резерва."""
+    employee = await create_employee(client, "Гонка", "Архив", "race_arch@company.ru", annual_vacation_days=28)
+    await accrue_year(client, employee["id"], 2026)
+
+    create_response, delete_response = await asyncio.gather(
         client.post(
             "/api/v1/vacation-requests",
-            json={"employee_id": emp4["id"], "start_date": "2026-09-01", "end_date": "2026-09-05"},
+            json={"employee_id": employee["id"], "start_date": "2026-09-01", "end_date": "2026-09-05"},
         ),
-        client.delete(f"/api/v1/employees/{emp4['id']}"),
+        client.delete(f"/api/v1/employees/{employee['id']}"),
     )
-    assert res_del.status_code == 204
-    assert res_create.status_code in (201, 409)
-    if res_create.status_code == 201:
-        assert (await client.get(f"/api/v1/vacation-requests/{res_create.json()['id']}")).json()["status"] == "cancelled"
-    bal4 = (await client.get(f"/api/v1/employees/{emp4['id']}/vacation-balance")).json()
-    assert bal4["is_active"] is False
-    assert bal4["reserved_days"] == 0
+    assert delete_response.status_code == 204
+    assert create_response.status_code in (201, 409)
+    if create_response.status_code == 201:
+        assert (await get_vacation_request(client, create_response.json()["id"]))["status"] == "cancelled"
+
+    balance = await get_vacation_balance(client, employee["id"])
+    assert balance["is_active"] is False
+    assert balance["reserved_days"] == 0
+
+
+async def test_concurrent_create_request_and_deactivate_via_patch_leave_zero_reserved_days(
+    client: AsyncClient,
+) -> None:
+    """Параллельное создание заявки и деактивация через PATCH is_active=false не оставляют висячего резерва."""
+    employee = await create_employee(client, "Гонкин", "ПатчАрхив", "race_patch_arch@company.ru", annual_vacation_days=28)
+    await accrue_year(client, employee["id"], 2026)
+
+    create_response, patch_response = await asyncio.gather(
+        client.post(
+            "/api/v1/vacation-requests",
+            json={"employee_id": employee["id"], "start_date": "2026-09-01", "end_date": "2026-09-05"},
+        ),
+        client.patch(f"/api/v1/employees/{employee['id']}", json={"is_active": False}),
+    )
+    assert patch_response.status_code == 200
+    assert create_response.status_code in (201, 409)
+    if create_response.status_code == 201:
+        assert (await get_vacation_request(client, create_response.json()["id"]))["status"] == "cancelled"
+
+    balance = await get_vacation_balance(client, employee["id"])
+    assert balance["is_active"] is False
+    assert balance["reserved_days"] == 0

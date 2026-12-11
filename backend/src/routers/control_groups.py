@@ -16,7 +16,6 @@ from src.routers._helpers import (
     get_entity_or_404,
     group_roles_by_parent,
 )
-from src.routers.employees import get_employee_or_404
 from src.schemas.common import EntityStatusFilter
 from src.schemas.control_group import (
     ControlGroupCreate,
@@ -30,6 +29,7 @@ from src.schemas.control_group import (
     RoleCoverageSummaryResponse,
 )
 from src.schemas.role import RoleBriefResponse
+from src.services.employees import get_employee_or_404
 
 router = APIRouter(prefix="/api/v1/control-groups", tags=["control-groups"])
 
