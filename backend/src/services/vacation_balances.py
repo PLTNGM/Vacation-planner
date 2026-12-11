@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.employee import Employee
 from src.models.vacation_balance import BalanceEntryType, VacationBalanceEntry
+from src.models.vacation_request import VacationRequest, VacationRequestStatus
 from src.schemas.vacation_balance import (
     VacationBalanceAccrualCreate,
     VacationBalanceAccrueYearRequest,
@@ -56,16 +57,42 @@ async def get_balance_aggregates(
     )
     rows = (await db.execute(stmt)).all()
 
-    aggregates: dict[int, BalanceAggregate] = {}
+    reserved_stmt = (
+        select(
+            VacationRequest.employee_id,
+            func.coalesce(func.sum(VacationRequest.vacation_days), 0),
+        )
+        .where(
+            VacationRequest.employee_id.in_(employee_ids),
+            VacationRequest.status == VacationRequestStatus.PENDING,
+        )
+        .group_by(VacationRequest.employee_id)
+    )
+    reserved_rows = (await db.execute(reserved_stmt)).all()
+    reserved_map: dict[int, int] = {int(emp_id): int(reserved) for emp_id, reserved in reserved_rows}
+
+    entry_map: dict[int, tuple[int, int, list[int]]] = {}
     for emp_id, total_balance, used_delta, raw_years in rows:
         accrued_years = sorted(int(year) for year in raw_years if year is not None) if raw_years else []
-        aggregates[int(emp_id)] = BalanceAggregate(
-            total_balance=int(total_balance),
-            reserved_days=0,
-            used_days=-int(used_delta),
+        entry_map[int(emp_id)] = (int(total_balance), -int(used_delta), accrued_years)
+
+    aggregates: dict[int, BalanceAggregate] = {}
+    for emp_id in set(entry_map) | set(reserved_map):
+        total_balance, used_days, accrued_years = entry_map.get(emp_id, (0, 0, []))
+        aggregates[emp_id] = BalanceAggregate(
+            total_balance=total_balance,
+            reserved_days=reserved_map.get(emp_id, 0),
+            used_days=used_days,
             accrued_years=accrued_years,
         )
     return aggregates
+
+
+def compute_available_balance(aggregate: BalanceAggregate | None) -> int:
+    """Вычисляет доступный остаток отпускных дней по агрегату баланса."""
+    if aggregate is None:
+        return 0
+    return aggregate.total_balance - aggregate.reserved_days
 
 
 def build_balance_summary(employee: Employee, aggregate: BalanceAggregate | None) -> VacationBalanceSummaryResponse:
@@ -87,7 +114,12 @@ def build_balance_summary(employee: Employee, aggregate: BalanceAggregate | None
     )
 
 
-async def lock_active_employee_or_error(db: AsyncSession, employee_id: int) -> Employee:
+async def lock_active_employee_or_error(
+    db: AsyncSession,
+    employee_id: int,
+    *,
+    inactive_detail: str | None = None,
+) -> Employee:
     """Блокирует строку активного сотрудника (FOR UPDATE); выбрасывает 404 или 409."""
     stmt = select(Employee).where(Employee.id == employee_id).with_for_update()
     employee = (await db.execute(stmt)).scalar_one_or_none()
@@ -99,7 +131,7 @@ async def lock_active_employee_or_error(db: AsyncSession, employee_id: int) -> E
     if not employee.is_active:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Операции баланса запрещены для архивного сотрудника id={employee_id}",
+            detail=inactive_detail or f"Операции баланса запрещены для архивного сотрудника id={employee_id}",
         )
     return employee
 
@@ -195,9 +227,7 @@ async def create_manual_adjustment(
 
     if payload.days_delta < 0:
         aggregate = (await get_balance_aggregates(db, (employee.id,))).get(employee.id)
-        total_balance = aggregate.total_balance if aggregate is not None else 0
-        reserved_days = aggregate.reserved_days if aggregate is not None else 0
-        available_balance = total_balance - reserved_days
+        available_balance = compute_available_balance(aggregate)
         if available_balance + payload.days_delta < 0:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
