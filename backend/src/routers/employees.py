@@ -28,6 +28,41 @@ from src.schemas.employee import (
 
 router = APIRouter(prefix="/api/v1/employees", tags=["employees"])
 
+EMPLOYEE_ORDER_BY = (
+    Employee.last_name.asc(),
+    Employee.first_name.asc(),
+    func.coalesce(Employee.middle_name, "").asc(),
+    Employee.id.asc(),
+)
+
+
+def build_employee_filter_conditions(
+    status_filter: EntityStatusFilter,
+    q: str | None,
+) -> list[ColumnElement[bool]]:
+    """Формирует SQL-условия фильтрации сотрудников по статусу активности и строке поиска q."""
+    conditions: list[ColumnElement[bool]] = []
+    if status_filter == "active":
+        conditions.append(Employee.is_active.is_(True))
+    elif status_filter == "archived":
+        conditions.append(Employee.is_active.is_(False))
+
+    if q is not None:
+        normalized_q = q.strip()
+        if normalized_q:
+            pattern = f"%{escape_like_pattern(normalized_q)}%"
+            full_name_expr = func.concat_ws(" ", Employee.last_name, Employee.first_name, Employee.middle_name)
+            conditions.append(
+                or_(
+                    Employee.last_name.ilike(pattern, escape="\\"),
+                    Employee.first_name.ilike(pattern, escape="\\"),
+                    Employee.middle_name.ilike(pattern, escape="\\"),
+                    Employee.email.ilike(pattern, escape="\\"),
+                    full_name_expr.ilike(pattern, escape="\\"),
+                )
+            )
+    return conditions
+
 
 async def get_employee_or_404(db: AsyncSession, employee_id: int) -> Employee:
     """Возвращает сотрудника по ID или выбрасывает 404 Not Found."""
@@ -58,11 +93,7 @@ async def list_employees(
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> EmployeeListResponse:
     """Возвращает пагинированный список сотрудников с фильтрацией по статусу, поиску, группе и роли."""
-    conditions: list[ColumnElement[bool]] = []
-    if status_filter == "active":
-        conditions.append(Employee.is_active.is_(True))
-    elif status_filter == "archived":
-        conditions.append(Employee.is_active.is_(False))
+    conditions = build_employee_filter_conditions(status_filter, q)
 
     if control_group_id is not None or role_id is not None:
         assignment_conditions: list[ColumnElement[bool]] = [
@@ -74,36 +105,10 @@ async def list_employees(
             assignment_conditions.append(GroupRoleAssignment.role_id == role_id)
         conditions.append(exists(select(1).where(*assignment_conditions)))
 
-    if q is not None:
-        normalized_q = q.strip()
-        if normalized_q:
-            pattern = f"%{escape_like_pattern(normalized_q)}%"
-            full_name_expr = func.concat_ws(" ", Employee.last_name, Employee.first_name, Employee.middle_name)
-            conditions.append(
-                or_(
-                    Employee.last_name.ilike(pattern, escape="\\"),
-                    Employee.first_name.ilike(pattern, escape="\\"),
-                    Employee.middle_name.ilike(pattern, escape="\\"),
-                    Employee.email.ilike(pattern, escape="\\"),
-                    full_name_expr.ilike(pattern, escape="\\"),
-                )
-            )
-
     total_stmt = select(func.count()).select_from(Employee).where(*conditions)
     total = int((await db.execute(total_stmt)).scalar_one())
 
-    items_stmt = (
-        select(Employee)
-        .where(*conditions)
-        .order_by(
-            Employee.last_name.asc(),
-            Employee.first_name.asc(),
-            func.coalesce(Employee.middle_name, "").asc(),
-            Employee.id.asc(),
-        )
-        .limit(limit)
-        .offset(offset)
-    )
+    items_stmt = select(Employee).where(*conditions).order_by(*EMPLOYEE_ORDER_BY).limit(limit).offset(offset)
     employees = (await db.execute(items_stmt)).scalars().all()
     return EmployeeListResponse(
         items=[EmployeeResponse.model_validate(item) for item in employees],
@@ -163,6 +168,7 @@ async def create_employee(
         first_name=payload.first_name,
         middle_name=payload.middle_name,
         email=str(payload.email),
+        annual_vacation_days=payload.annual_vacation_days,
     )
     db.add(employee)
     return await _commit_employee_or_conflict(db, employee)
@@ -176,7 +182,7 @@ async def update_employee(
 ) -> EmployeeResponse:
     """Частично обновляет данные сотрудника или изменяет статус активности."""
     employee = await get_employee_or_404(db, employee_id)
-    ensure_patch_fields_not_null(payload, ("last_name", "first_name", "email", "is_active"))
+    ensure_patch_fields_not_null(payload, ("last_name", "first_name", "email", "is_active", "annual_vacation_days"))
 
     if payload.last_name is not None:
         employee.last_name = payload.last_name
@@ -188,6 +194,8 @@ async def update_employee(
         employee.email = str(payload.email)
     if payload.is_active is not None:
         employee.is_active = payload.is_active
+    if payload.annual_vacation_days is not None:
+        employee.annual_vacation_days = payload.annual_vacation_days
 
     return await _commit_employee_or_conflict(db, employee)
 
