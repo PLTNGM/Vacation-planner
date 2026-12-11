@@ -12,6 +12,7 @@ from src.schemas.vacation_request import (
     VacationRequestDecision,
     VacationRequestListResponse,
     VacationRequestResponse,
+    VacationRequestUpdate,
 )
 from src.services.vacation_requests import (
     approve_vacation_request,
@@ -20,6 +21,7 @@ from src.services.vacation_requests import (
     get_vacation_request,
     list_vacation_requests,
     reject_vacation_request,
+    update_vacation_request,
 )
 
 router = APIRouter(prefix="/api/v1/vacation-requests", tags=["vacation-requests"])
@@ -63,6 +65,16 @@ async def get_vacation_request_endpoint(
 ) -> VacationRequestResponse:
     """Возвращает детальную карточку заявки на отпуск по идентификатору."""
     return await get_vacation_request(db, request_id)
+
+
+@router.patch("/{request_id}", response_model=VacationRequestResponse)
+async def update_vacation_request_endpoint(
+    request_id: Annotated[int, Path(ge=1)],
+    payload: VacationRequestUpdate,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> VacationRequestResponse:
+    """Частично обновляет даты и/или комментарий pending-заявки на отпуск."""
+    return await update_vacation_request(db, request_id, payload)
 
 
 @router.post("/{request_id}/approve", response_model=VacationRequestResponse)
