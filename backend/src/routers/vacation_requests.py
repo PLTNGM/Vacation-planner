@@ -1,20 +1,25 @@
 from datetime import date
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Query, status
+from fastapi import APIRouter, Body, Depends, Path, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db import get_db
 from src.models.vacation_request import VacationRequestStatus
 from src.schemas.vacation_request import (
+    VacationRequestCancel,
     VacationRequestCreate,
+    VacationRequestDecision,
     VacationRequestListResponse,
     VacationRequestResponse,
 )
 from src.services.vacation_requests import (
+    approve_vacation_request,
+    cancel_vacation_request,
     create_vacation_request,
     get_vacation_request,
     list_vacation_requests,
+    reject_vacation_request,
 )
 
 router = APIRouter(prefix="/api/v1/vacation-requests", tags=["vacation-requests"])
@@ -58,3 +63,33 @@ async def get_vacation_request_endpoint(
 ) -> VacationRequestResponse:
     """Возвращает детальную карточку заявки на отпуск по идентификатору."""
     return await get_vacation_request(db, request_id)
+
+
+@router.post("/{request_id}/approve", response_model=VacationRequestResponse)
+async def approve_vacation_request_endpoint(
+    request_id: Annotated[int, Path(ge=1)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    payload: Annotated[VacationRequestDecision | None, Body()] = None,
+) -> VacationRequestResponse:
+    """Утверждает заявку на отпуск в статусе pending со списанием дней в журнал баланса."""
+    return await approve_vacation_request(db, request_id, payload or VacationRequestDecision())
+
+
+@router.post("/{request_id}/reject", response_model=VacationRequestResponse)
+async def reject_vacation_request_endpoint(
+    request_id: Annotated[int, Path(ge=1)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    payload: Annotated[VacationRequestDecision | None, Body()] = None,
+) -> VacationRequestResponse:
+    """Отклоняет заявку на отпуск в статусе pending с освобождением резерва."""
+    return await reject_vacation_request(db, request_id, payload or VacationRequestDecision())
+
+
+@router.post("/{request_id}/cancel", response_model=VacationRequestResponse)
+async def cancel_vacation_request_endpoint(
+    request_id: Annotated[int, Path(ge=1)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    payload: Annotated[VacationRequestCancel | None, Body()] = None,
+) -> VacationRequestResponse:
+    """Отменяет pending- или approved-заявку; при отмене approved возвращает дни в баланс."""
+    return await cancel_vacation_request(db, request_id, payload or VacationRequestCancel())

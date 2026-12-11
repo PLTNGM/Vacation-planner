@@ -1,15 +1,18 @@
-from datetime import date
+from datetime import UTC, date, datetime
 
 from fastapi import HTTPException, status
-from sqlalchemy import ColumnElement, Select, func, select
+from sqlalchemy import ColumnElement, Select, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from src.models.employee import Employee
+from src.models.vacation_balance import BalanceEntryType, VacationBalanceEntry
 from src.models.vacation_request import VacationRequest, VacationRequestStatus
 from src.schemas.errors import validation_error_item
 from src.schemas.vacation_request import (
+    VacationRequestCancel,
     VacationRequestCreate,
+    VacationRequestDecision,
     VacationRequestListResponse,
     VacationRequestResponse,
 )
@@ -18,10 +21,12 @@ from src.services.vacation_balances import (
     compute_available_balance,
     get_balance_aggregates,
     lock_active_employee_or_error,
+    resolve_author_employee,
 )
 from src.services.vacations import calculate_vacations
 
 ACTIVE_REQUEST_STATUSES = (VacationRequestStatus.PENDING, VacationRequestStatus.APPROVED)
+ARCHIVE_AUTO_CANCEL_COMMENT = "Автоматически отменена при архивации сотрудника"
 
 
 def build_vacation_request_response(
@@ -204,3 +209,205 @@ async def list_vacation_requests(
     rows = (await db.execute(items_stmt)).all()
     items = [build_vacation_request_response(req, employee, reviewer) for req, employee, reviewer in rows]
     return VacationRequestListResponse(items=items, total=total, limit=limit, offset=offset)
+
+
+async def _get_request_employee_id_or_404(db: AsyncSession, request_id: int) -> int:
+    """Возвращает идентификатор автора заявки на отпуск или выбрасывает 404 Not Found."""
+    stmt = select(VacationRequest.employee_id).where(VacationRequest.id == request_id)
+    employee_id = (await db.execute(stmt)).scalar_one_or_none()
+    if employee_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Заявка на отпуск с id={request_id} не найдена",
+        )
+    return employee_id
+
+
+async def _validate_reviewer(
+    db: AsyncSession,
+    *,
+    reviewer_id: int | None,
+    employee_id: int,
+) -> Employee | None:
+    """Проверяет допустимость согласующего: запрет самосогласования (422), 404 и активность (409)."""
+    if reviewer_id is None:
+        return None
+    if reviewer_id == employee_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=[validation_error_item(("body", "reviewer_id"), "Согласующий не может совпадать с автором заявки")],
+        )
+    reviewer = await db.get(Employee, reviewer_id)
+    if reviewer is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Согласующий с id={reviewer_id} не найден",
+        )
+    if not reviewer.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Согласующий с id={reviewer_id} находится в архиве",
+        )
+    return reviewer
+
+
+async def _lock_employee_and_load_request(
+    db: AsyncSession,
+    *,
+    request_id: int,
+    employee_id: int,
+) -> tuple[Employee, VacationRequest]:
+    """Блокирует строку автора заявки (FOR UPDATE) и перечитывает актуальное состояние заявки."""
+    employee = await lock_active_employee_or_error(
+        db,
+        employee_id,
+        inactive_detail=f"Операции с заявками на отпуск запрещены для архивного сотрудника id={employee_id}",
+    )
+    stmt = select(VacationRequest).where(VacationRequest.id == request_id).execution_options(populate_existing=True)
+    request = (await db.execute(stmt)).scalar_one()
+    return employee, request
+
+
+async def _prepare_pending_decision(
+    db: AsyncSession,
+    request_id: int,
+    payload: VacationRequestDecision,
+    *,
+    action_label: str,
+) -> tuple[Employee, VacationRequest, Employee | None]:
+    """Валидирует ревьюера, блокирует сотрудника, перечитывает заявку и проверяет статус pending."""
+    employee_id = await _get_request_employee_id_or_404(db, request_id)
+    reviewer = await _validate_reviewer(db, reviewer_id=payload.reviewer_id, employee_id=employee_id)
+    employee, request = await _lock_employee_and_load_request(db, request_id=request_id, employee_id=employee_id)
+
+    if request.status != VacationRequestStatus.PENDING:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"{action_label} можно только заявку в статусе 'pending' (текущий статус: '{request.status.value}')",
+        )
+    return employee, request, reviewer
+
+
+async def approve_vacation_request(
+    db: AsyncSession,
+    request_id: int,
+    payload: VacationRequestDecision,
+) -> VacationRequestResponse:
+    """Утверждает pending-заявку на отпуск со списанием дней в журнал баланса."""
+    employee, request, reviewer = await _prepare_pending_decision(
+        db,
+        request_id,
+        payload,
+        action_label="Утвердить",
+    )
+
+    aggregate = (await get_balance_aggregates(db, (employee.id,))).get(employee.id)
+    available_balance = compute_available_balance(aggregate)
+    if available_balance < 0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Недостаточно доступных дней отпуска для утверждения заявки "
+                f"(доступно {available_balance}, требуется {request.vacation_days})"
+            ),
+        )
+
+    request.status = VacationRequestStatus.APPROVED
+    request.reviewer_id = payload.reviewer_id
+    request.reviewed_at = datetime.now(UTC)
+    request.decision_comment = payload.comment
+
+    db.add(
+        VacationBalanceEntry(
+            employee_id=employee.id,
+            entry_type=BalanceEntryType.VACATION_DEDUCTION,
+            days_delta=-request.vacation_days,
+            accrual_year=None,
+            vacation_request_id=request.id,
+            comment=payload.comment,
+            created_by_employee_id=payload.reviewer_id,
+        )
+    )
+    await db.commit()
+    await db.refresh(request)
+    return build_vacation_request_response(request, employee, reviewer)
+
+
+async def reject_vacation_request(
+    db: AsyncSession,
+    request_id: int,
+    payload: VacationRequestDecision,
+) -> VacationRequestResponse:
+    """Отклоняет pending-заявку на отпуск с освобождением резерва без записи в журнал."""
+    employee, request, reviewer = await _prepare_pending_decision(
+        db,
+        request_id,
+        payload,
+        action_label="Отклонить",
+    )
+
+    request.status = VacationRequestStatus.REJECTED
+    request.reviewer_id = payload.reviewer_id
+    request.reviewed_at = datetime.now(UTC)
+    request.decision_comment = payload.comment
+
+    await db.commit()
+    await db.refresh(request)
+    return build_vacation_request_response(request, employee, reviewer)
+
+
+async def cancel_vacation_request(
+    db: AsyncSession,
+    request_id: int,
+    payload: VacationRequestCancel,
+) -> VacationRequestResponse:
+    """Отменяет pending- или approved-заявку; для approved создаёт запись возврата vacation_refund."""
+    employee_id = await _get_request_employee_id_or_404(db, request_id)
+    await resolve_author_employee(db, payload.actor_employee_id)
+    employee, request = await _lock_employee_and_load_request(db, request_id=request_id, employee_id=employee_id)
+
+    if request.status not in ACTIVE_REQUEST_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Отменить можно только заявку в статусе 'pending' или 'approved' (текущий статус: '{request.status.value}')",
+        )
+
+    was_approved = request.status == VacationRequestStatus.APPROVED
+    request.status = VacationRequestStatus.CANCELLED
+    request.reviewed_at = datetime.now(UTC)
+    request.decision_comment = payload.comment
+
+    if was_approved:
+        db.add(
+            VacationBalanceEntry(
+                employee_id=employee.id,
+                entry_type=BalanceEntryType.VACATION_REFUND,
+                days_delta=request.vacation_days,
+                accrual_year=None,
+                vacation_request_id=request.id,
+                comment=payload.comment,
+                created_by_employee_id=payload.actor_employee_id,
+            )
+        )
+
+    reviewer = await db.get(Employee, request.reviewer_id) if request.reviewer_id is not None else None
+    await db.commit()
+    await db.refresh(request)
+    return build_vacation_request_response(request, employee, reviewer)
+
+
+async def cancel_pending_requests_for_employee(db: AsyncSession, employee_id: int) -> None:
+    """Автоматически отменяет все pending-заявки сотрудника при его архивации в текущей транзакции."""
+    await db.execute(
+        update(VacationRequest)
+        .where(
+            VacationRequest.employee_id == employee_id,
+            VacationRequest.status == VacationRequestStatus.PENDING,
+        )
+        .values(
+            status=VacationRequestStatus.CANCELLED,
+            reviewed_at=func.now(),
+            decision_comment=ARCHIVE_AUTO_CANCEL_COMMENT,
+            updated_at=func.now(),
+        )
+    )

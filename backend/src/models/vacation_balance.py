@@ -47,6 +47,11 @@ class VacationBalanceEntry(Base):
             name="ck_vacation_balance_entries_days_delta_by_type",
         ),
         CheckConstraint(
+            "(entry_type IN ('vacation_deduction', 'vacation_refund') AND vacation_request_id IS NOT NULL) "
+            "OR (entry_type IN ('annual_accrual', 'manual_adjustment') AND vacation_request_id IS NULL)",
+            name="ck_vacation_balance_entries_vacation_request_consistency",
+        ),
+        CheckConstraint(
             "comment IS NULL OR btrim(comment) <> ''",
             name="ck_vacation_balance_entries_comment_non_empty",
         ),
@@ -56,6 +61,13 @@ class VacationBalanceEntry(Base):
             "accrual_year",
             unique=True,
             postgresql_where=text("entry_type = 'annual_accrual'"),
+        ),
+        Index(
+            "uq_vacation_balance_entries_request_type",
+            "vacation_request_id",
+            "entry_type",
+            unique=True,
+            postgresql_where=text("vacation_request_id IS NOT NULL"),
         ),
         Index(
             "ix_vacation_balance_entries_employee_created_id",
@@ -87,6 +99,11 @@ class VacationBalanceEntry(Base):
     )
     days_delta: Mapped[int] = mapped_column(Integer, nullable=False)
     accrual_year: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
+    vacation_request_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("vacation_requests.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
     comment: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_by_employee_id: Mapped[int | None] = mapped_column(
         Integer,

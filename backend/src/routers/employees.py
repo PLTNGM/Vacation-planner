@@ -25,6 +25,8 @@ from src.schemas.employee import (
     EmployeeResponse,
     EmployeeUpdate,
 )
+from src.services.vacation_balances import lock_employee_or_404
+from src.services.vacation_requests import cancel_pending_requests_for_employee
 
 router = APIRouter(prefix="/api/v1/employees", tags=["employees"])
 
@@ -205,8 +207,9 @@ async def archive_employee(
     employee_id: Annotated[int, Path(ge=1)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
-    """Мягко архивирует сотрудника (is_active = false), идемпотентно возвращая 204."""
-    employee = await get_employee_or_404(db, employee_id)
+    """Мягко архивирует сотрудника (is_active = false) с автоотменой pending-заявок, идемпотентно возвращая 204."""
+    employee = await lock_employee_or_404(db, employee_id)
     if employee.is_active:
         employee.is_active = False
+        await cancel_pending_requests_for_employee(db, employee.id)
         await db.commit()
