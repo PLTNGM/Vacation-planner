@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, m
 
 from src.models.vacation_request import VacationRequestStatus
 from src.schemas.common import normalize_optional_text
-from src.schemas.vacations import MAX_TOTAL_CALENDAR_DAYS, VacationPeriodInput
+from src.schemas.vacations import MAX_TOTAL_CALENDAR_DAYS, VacationPeriodInput, validate_year_range
 
 
 class _VacationRequestCommentBase(BaseModel):
@@ -32,6 +32,31 @@ class VacationRequestCreate(VacationPeriodInput, _VacationRequestCommentBase):
         """Проверяет, что календарная длительность периода не превышает допустимый лимит."""
         if self.calendar_days > MAX_TOTAL_CALENDAR_DAYS:
             raise ValueError(f"Календарная длительность периода не должна превышать {MAX_TOTAL_CALENDAR_DAYS} дней")
+        return self
+
+
+class VacationRequestUpdate(_VacationRequestCommentBase):
+    """Схема частичного обновления заявки на отпуск в статусе pending."""
+
+    start_date: date | None = None
+    end_date: date | None = None
+
+    @field_validator("start_date", "end_date")
+    @classmethod
+    def _validate_year_range(cls, value: date | None) -> date | None:
+        """Проверяет, что год переданной даты входит в поддерживаемый диапазон календаря."""
+        if value is not None:
+            return validate_year_range(value)
+        return None
+
+    @model_validator(mode="after")
+    def _validate_date_pair(self) -> Self:
+        """Проверяет порядок и максимальную длительность периода при передаче обеих дат."""
+        if self.start_date is not None and self.end_date is not None:
+            if self.start_date > self.end_date:
+                raise ValueError("Дата начала start_date не может быть позже даты окончания end_date")
+            if (self.end_date - self.start_date).days + 1 > MAX_TOTAL_CALENDAR_DAYS:
+                raise ValueError(f"Календарная длительность периода не должна превышать {MAX_TOTAL_CALENDAR_DAYS} дней")
         return self
 
 

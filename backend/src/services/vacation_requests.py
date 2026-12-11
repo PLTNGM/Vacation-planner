@@ -8,6 +8,7 @@ from sqlalchemy.orm import aliased
 from src.models.employee import Employee
 from src.models.vacation_balance import BalanceEntryType, VacationBalanceEntry
 from src.models.vacation_request import VacationRequest, VacationRequestStatus
+from src.routers._helpers import ensure_patch_fields_not_null
 from src.schemas.errors import validation_error_item
 from src.schemas.vacation_request import (
     VacationRequestCancel,
@@ -15,8 +16,9 @@ from src.schemas.vacation_request import (
     VacationRequestDecision,
     VacationRequestListResponse,
     VacationRequestResponse,
+    VacationRequestUpdate,
 )
-from src.schemas.vacations import VacationPeriodInput
+from src.schemas.vacations import MAX_TOTAL_CALENDAR_DAYS, VacationPeriodInput, VacationPeriodResult
 from src.services.vacation_balances import (
     compute_available_balance,
     get_balance_aggregates,
@@ -62,25 +64,65 @@ async def _ensure_no_personal_overlap(
     employee_id: int,
     start_date: date,
     end_date: date,
+    exclude_request_id: int | None = None,
 ) -> None:
     """Проверяет отсутствие пересечений периода с активными (pending/approved) заявками сотрудника."""
-    overlap_stmt = (
-        select(VacationRequest.id)
-        .where(
-            VacationRequest.employee_id == employee_id,
-            VacationRequest.status.in_(ACTIVE_REQUEST_STATUSES),
-            VacationRequest.start_date <= end_date,
-            VacationRequest.end_date >= start_date,
-        )
-        .limit(1)
+    overlap_stmt = select(VacationRequest.id).where(
+        VacationRequest.employee_id == employee_id,
+        VacationRequest.status.in_(ACTIVE_REQUEST_STATUSES),
+        VacationRequest.start_date <= end_date,
+        VacationRequest.end_date >= start_date,
     )
-    if (await db.execute(overlap_stmt)).scalar_one_or_none() is not None:
+    if exclude_request_id is not None:
+        overlap_stmt = overlap_stmt.where(VacationRequest.id != exclude_request_id)
+    if (await db.execute(overlap_stmt.limit(1))).scalar_one_or_none() is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
                 f"Период {start_date.isoformat()}..{end_date.isoformat()} пересекается с существующей "
                 f"заявкой сотрудника id={employee_id}"
             ),
+        )
+
+
+async def _calculate_period_snapshot(
+    db: AsyncSession,
+    start_date: date,
+    end_date: date,
+) -> tuple[VacationPeriodResult, list[int]]:
+    """Рассчитывает показатели периода и отклоняет с 422 период с нулём списываемых дней."""
+    calc = await calculate_vacations(
+        db,
+        (VacationPeriodInput(start_date=start_date, end_date=end_date),),
+    )
+    period_calc = calc.periods[0]
+    if period_calc.vacation_days <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=[
+                validation_error_item(
+                    ("body",),
+                    "Период отпуска не может состоять только из праздничных дней (vacation_days = 0)",
+                )
+            ],
+        )
+    return period_calc, calc.unverified_years
+
+
+async def _ensure_sufficient_available_balance(
+    db: AsyncSession,
+    *,
+    employee_id: int,
+    required_days: int,
+    released_reserved_days: int = 0,
+) -> None:
+    """Проверяет достаточность доступного баланса с учётом освобождения прежнего резерва (409)."""
+    aggregate = (await get_balance_aggregates(db, (employee_id,))).get(employee_id)
+    available_balance = compute_available_balance(aggregate) + released_reserved_days
+    if available_balance < required_days:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Недостаточно доступных дней отпуска (доступно {available_balance}, требуется {required_days})",
         )
 
 
@@ -101,29 +143,12 @@ async def create_vacation_request(
         end_date=payload.end_date,
     )
 
-    calc = await calculate_vacations(
+    period_calc, unverified_years = await _calculate_period_snapshot(db, payload.start_date, payload.end_date)
+    await _ensure_sufficient_available_balance(
         db,
-        (VacationPeriodInput(start_date=payload.start_date, end_date=payload.end_date),),
+        employee_id=employee.id,
+        required_days=period_calc.vacation_days,
     )
-    period_calc = calc.periods[0]
-    if period_calc.vacation_days <= 0:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=[
-                validation_error_item(
-                    ("body",),
-                    "Период отпуска не может состоять только из праздничных дней (vacation_days = 0)",
-                )
-            ],
-        )
-
-    aggregate = (await get_balance_aggregates(db, (employee.id,))).get(employee.id)
-    available_balance = compute_available_balance(aggregate)
-    if available_balance < period_calc.vacation_days:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(f"Недостаточно доступных дней отпуска (доступно {available_balance}, требуется {period_calc.vacation_days})"),
-        )
 
     request = VacationRequest(
         employee_id=employee.id,
@@ -133,7 +158,7 @@ async def create_vacation_request(
         calendar_days=period_calc.calendar_days,
         vacation_days=period_calc.vacation_days,
         excluded_holidays=period_calc.excluded_holidays,
-        unverified_years=calc.unverified_years,
+        unverified_years=unverified_years,
         comment=payload.comment,
     )
     db.add(request)
@@ -221,6 +246,85 @@ async def _get_request_employee_id_or_404(db: AsyncSession, request_id: int) -> 
             detail=f"Заявка на отпуск с id={request_id} не найдена",
         )
     return employee_id
+
+
+def _validate_resolved_period(
+    start_date: date,
+    end_date: date,
+    fields: set[str],
+) -> None:
+    """Проверяет порядок дат и допустимую календарную длительность объединённого периода (422)."""
+    if start_date > end_date:
+        field_name = "start_date" if "start_date" in fields else "end_date"
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=[
+                validation_error_item(
+                    ("body", field_name),
+                    "Дата начала start_date не может быть позже даты окончания end_date",
+                )
+            ],
+        )
+    if (end_date - start_date).days + 1 > MAX_TOTAL_CALENDAR_DAYS:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=[
+                validation_error_item(
+                    ("body",),
+                    f"Календарная длительность периода не должна превышать {MAX_TOTAL_CALENDAR_DAYS} дней",
+                )
+            ],
+        )
+
+
+async def update_vacation_request(
+    db: AsyncSession,
+    request_id: int,
+    payload: VacationRequestUpdate,
+) -> VacationRequestResponse:
+    """Частично обновляет pending-заявку; при передаче дат пересчитывает снэпшот и резерв."""
+    employee_id = await _get_request_employee_id_or_404(db, request_id)
+    ensure_patch_fields_not_null(payload, ("start_date", "end_date"))
+    employee, request = await _lock_employee_and_load_request(db, request_id=request_id, employee_id=employee_id)
+
+    if request.status != VacationRequestStatus.PENDING:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Редактировать можно только заявку в статусе 'pending' (текущий статус: '{request.status.value}')",
+        )
+
+    fields = payload.model_fields_set
+    if "start_date" in fields or "end_date" in fields:
+        new_start_date = payload.start_date if payload.start_date is not None else request.start_date
+        new_end_date = payload.end_date if payload.end_date is not None else request.end_date
+        _validate_resolved_period(new_start_date, new_end_date, fields)
+        await _ensure_no_personal_overlap(
+            db,
+            employee_id=employee.id,
+            start_date=new_start_date,
+            end_date=new_end_date,
+            exclude_request_id=request.id,
+        )
+        period_calc, unverified_years = await _calculate_period_snapshot(db, new_start_date, new_end_date)
+        await _ensure_sufficient_available_balance(
+            db,
+            employee_id=employee.id,
+            required_days=period_calc.vacation_days,
+            released_reserved_days=request.vacation_days,
+        )
+        request.start_date = new_start_date
+        request.end_date = new_end_date
+        request.calendar_days = period_calc.calendar_days
+        request.vacation_days = period_calc.vacation_days
+        request.excluded_holidays = period_calc.excluded_holidays
+        request.unverified_years = unverified_years
+
+    if "comment" in fields:
+        request.comment = payload.comment
+
+    await db.commit()
+    await db.refresh(request)
+    return build_vacation_request_response(request, employee, None)
 
 
 async def _validate_reviewer(
