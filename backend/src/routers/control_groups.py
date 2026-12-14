@@ -30,6 +30,7 @@ from src.schemas.control_group import (
 )
 from src.schemas.role import RoleBriefResponse
 from src.services.employees import get_employee_or_404
+from src.services.notifications import reconcile_collision_notifications
 
 router = APIRouter(prefix="/api/v1/control-groups", tags=["control-groups"])
 
@@ -219,6 +220,7 @@ async def update_control_group(
         group.description = payload.description
     if payload.is_active is not None:
         group.is_active = payload.is_active
+        await reconcile_collision_notifications(db, control_group_ids=(group.id,))
 
     return await _commit_control_group_or_conflict(db, group)
 
@@ -232,6 +234,7 @@ async def archive_control_group(
     group = await _get_control_group_or_404(db, group_id)
     if group.is_active:
         group.is_active = False
+        await reconcile_collision_notifications(db, control_group_ids=(group.id,))
         await db.commit()
 
 
@@ -295,6 +298,7 @@ async def set_member_roles(
             )
         )
     if to_delete or to_add:
+        await reconcile_collision_notifications(db, control_group_ids=(group_id,))
         await db.commit()
 
     return ControlGroupMemberResponse(
@@ -339,4 +343,5 @@ async def remove_group_member(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Сотрудник с id={employee_id} не состоит в контрольной группе id={group_id}",
         )
+    await reconcile_collision_notifications(db, control_group_ids=(group_id,))
     await db.commit()

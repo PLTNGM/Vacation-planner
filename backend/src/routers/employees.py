@@ -29,6 +29,7 @@ from src.services.employees import (
     get_employee_or_404,
     lock_employee_or_404,
 )
+from src.services.notifications import reconcile_collision_notifications
 from src.services.vacation_requests import cancel_pending_requests_for_employee
 
 router = APIRouter(prefix="/api/v1/employees", tags=["employees"])
@@ -166,6 +167,9 @@ async def update_employee(
     if payload.annual_vacation_days is not None:
         employee.annual_vacation_days = payload.annual_vacation_days
 
+    if payload.is_active is not None:
+        await reconcile_collision_notifications(db, employee_id=employee.id)
+
     return await _commit_employee_or_conflict(db, employee)
 
 
@@ -180,5 +184,7 @@ async def archive_employee(
     if was_active:
         employee.is_active = False
     cancelled_count = await cancel_pending_requests_for_employee(db, employee.id)
+    if was_active:
+        await reconcile_collision_notifications(db, employee_id=employee.id)
     if was_active or cancelled_count > 0:
         await db.commit()
