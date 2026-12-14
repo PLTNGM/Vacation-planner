@@ -14,6 +14,7 @@ from src.models.role import Role
 from src.models.vacation_request import VacationRequest, VacationRequestStatus
 from src.routers._helpers import get_entity_or_404
 from src.schemas.collisions import (
+    ActiveVacationStatus,
     CollisionIntervalResponse,
     CollisionKind,
     CollisionParticipantResponse,
@@ -24,6 +25,20 @@ DEFAULT_ACTIVE_STATUSES: tuple[VacationRequestStatus, ...] = (
     VacationRequestStatus.PENDING,
     VacationRequestStatus.APPROVED,
 )
+
+
+def normalize_active_statuses(statuses: Sequence[ActiveVacationStatus] | None) -> tuple[VacationRequestStatus, ...]:
+    """Нормализует список активных статусов заявок (пустой или None означает pending и approved)."""
+    if not statuses:
+        return DEFAULT_ACTIVE_STATUSES
+    seen: list[VacationRequestStatus] = []
+    for item in statuses:
+        mapped = VacationRequestStatus(item)
+        if mapped not in seen:
+            seen.append(mapped)
+    return tuple(seen)
+
+
 _WORKING_DAY_EXCEPTION_TYPES: frozenset[DayType] = frozenset({DayType.WORKING_DAY, DayType.SHORTENED})
 
 
