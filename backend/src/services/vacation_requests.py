@@ -11,7 +11,10 @@ from src.models.vacation_request import VacationRequest, VacationRequestStatus
 from src.routers._helpers import ensure_patch_fields_not_null
 from src.schemas.errors import validation_error_item
 from src.schemas.vacation_request import (
+    CollisionPreviewRequest,
+    CollisionPreviewResponse,
     PeriodBoundsError,
+    VacationRequestApproveDecision,
     VacationRequestCancel,
     VacationRequestCreate,
     VacationRequestDecision,
@@ -21,6 +24,13 @@ from src.schemas.vacation_request import (
     validate_period_bounds,
 )
 from src.schemas.vacations import VacationPeriodInput, VacationPeriodResult
+from src.services.collisions import (
+    find_blocking_confirmed_collisions,
+    get_active_control_group_ids_for_employee,
+    load_active_member_ids_in_groups,
+    preview_collisions_for_request,
+)
+from src.services.compliance import VirtualVacationRequest, evaluate_employee_compliance
 from src.services.employees import get_employee_or_404, lock_active_employee_or_error, resolve_employee_or_404
 from src.services.vacation_balances import (
     compute_available_balance,
@@ -409,18 +419,57 @@ async def _apply_decision(
     return build_vacation_request_response(request, employee, reviewer)
 
 
+async def _lock_group_members_and_load_request(
+    db: AsyncSession,
+    *,
+    request_id: int,
+    employee_id: int,
+    member_ids_to_lock: set[int],
+) -> tuple[Employee, VacationRequest]:
+    """Блокирует строки сотрудников в детерминированном порядке (id ASC) и перечитывает заявку."""
+    lock_ids = sorted(member_ids_to_lock | {employee_id})
+    locked_stmt = select(Employee).where(Employee.id.in_(lock_ids)).order_by(Employee.id.asc()).with_for_update()
+    locked_employees = (await db.execute(locked_stmt)).scalars().all()
+    employees_by_id = {emp.id: emp for emp in locked_employees}
+    employee = employees_by_id.get(employee_id)
+    if employee is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Сотрудник с id={employee_id} не найден",
+        )
+    if not employee.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Операции с заявками на отпуск запрещены для архивного сотрудника id={employee_id}",
+        )
+    request_stmt = select(VacationRequest).where(VacationRequest.id == request_id).execution_options(populate_existing=True)
+    request = (await db.execute(request_stmt)).scalar_one()
+    return employee, request
+
+
 async def approve_vacation_request(
     db: AsyncSession,
     request_id: int,
-    payload: VacationRequestDecision,
+    payload: VacationRequestApproveDecision,
 ) -> VacationRequestResponse:
-    """Утверждает pending-заявку на отпуск со списанием дней в журнал баланса."""
-    employee, request, reviewer = await _prepare_pending_decision(
+    """Утверждает pending-заявку на отпуск с контролем confirmed-коллизий и списанием в журнал баланса."""
+    employee_id = await _get_request_employee_id_or_404(db, request_id)
+    reviewer = await _validate_reviewer(db, reviewer_id=payload.reviewer_id, employee_id=employee_id)
+
+    active_group_ids = await get_active_control_group_ids_for_employee(db, employee_id)
+    group_member_ids = await load_active_member_ids_in_groups(db, active_group_ids)
+    employee, request = await _lock_group_members_and_load_request(
         db,
-        request_id,
-        payload,
-        target_status=VacationRequestStatus.APPROVED,
+        request_id=request_id,
+        employee_id=employee_id,
+        member_ids_to_lock=set(group_member_ids),
     )
+
+    if request.status != VacationRequestStatus.PENDING:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Утвердить можно только заявку в статусе 'pending' (текущий статус: '{request.status.value}')",
+        )
 
     aggregate = (await get_balance_aggregates(db, (employee.id,))).get(employee.id)
     available_balance = compute_available_balance(aggregate)
@@ -432,6 +481,27 @@ async def approve_vacation_request(
                 f"(доступно {available_balance}, требуется {request.vacation_days})"
             ),
         )
+
+    if not payload.force and active_group_ids:
+        blocking_collisions = await find_blocking_confirmed_collisions(
+            db,
+            request_id=request.id,
+            employee_id=employee.id,
+            start_date=request.start_date,
+            end_date=request.end_date,
+            control_group_ids=active_group_ids,
+        )
+        if blocking_collisions:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "message": (
+                        f"Утверждение заявки id={request.id} создаёт подтверждённую коллизию "
+                        "взаимозаменяемости (передайте force=true для принудительного согласования)"
+                    ),
+                    "collisions": [item.model_dump(mode="json") for item in blocking_collisions],
+                },
+            )
 
     record_request_balance_entry(
         db,
@@ -536,3 +606,64 @@ async def cancel_pending_requests_for_employee(db: AsyncSession, employee_id: in
     )
     cancelled_ids = (await db.execute(stmt)).scalars().all()
     return len(cancelled_ids)
+
+
+async def preview_vacation_request_collisions(
+    db: AsyncSession,
+    payload: CollisionPreviewRequest,
+) -> CollisionPreviewResponse:
+    """Выполняет dry-run предпросмотр коллизий, риска блокировки approve и правил ТК РФ / ЛНД без записи в БД."""
+    employee = await get_employee_or_404(db, payload.employee_id)
+    if not employee.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Операции с заявками на отпуск запрещены для архивного сотрудника id={employee.id}",
+        )
+
+    exclude_ids: tuple[int, ...] = ()
+    if payload.exclude_request_id is not None:
+        excluded_request = await db.get(VacationRequest, payload.exclude_request_id)
+        if excluded_request is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Заявка на отпуск с id={payload.exclude_request_id} не найдена",
+            )
+        if excluded_request.employee_id != employee.id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=[
+                    validation_error_item(
+                        ("body", "exclude_request_id"),
+                        f"Заявка на отпуск с id={payload.exclude_request_id} принадлежит другому сотруднику",
+                    )
+                ],
+            )
+        exclude_ids = (payload.exclude_request_id,)
+
+    target_status = VacationRequestStatus(payload.target_status)
+    collisions, would_block_approve = await preview_collisions_for_request(
+        db,
+        employee_id=employee.id,
+        start_date=payload.start_date,
+        end_date=payload.end_date,
+        target_status=target_status,
+        exclude_request_id=payload.exclude_request_id,
+    )
+    compliance_by_year = await evaluate_employee_compliance(
+        db,
+        employee,
+        years=range(payload.start_date.year, payload.end_date.year + 1),
+        exclude_request_ids=exclude_ids,
+        virtual_requests=(
+            VirtualVacationRequest(
+                start_date=payload.start_date,
+                end_date=payload.end_date,
+                status=target_status,
+            ),
+        ),
+    )
+    return CollisionPreviewResponse(
+        collisions=collisions,
+        would_block_approve=would_block_approve,
+        compliance_by_year=compliance_by_year,
+    )
