@@ -36,8 +36,8 @@ export function AdminDashboardPage() {
   }, [query]);
 
   return (
-    <div className="flex flex-col gap-4">
-      <header className="flex flex-wrap items-end justify-between gap-4 pt-0">
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
+      <header className="flex shrink-0 flex-wrap items-end justify-between gap-4 pt-0">
         <div>
           <h1 className="text-h1 font-bold text-ink">Мониторинг кампании</h1>
           <p className="mt-2 text-body text-muted">
@@ -51,7 +51,7 @@ export function AdminDashboardPage() {
         </Button>
       </header>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid shrink-0 grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <KpiTile
           label="Сотрудников в кампании"
           value={mockCampaign.total}
@@ -73,12 +73,13 @@ export function AdminDashboardPage() {
       </div>
 
       <Card
+        className="min-h-0 flex-1"
         title="Все группы"
         count={groups.length}
         subtitle={`Участники, роли и участие в кампании ${mockCampaign.year}`}
         actions={
           <SearchInput
-            className="w-[306px]"
+            className="w-[300px]"
             placeholder="Поиск группы"
             value={query}
             onChange={(event) => setQuery(event.target.value)}

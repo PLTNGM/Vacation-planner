@@ -10,13 +10,13 @@ type PlaceholderPageProps = {
 /** Каркас маршрута: страница заведена, содержимое появится отдельной задачей. */
 export function PlaceholderPage({ title, subtitle }: PlaceholderPageProps) {
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
       <header>
         <h1 className="text-h1 font-bold text-ink">{title}</h1>
         <p className="mt-2 text-body text-muted">{subtitle}</p>
       </header>
 
-      <Card>
+      <Card className="min-h-0 flex-1">
         <EmptyState
           icon={<Construction size={32} strokeWidth={1.5} />}
           title="Экран в разработке"

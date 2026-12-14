@@ -19,7 +19,7 @@ export function Table({ children, className, ...props }: TableHTMLAttributes<HTM
 }
 
 export function THead({ children }: { children: ReactNode }) {
-  return <thead>{children}</thead>;
+  return <thead className="sticky top-0 z-10 bg-surface">{children}</thead>;
 }
 
 export function TBody({ children }: { children: ReactNode }) {
@@ -45,7 +45,7 @@ export function TH({ children, className, ...props }: ThHTMLAttributes<HTMLTable
     <th
       scope="col"
       className={cn(
-        "h-8 pt-2 align-bottom text-table-head font-bold whitespace-nowrap uppercase text-faint",
+        "h-9 pt-2 align-bottom text-table-head font-bold whitespace-nowrap uppercase text-faint",
         className,
       )}
       {...props}
@@ -58,7 +58,7 @@ export function TH({ children, className, ...props }: ThHTMLAttributes<HTMLTable
 export function TD({ children, className, ...props }: TdHTMLAttributes<HTMLTableCellElement>) {
   return (
     <td
-      className={cn("h-[50px] align-middle text-cell text-ink-soft", className)}
+      className={cn("h-[52px] align-middle text-cell text-ink-soft", className)}
       {...props}
     >
       {children}

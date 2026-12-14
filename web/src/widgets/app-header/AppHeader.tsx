@@ -3,8 +3,7 @@ import { Bell, CalendarDays, ChevronDown, LogOut } from "lucide-react";
 import { useAuth } from "@/app/providers/useAuth";
 import { mockCampaign } from "@/mocks/dashboard";
 import { roleLabels } from "@/shared/config/permissions";
-
-import { Logo } from "./Logo";
+import { Logo } from "@/shared/ui";
 
 function initials(name: string): string {
   return name
@@ -35,11 +34,11 @@ export function AppHeader() {
             className="flex h-10 items-center gap-2 rounded-control bg-dark-elevated px-3 text-onDark transition-colors hover:bg-dark-pill"
             aria-label={`Год кампании ${mockCampaign.year}`}
           >
-            <CalendarDays aria-hidden size={14} strokeWidth={1.5} className="text-accent" />
+            <CalendarDays aria-hidden size={18} strokeWidth={1.5} className="text-accent" />
             <span className="text-button font-semibold">{mockCampaign.year}</span>
             <ChevronDown
               aria-hidden
-              size={12}
+              size={16}
               strokeWidth={1.8}
               className="text-onDark-muted"
             />
@@ -50,8 +49,8 @@ export function AppHeader() {
             className="relative flex h-10 w-10 items-center justify-center rounded-pill bg-dark-elevated text-onDark transition-colors hover:bg-dark-pill"
             aria-label="Уведомления, 2 новых"
           >
-            <Bell aria-hidden size={16} strokeWidth={1.5} />
-            <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-pill bg-accent px-1 text-[9px] leading-none font-bold text-ink">
+            <Bell aria-hidden size={20} strokeWidth={1.5} />
+            <span className="absolute -top-1.5 -right-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-pill bg-accent px-1 text-[11px] leading-none font-bold text-ink">
               2
             </span>
           </button>

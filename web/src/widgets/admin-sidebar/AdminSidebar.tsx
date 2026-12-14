@@ -54,7 +54,7 @@ export function AdminSidebar() {
   const items = adminNavigation.filter((item) => hasRole(user?.role, item.role));
 
   return (
-    <aside className="sticky top-6 hidden w-[284px] shrink-0 flex-col rounded-card border border-line bg-surface p-3.5 pb-4 lg:flex lg:min-h-[calc(100vh-168px)]">
+    <aside className="hidden h-full w-[284px] shrink-0 flex-col overflow-y-auto rounded-card border border-line bg-surface p-3.5 pb-4 lg:flex">
       <p className="px-4 pt-2 text-overline font-bold tracking-[0.08em] text-faint uppercase">
         Разделы
       </p>
@@ -67,7 +67,7 @@ export function AdminSidebar() {
             end={item.end}
             className={({ isActive }) =>
               cn(
-                "flex h-10 items-center gap-4 rounded-control px-4 text-body-strong transition-colors",
+                "flex h-10 items-center gap-2 rounded-control pl-3.5 text-body-strong transition-colors",
                 isActive
                   ? "bg-ink font-semibold text-onDark [&_svg]:text-accent"
                   : "text-ink-soft hover:bg-surface-soft",
@@ -77,7 +77,7 @@ export function AdminSidebar() {
             {({ isActive }) => (
               <>
                 <item.icon
-                  size={16}
+                  size={18}
                   strokeWidth={1.5}
                   aria-hidden
                   className={isActive ? "text-accent" : "text-muted"}

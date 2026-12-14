@@ -6,7 +6,7 @@ export function CountBadge({ children, className }: { children: ReactNode; class
   return (
     <span
       className={cn(
-        "inline-flex h-[22px] min-w-[34px] items-center justify-center rounded-pill bg-accent-soft px-2 text-[11px] leading-none font-bold text-ink",
+        "inline-flex h-[22px] min-w-[34px] items-center justify-center rounded-pill bg-accent-soft px-2 text-[11px] leading-[13px] font-bold text-ink",
         className,
       )}
     >

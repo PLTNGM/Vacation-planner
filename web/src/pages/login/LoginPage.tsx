@@ -7,7 +7,7 @@ import { z } from "zod";
 import { useAuth } from "@/app/providers/useAuth";
 import { useToast } from "@/app/providers/useToast";
 import { mockCampaign } from "@/mocks/dashboard";
-import { Button, Input } from "@/shared/ui";
+import { Button, Input, Logo } from "@/shared/ui";
 
 const loginSchema = z.object({
   email: z.string().min(1, "Укажите рабочий e-mail").email("Неверный формат e-mail"),
@@ -46,21 +46,13 @@ export function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-page">
-      <div className="h-1 w-full bg-accent" />
+    <div className="flex h-screen flex-col overflow-hidden bg-page">
+      <div className="h-1 w-full shrink-0 bg-accent" />
 
-      <div className="grid min-h-[calc(100vh-4px)] lg:grid-cols-[minmax(0,880px)_1fr]">
-        <section className="relative hidden flex-col justify-between bg-ink px-16 py-14 lg:flex">
+      <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,880px)_1fr]">
+        <section className="relative hidden min-h-0 flex-col justify-between overflow-hidden bg-ink px-16 py-14 lg:flex">
           <div className="flex items-center gap-4">
-            <span className="flex h-14 w-14 items-center justify-center rounded-card bg-accent">
-              <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden>
-                <g stroke="#151515" strokeWidth="3" strokeLinecap="round">
-                  <path d="M10 23 24 9" />
-                  <path d="M15 23 27 11" />
-                  <path d="M6 21 16 11" />
-                </g>
-              </svg>
-            </span>
+            <Logo size={56} />
             <div>
               <p className="text-[24px] leading-none font-bold text-onDark">
                 Планирование отпусков
@@ -101,8 +93,8 @@ export function LoginPage() {
           </div>
         </section>
 
-        <section className="flex items-center justify-center px-6 py-12">
-          <div className="w-full max-w-[560px] rounded-card bg-surface p-8">
+        <section className="flex min-h-0 overflow-y-auto px-6 py-12">
+          <div className="m-auto w-full max-w-[560px] rounded-card bg-surface p-8">
             <h1 className="text-h1 font-bold text-ink">Вход в систему</h1>
             <p className="mt-2 text-caption text-muted">Корпоративная учётная запись</p>
 
