@@ -9,6 +9,7 @@ from src.db import engine
 from src.routers.calendar import router as calendar_router
 from src.routers.calendar_days import router as calendar_days_router
 from src.routers.calendar_holidays import router as calendar_holidays_router
+from src.routers.compliance import router as compliance_router
 from src.routers.control_groups import router as control_groups_router
 from src.routers.employees import router as employees_router
 from src.routers.health import router as health_router
@@ -46,6 +47,7 @@ app.include_router(calendar_holidays_router)
 app.include_router(control_groups_router)
 app.include_router(roles_router)
 app.include_router(employees_router)
+app.include_router(compliance_router)
 app.include_router(vacations_router)
 app.include_router(vacation_balances_router)
 app.include_router(vacation_requests_router)
