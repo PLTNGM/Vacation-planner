@@ -1,0 +1,119 @@
+from collections.abc import Sequence
+from datetime import date
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.db import get_db
+from src.models.calendar import MAX_YEAR, MIN_YEAR
+from src.models.vacation_request import VacationRequestStatus
+from src.schemas.collisions import (
+    ActiveVacationStatus,
+    CollisionIntervalResponse,
+    CollisionKind,
+    CollisionSeverity,
+)
+from src.schemas.errors import validation_error_item
+from src.services.collisions import get_group_collisions, list_summary_collisions
+
+router = APIRouter(prefix="/api/v1", tags=["collisions"])
+
+
+def _query_validation_error(loc: Sequence[str | int], msg: str) -> HTTPException:
+    """Формирует 422-исключение валидации параметров запроса в формате FastAPI."""
+    return HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        detail=[validation_error_item(loc, msg)],
+    )
+
+
+def _resolve_period_bounds(
+    year: int | None,
+    date_from: date | None,
+    date_to: date | None,
+) -> tuple[date, date]:
+    """Проверяет взаимоисключающие параметры периода и возвращает границы [range_start, range_end]."""
+    has_range = date_from is not None or date_to is not None
+    if year is not None:
+        if has_range:
+            raise _query_validation_error(["query", "year"], "Нельзя одновременно указывать year и date_from/date_to")
+        return date(year, 1, 1), date(year, 12, 31)
+
+    if date_from is None or date_to is None:
+        raise _query_validation_error(["query"], "Необходимо указать либо year, либо оба параметра date_from и date_to")
+
+    if not (MIN_YEAR <= date_from.year <= MAX_YEAR):
+        raise _query_validation_error(
+            ["query", "date_from"],
+            f"Год date_from должен быть в диапазоне {MIN_YEAR}..{MAX_YEAR}",
+        )
+    if not (MIN_YEAR <= date_to.year <= MAX_YEAR):
+        raise _query_validation_error(
+            ["query", "date_to"],
+            f"Год date_to должен быть в диапазоне {MIN_YEAR}..{MAX_YEAR}",
+        )
+    if date_from > date_to:
+        raise _query_validation_error(["query", "date_from"], "Параметр date_from не может быть больше date_to")
+
+    return date_from, date_to
+
+
+def _normalize_statuses(statuses: Sequence[ActiveVacationStatus] | None) -> tuple[VacationRequestStatus, ...]:
+    """Нормализует список статусов заявок (пустой или None означает оба активных статуса)."""
+    if not statuses:
+        return (VacationRequestStatus.PENDING, VacationRequestStatus.APPROVED)
+    seen: list[VacationRequestStatus] = []
+    for item in statuses:
+        mapped = VacationRequestStatus(item)
+        if mapped not in seen:
+            seen.append(mapped)
+    return tuple(seen)
+
+
+@router.get("/control-groups/{group_id}/collisions", response_model=list[CollisionIntervalResponse])
+async def get_control_group_collisions_endpoint(
+    group_id: Annotated[int, Path(ge=1)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    year: Annotated[int | None, Query(ge=MIN_YEAR, le=MAX_YEAR)] = None,
+    date_from: Annotated[date | None, Query()] = None,
+    date_to: Annotated[date | None, Query()] = None,
+    statuses: Annotated[list[ActiveVacationStatus] | None, Query(alias="status")] = None,
+    kind: Annotated[CollisionKind | None, Query()] = None,
+    severity: Annotated[CollisionSeverity | None, Query()] = None,
+) -> list[CollisionIntervalResponse]:
+    """Возвращает коллизии взаимозаменяемости и предупреждения для указанной контрольной группы."""
+    range_start, range_end = _resolve_period_bounds(year, date_from, date_to)
+    return await get_group_collisions(
+        db,
+        group_id,
+        range_start=range_start,
+        range_end=range_end,
+        statuses=_normalize_statuses(statuses),
+        kind=kind,
+        severity=severity,
+    )
+
+
+@router.get("/collisions", response_model=list[CollisionIntervalResponse])
+async def list_collisions_endpoint(
+    db: Annotated[AsyncSession, Depends(get_db)],
+    year: Annotated[int | None, Query(ge=MIN_YEAR, le=MAX_YEAR)] = None,
+    date_from: Annotated[date | None, Query()] = None,
+    date_to: Annotated[date | None, Query()] = None,
+    control_group_id: Annotated[int | None, Query(ge=1)] = None,
+    employee_id: Annotated[int | None, Query(ge=1)] = None,
+    kind: Annotated[CollisionKind | None, Query()] = None,
+    severity: Annotated[CollisionSeverity | None, Query()] = None,
+) -> list[CollisionIntervalResponse]:
+    """Возвращает сводный список коллизий и предупреждений по всем активным контрольным группам."""
+    range_start, range_end = _resolve_period_bounds(year, date_from, date_to)
+    return await list_summary_collisions(
+        db,
+        range_start=range_start,
+        range_end=range_end,
+        control_group_id=control_group_id,
+        employee_id=employee_id,
+        kind=kind,
+        severity=severity,
+    )
