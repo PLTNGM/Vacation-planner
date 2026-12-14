@@ -49,6 +49,18 @@ async def _get_control_group_or_404(db: AsyncSession, group_id: int) -> ControlG
     return await get_entity_or_404(db, ControlGroup, group_id, f"Контрольная группа с id={group_id} не найдена")
 
 
+async def _lock_control_group_or_404(db: AsyncSession, group_id: int) -> ControlGroup:
+    """Блокирует строку контрольной группы (FOR UPDATE) или выбрасывает 404 Not Found."""
+    stmt = select(ControlGroup).where(ControlGroup.id == group_id).with_for_update()
+    group = (await db.execute(stmt)).scalar_one_or_none()
+    if group is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Контрольная группа с id={group_id} не найдена",
+        )
+    return group
+
+
 async def _commit_control_group_or_conflict(
     db: AsyncSession,
     group: ControlGroup,
@@ -239,7 +251,7 @@ async def update_control_group(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ControlGroupResponse:
     """Частично обновляет или реактивирует контрольную группу."""
-    group = await _get_control_group_or_404(db, group_id)
+    group = await _lock_control_group_or_404(db, group_id)
     ensure_patch_fields_not_null(payload, ("name", "is_active"))
 
     if payload.name is not None:
@@ -262,7 +274,7 @@ async def archive_control_group(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
     """Мягко архивирует контрольную группу (is_active = false), идемпотентно возвращая 204 No Content."""
-    group = await _get_control_group_or_404(db, group_id)
+    group = await _lock_control_group_or_404(db, group_id)
     if group.is_active:
         group.is_active = False
         await reconcile_collision_notifications(db, control_group_ids=(group.id,))
@@ -277,7 +289,7 @@ async def set_member_roles(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ControlGroupMemberResponse:
     """Назначает или заменяет набор ролей сотрудника в контрольной группе."""
-    group = await _get_control_group_or_404(db, group_id)
+    group = await _lock_control_group_or_404(db, group_id)
     employee = await get_employee_or_404(db, employee_id)
 
     roles_stmt = select(Role).where(Role.id.in_(payload.role_ids)).order_by(func.lower(Role.name).asc(), Role.id.asc())
@@ -351,7 +363,7 @@ async def remove_group_member(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
     """Исключает сотрудника из контрольной группы, удаляя все его роли в ней."""
-    await _get_control_group_or_404(db, group_id)
+    await _lock_control_group_or_404(db, group_id)
     await get_employee_or_404(db, employee_id)
 
     deleted_role_ids = (

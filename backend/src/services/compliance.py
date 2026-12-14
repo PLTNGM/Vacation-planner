@@ -1,6 +1,6 @@
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,6 +10,7 @@ from src.models.employee import Employee
 from src.models.vacation_request import VacationRequest, VacationRequestStatus
 from src.schemas.compliance import ComplianceCheckResponse, EmployeeComplianceResponse
 from src.schemas.vacations import VacationPeriodInput
+from src.services.collisions import count_working_days
 from src.services.employees import get_employee_or_404
 from src.services.vacations import calculate_vacations
 
@@ -40,31 +41,6 @@ class _CompliancePeriod:
     end_date: date
     vacation_days: int
     unverified_years: tuple[int, ...]
-
-
-def is_working_day(day_date: date, exceptions_by_date: Mapping[date, DayType]) -> bool:
-    """Определяет, является ли дата рабочим днём по производственному календарю."""
-    day_type = exceptions_by_date.get(day_date)
-    if day_type is not None:
-        return day_type in (DayType.SHORTENED, DayType.WORKING_DAY)
-    return day_date.weekday() < 5
-
-
-def count_working_days(
-    start_date: date,
-    end_date: date,
-    exceptions_by_date: Mapping[date, DayType],
-) -> int:
-    """Подсчитывает количество рабочих дней внутри отрезка [start_date..end_date]."""
-    if start_date > end_date:
-        return 0
-    current = start_date
-    total = 0
-    while current <= end_date:
-        if is_working_day(current, exceptions_by_date):
-            total += 1
-        current += timedelta(days=1)
-    return total
 
 
 async def _load_calendar_exceptions(

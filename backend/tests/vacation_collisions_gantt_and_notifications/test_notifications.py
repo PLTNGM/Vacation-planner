@@ -13,21 +13,14 @@ from tests.vacation_collisions_gantt_and_notifications._helpers import (
     create_employee,
     create_role,
     create_vacation_request,
+    next_monday,
 )
-
-
-def _next_monday(after: date) -> date:
-    """Возвращает ближайший понедельник строго позже указанной даты."""
-    days_ahead = (7 - after.weekday()) % 7
-    if days_ahead == 0:
-        days_ahead = 7
-    return after + timedelta(days=days_ahead)
 
 
 async def test_dispatch_notifications_creates_auto_message_and_deduplicates(client: AsyncClient) -> None:
     """Проверяет создание уведомлений с автотекстом, игнор no_backup/прошлых дат и дедупликацию."""
     today = date.today()
-    future_mon = _next_monday(today + timedelta(days=14))
+    future_mon = next_monday(today + timedelta(days=14))
     future_fri = future_mon + timedelta(days=4)
     past_mon = date(2025, 5, 12)
     past_fri = date(2025, 5, 16)
@@ -199,7 +192,7 @@ async def test_dispatch_notifications_validation_404_409_422(client: AsyncClient
 async def test_dispatch_notifications_filters_and_confirmed_collision(client: AsyncClient) -> None:
     """Проверяет фильтрацию по role_id, датам, получателям, confirmed severity и пустой результат."""
     today = date.today()
-    mon = _next_monday(today + timedelta(days=14))
+    mon = next_monday(today + timedelta(days=14))
     fri = mon + timedelta(days=4)
     wed = mon + timedelta(days=2)
 
@@ -281,7 +274,7 @@ async def test_dispatch_notifications_filters_and_confirmed_collision(client: As
 async def test_list_and_read_notifications(client: AsyncClient) -> None:
     """Проверяет GET /api/v1/notifications, идемпотентный read и массовый read-all."""
     today = date.today()
-    mon1 = _next_monday(today + timedelta(days=14))
+    mon1 = next_monday(today + timedelta(days=14))
     fri1 = mon1 + timedelta(days=4)
     mon2 = mon1 + timedelta(days=14)
     fri2 = mon2 + timedelta(days=4)
@@ -406,7 +399,7 @@ async def test_list_and_read_notifications(client: AsyncClient) -> None:
 async def test_reconcile_on_vacation_request_mutations(client: AsyncClient) -> None:
     """Проверяет обновление дат/severity и автозакрытие при update, approve, cancel и reject заявок."""
     today = date.today()
-    mon = _next_monday(today + timedelta(days=14))
+    mon = next_monday(today + timedelta(days=14))
     tue = mon + timedelta(days=1)
     wed = mon + timedelta(days=2)
     fri = mon + timedelta(days=4)
@@ -509,7 +502,7 @@ async def test_reconcile_on_vacation_request_mutations(client: AsyncClient) -> N
 async def test_reconcile_on_role_matrix_and_archival(client: AsyncClient) -> None:
     """Проверяет автозакрытие и обновление дат при изменении ролевой матрицы и архивации."""
     today = date.today()
-    mon = _next_monday(today + timedelta(days=14))
+    mon = next_monday(today + timedelta(days=14))
     tue = mon + timedelta(days=1)
     fri = mon + timedelta(days=4)
 
@@ -628,7 +621,7 @@ async def test_reconcile_on_role_matrix_and_archival(client: AsyncClient) -> Non
 async def test_reconcile_on_production_calendar_mutations(client: AsyncClient) -> None:
     """Проверяет актуализацию и автозакрытие уведомлений при правках calendar_days, импорте и удалении года."""
     today = date.today()
-    mon = _next_monday(today + timedelta(days=14))
+    mon = next_monday(today + timedelta(days=14))
     tue = mon + timedelta(days=1)
     wed = mon + timedelta(days=2)
     thu = mon + timedelta(days=3)

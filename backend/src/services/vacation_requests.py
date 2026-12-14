@@ -5,6 +5,7 @@ from sqlalchemy import ColumnElement, Select, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from src.models.control_group import ControlGroup
 from src.models.employee import Employee
 from src.models.vacation_balance import BalanceEntryType
 from src.models.vacation_request import VacationRequest, VacationRequestStatus
@@ -425,6 +426,28 @@ async def _apply_decision(
     return build_vacation_request_response(request, employee, reviewer)
 
 
+async def _lock_active_control_groups_for_employee(
+    db: AsyncSession,
+    employee_id: int,
+) -> list[int]:
+    """Блокирует активные контрольные группы сотрудника (FOR SHARE) и возвращает актуальный список их ID."""
+    locked_group_ids: set[int] = set()
+    while True:
+        current_group_ids = await get_active_control_group_ids_for_employee(db, employee_id)
+        current_set = set(current_group_ids)
+        to_lock = sorted(current_set - locked_group_ids)
+        if not to_lock:
+            return sorted(current_set)
+        lock_stmt = (
+            select(ControlGroup.id)
+            .where(ControlGroup.id.in_(to_lock), ControlGroup.is_active.is_(True))
+            .order_by(ControlGroup.id.asc())
+            .with_for_update(read=True)
+        )
+        newly_locked = (await db.execute(lock_stmt)).scalars().all()
+        locked_group_ids.update(newly_locked)
+
+
 async def _lock_group_members_and_load_request(
     db: AsyncSession,
     *,
@@ -462,7 +485,7 @@ async def approve_vacation_request(
     employee_id = await _get_request_employee_id_or_404(db, request_id)
     reviewer = await _validate_reviewer(db, reviewer_id=payload.reviewer_id, employee_id=employee_id)
 
-    active_group_ids = await get_active_control_group_ids_for_employee(db, employee_id)
+    active_group_ids = await _lock_active_control_groups_for_employee(db, employee_id)
     group_member_ids = await load_active_member_ids_in_groups(db, active_group_ids)
     employee, request = await _lock_group_members_and_load_request(
         db,
