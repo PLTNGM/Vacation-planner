@@ -1,0 +1,57 @@
+/*
+ * Токены дизайн-системы — docs/specs/ui-system.md, раздел 2.
+ * Единственный источник цветов, радиусов и типографики для Tailwind.
+ */
+:root {
+  /* Нейтральные и текст */
+  --color-ink: #151515;
+  --color-ink-soft: #4a4740;
+  --color-muted: #7a766c;
+  --color-faint: #a8a398;
+  --color-disabled: #c9c3b4;
+  --color-on-dark: #ffffff;
+  --color-on-dark-muted: #b5b1a6;
+
+  /* Поверхности и границы */
+  --color-page: #f4f2ec;
+  --color-surface: #ffffff;
+  --color-surface-soft: #faf8f1;
+  --color-surface-muted: #f1eee4;
+  --color-line: #e4e1d6;
+  --color-divider: #f1eee4;
+  --color-line-muted: #ede9dc;
+  --color-overlay: rgb(21 21 21 / 40%);
+
+  /* Акцент */
+  --color-accent: #ffd000;
+  --color-accent-soft: #fff4c2;
+  --color-accent-border: #f2df8a;
+  --color-accent-deep: #8a6d00;
+  --color-accent-ink: #7a6414;
+  --color-accent-hover: #e7c94a;
+  --color-accent-pressed: #c9a227;
+
+  /* Тёмные элементы шапки */
+  --color-dark-elevated: #242424;
+  --color-dark-pill: #1f1f1f;
+
+  /* Резерв под ошибки: в макетах ещё не отрисовано (ui-system.md, раздел 9) */
+  --color-danger: #a82c1e;
+  --color-danger-soft: #fce9e5;
+  --color-danger-border: #f3c3b9;
+
+  /* Фоны аватаров */
+  --color-avatar-1: #f4e6b8;
+  --color-avatar-2: #ffe9a8;
+  --color-avatar-3: #efeae0;
+  --color-avatar-4: #e7e1d2;
+
+  /* Радиусы */
+  --radius-control: 10px;
+  --radius-button: 12px;
+  --radius-card: 16px;
+  --radius-chip: 8px;
+  --radius-badge: 9px;
+  --radius-dot: 3px;
+  --radius-pill: 999px;
+}

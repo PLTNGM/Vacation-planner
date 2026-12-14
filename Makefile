@@ -1,10 +1,10 @@
-.PHONY: check backend-lint backend-test backend-check backend-dev up down migrate
+.PHONY: check backend-lint backend-test backend-check backend-dev up down migrate web-check web-install web-dev
 
 check: backend-check
 	@if [ -f web/package.json ]; then \
 		$(MAKE) web-check; \
 	else \
-		echo "web/package.json не найден — проверки фронтенда пропущены (будут подключены после инициализации web/)"; \
+		echo "web/package.json не найден — инициализируйте фронтенд (см. web/README.md)"; \
 	fi
 
 backend-lint:
@@ -19,6 +19,17 @@ backend-check: backend-lint backend-test
 
 backend-dev:
 	cd backend && uv run uvicorn src.main:app --reload --host 0.0.0.0 --port 8000
+
+web-install:
+	cd web && npm install
+
+web-check:
+	cd web && npm run lint
+	cd web && npm run typecheck
+	cd web && npm test
+
+web-dev:
+	cd web && npm run dev
 
 up:
 	docker compose up -d --wait
