@@ -1,6 +1,15 @@
+from datetime import date, timedelta
 from typing import Any
 
 from httpx import AsyncClient
+
+
+def next_monday(after: date) -> date:
+    """Возвращает ближайший понедельник строго после указанной даты."""
+    days_ahead = (7 - after.weekday()) % 7
+    if days_ahead == 0:
+        days_ahead = 7
+    return after + timedelta(days=days_ahead)
 
 
 async def create_role(

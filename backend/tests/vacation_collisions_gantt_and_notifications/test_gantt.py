@@ -373,6 +373,7 @@ async def test_gantt_archived_group_returns_historical_approved_only(client: Asy
 
     assert data["control_group_id"] == group["id"]
     assert data["is_active"] is False
+    assert data["statuses"] == ["approved"]
     assert data["collisions"] == []
 
     # Включены только emp_active_app и emp_arch_app (у которых есть approved в 2027)
@@ -391,3 +392,16 @@ async def test_gantt_archived_group_returns_historical_approved_only(client: Asy
     m_arch = data["members"][1]
     assert m_arch["is_active"] is False
     assert [v["request_id"] for v in m_arch["vacations"]] == [req_arch_app["id"]]
+
+    # Для архивной группы фильтр ?status=pending возвращает statuses=[], collisions=[] и без полос отпусков
+    pend_resp = await client.get(
+        f"/api/v1/control-groups/{group['id']}/gantt",
+        params={"year": 2027, "status": "pending"},
+    )
+    assert pend_resp.status_code == 200, pend_resp.text
+    pend_data = pend_resp.json()
+    assert pend_data["is_active"] is False
+    assert pend_data["statuses"] == []
+    assert pend_data["collisions"] == []
+    assert [m["employee_id"] for m in pend_data["members"]] == [emp_active_app["id"], emp_arch_app["id"]]
+    assert all(m["vacations"] == [] for m in pend_data["members"])

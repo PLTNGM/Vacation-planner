@@ -14,15 +14,8 @@ from tests.vacation_collisions_gantt_and_notifications._helpers import (
     create_employee,
     create_role,
     create_vacation_request,
+    next_monday,
 )
-
-
-def _next_monday(after: date) -> date:
-    """Возвращает ближайший понедельник строго после указанной даты."""
-    days_ahead = (7 - after.weekday()) % 7
-    if days_ahead == 0:
-        days_ahead = 7
-    return after + timedelta(days=days_ahead)
 
 
 def _previous_monday(before: date) -> date:
@@ -42,7 +35,7 @@ async def test_approve_blocks_future_confirmed_collision_unless_forced(client: A
     await assign_member_roles(client, group["id"], emp1["id"], [role["id"]])
     await assign_member_roles(client, group["id"], emp2["id"], [role["id"]])
 
-    monday = _next_monday(date.today() + timedelta(days=14))
+    monday = next_monday(date.today() + timedelta(days=14))
     friday = monday + timedelta(days=4)
     wednesday = monday + timedelta(days=2)
 
@@ -133,7 +126,7 @@ async def test_approve_does_not_block_potential_no_backup_past_nonworking_or_unr
     today = date.today()
     past_monday = _previous_monday(today)
     past_friday = past_monday + timedelta(days=4)
-    future_monday = _next_monday(today + timedelta(days=14))
+    future_monday = next_monday(today + timedelta(days=14))
     future_friday = future_monday + timedelta(days=4)
     next_week_monday = future_monday + timedelta(days=7)
     next_week_friday = next_week_monday + timedelta(days=4)
@@ -203,7 +196,7 @@ async def test_approve_concurrent_requests_prevent_confirmed_collision_race(clie
     await assign_member_roles(client, group["id"], emp1["id"], [role["id"]])
     await assign_member_roles(client, group["id"], emp2["id"], [role["id"]])
 
-    monday = _next_monday(date.today() + timedelta(days=21))
+    monday = next_monday(date.today() + timedelta(days=21))
     friday = monday + timedelta(days=4)
     for emp in (emp1, emp2):
         for year in {monday.year, friday.year}:
@@ -223,6 +216,60 @@ async def test_approve_concurrent_requests_prevent_confirmed_collision_race(clie
     r1_state = (await client.get(f"/api/v1/vacation-requests/{req1['id']}")).json()["status"]
     r2_state = (await client.get(f"/api/v1/vacation-requests/{req2['id']}")).json()["status"]
     assert sorted([r1_state, r2_state]) == ["approved", "pending"]
+
+
+async def test_approve_concurrent_with_membership_update_serializes_cleanly(client: AsyncClient) -> None:
+    """Параллельные approve и PUT ролей группы сериализуются через блокировки ControlGroup без дедлоков."""
+    role = await create_role(client, "Разработчик", "#1E88E5")
+    group = await create_control_group(client, "Платформа")
+    emp1 = await create_employee(client, "Воронов", "Виктор", "voronov@example.com")
+    emp2 = await create_employee(client, "Галкин", "Глеб", "galkin@example.com")
+    reviewer = await create_employee(client, "Дроздов", "Денис", "drozdov@example.com")
+
+    await assign_member_roles(client, group["id"], emp1["id"], [role["id"]])
+
+    monday = next_monday(date.today() + timedelta(days=28))
+    friday = monday + timedelta(days=4)
+    for emp in (emp1, emp2):
+        for year in {monday.year, friday.year}:
+            await accrue_year(client, emp["id"], year)
+
+    req1 = await create_vacation_request(client, emp1["id"], monday.isoformat(), friday.isoformat())
+    req2 = await create_vacation_request(client, emp2["id"], monday.isoformat(), friday.isoformat())
+    await approve_vacation_request(client, req2["id"], reviewer_id=reviewer["id"])
+
+    put_resp, approve_resp = await asyncio.gather(
+        client.put(f"/api/v1/control-groups/{group['id']}/members/{emp2['id']}/roles", json={"role_ids": [role["id"]]}),
+        client.post(f"/api/v1/vacation-requests/{req1['id']}/approve", json={"reviewer_id": reviewer["id"]}),
+    )
+    assert put_resp.status_code == 200, put_resp.text
+    assert approve_resp.status_code in (200, 409), approve_resp.text
+
+    # Если approve прошёл до PUT, то последующий approve для новой заявки в той же группе увидит confirmed-коллизию;
+    # если PUT прошёл первым, то approve сразу получил 409.
+    if approve_resp.status_code == 200:
+        req1_extra = await create_vacation_request(
+            client,
+            emp1["id"],
+            (monday + timedelta(days=7)).isoformat(),
+            (friday + timedelta(days=7)).isoformat(),
+        )
+        req2_extra = await create_vacation_request(
+            client,
+            emp2["id"],
+            (monday + timedelta(days=7)).isoformat(),
+            (friday + timedelta(days=7)).isoformat(),
+        )
+        for year in {(monday + timedelta(days=7)).year, (friday + timedelta(days=7)).year}:
+            if year not in {monday.year, friday.year}:
+                await accrue_year(client, emp1["id"], year)
+                await accrue_year(client, emp2["id"], year)
+        await approve_vacation_request(client, req2_extra["id"], reviewer_id=reviewer["id"])
+        blocked = await client.post(
+            f"/api/v1/vacation-requests/{req1_extra['id']}/approve",
+            json={"reviewer_id": reviewer["id"]},
+        )
+        assert blocked.status_code == 409
 
 
 async def test_preview_collisions_validation_and_empty_groups(client: AsyncClient) -> None:
@@ -326,7 +373,7 @@ async def test_preview_collisions_multi_group_would_block_and_past_horizon(clien
     today = date.today()
     past_mon = _previous_monday(today)
     past_fri = past_mon + timedelta(days=4)
-    fut_mon = _next_monday(today + timedelta(days=14))
+    fut_mon = next_monday(today + timedelta(days=14))
     fut_fri = fut_mon + timedelta(days=4)
     fut_next_mon = fut_mon + timedelta(days=7)
     fut_next_fri = fut_next_mon + timedelta(days=4)

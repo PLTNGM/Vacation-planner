@@ -135,7 +135,7 @@ async def get_control_group_gantt(
     ).all()
     grouped_members: list[tuple[Employee, list[RoleBriefResponse]]] = group_roles_by_parent(member_rows)
     if not grouped_members:
-        return _empty_gantt_response(group, year=year, statuses=normalized_statuses)
+        return _empty_gantt_response(group, year=year, statuses=list(effective_statuses))
 
     year_start = date(year, 1, 1)
     year_end = date(year, 12, 31)
@@ -170,7 +170,7 @@ async def get_control_group_gantt(
         (emp, roles) for emp, roles in grouped_members if (group.is_active and emp.is_active) or (emp.id in approved_employee_ids)
     ]
     if not included_members:
-        return _empty_gantt_response(group, year=year, statuses=normalized_statuses)
+        return _empty_gantt_response(group, year=year, statuses=list(effective_statuses))
 
     included_employees = [emp for emp, _ in included_members]
     visible_requests = [
@@ -233,7 +233,7 @@ async def get_control_group_gantt(
         control_group_name=group.name,
         is_active=group.is_active,
         year=year,
-        statuses=normalized_statuses,
+        statuses=list(effective_statuses),
         members=members_response,
         collisions=collisions,
     )

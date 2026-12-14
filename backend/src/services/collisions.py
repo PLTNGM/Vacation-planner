@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.calendar import CalendarDay, DayType
 from src.models.control_group import ControlGroup
-from src.models.employee import Employee
+from src.models.employee import Employee, format_full_name
 from src.models.group_role_assignment import GroupRoleAssignment
 from src.models.role import Role
 from src.models.vacation_request import VacationRequest, VacationRequestStatus
@@ -143,7 +143,6 @@ async def load_group_role_members(
     rows = (await db.execute(stmt)).all()
     members: list[GroupRoleMemberInfo] = []
     for group_id, group_name, role_id, role_name, role_color, emp_id, last_name, first_name, middle_name in rows:
-        full_name = f"{last_name} {first_name} {middle_name}" if middle_name else f"{last_name} {first_name}"
         members.append(
             GroupRoleMemberInfo(
                 control_group_id=group_id,
@@ -152,7 +151,7 @@ async def load_group_role_members(
                 role_name=role_name,
                 role_color=role_color,
                 employee_id=emp_id,
-                employee_full_name=full_name,
+                employee_full_name=format_full_name(last_name, first_name, middle_name),
                 employee_sort_key=(last_name, first_name, middle_name or "", emp_id),
             )
         )
@@ -218,6 +217,55 @@ def _scan_working_span(
     if first_work_day is None or last_work_day is None:
         return None
     return first_work_day, last_work_day, working_days_count
+
+
+def _has_only_non_working_days_between(
+    start_exclusive: date,
+    end_exclusive: date,
+    day_types_by_date: Mapping[date, DayType],
+) -> bool:
+    """Проверяет, что все календарные дни строго между двумя датами нерабочие."""
+    current = start_exclusive + timedelta(days=1)
+    while current < end_exclusive:
+        if is_working_day(current, day_types_by_date):
+            return False
+        current += timedelta(days=1)
+    return True
+
+
+def _participant_identity_keys(interval: CollisionIntervalResponse) -> list[tuple[int, int]]:
+    """Возвращает упорядоченный список пар (employee_id, request_id) участников интервала."""
+    return [(participant.employee_id, participant.request_id) for participant in interval.participants]
+
+
+def _merge_adjacent_role_intervals(
+    intervals: Sequence[CollisionIntervalResponse],
+    day_types_by_date: Mapping[date, DayType],
+) -> list[CollisionIntervalResponse]:
+    """Склеивает соседние интервалы с одинаковым составом и типом, разделённые только нерабочими днями."""
+    merged: list[CollisionIntervalResponse] = []
+    for interval in intervals:
+        if not merged:
+            merged.append(interval)
+            continue
+        prev = merged[-1]
+        if (
+            prev.control_group_id == interval.control_group_id
+            and prev.role_id == interval.role_id
+            and prev.kind == interval.kind
+            and prev.severity == interval.severity
+            and _participant_identity_keys(prev) == _participant_identity_keys(interval)
+            and _has_only_non_working_days_between(prev.end_date, interval.start_date, day_types_by_date)
+        ):
+            merged[-1] = prev.model_copy(
+                update={
+                    "end_date": interval.end_date,
+                    "working_days_count": prev.working_days_count + interval.working_days_count,
+                }
+            )
+        else:
+            merged.append(interval)
+    return merged
 
 
 def _build_role_collision_intervals(
@@ -302,7 +350,7 @@ def _build_role_collision_intervals(
             )
         )
 
-    return role_intervals
+    return _merge_adjacent_role_intervals(role_intervals, day_types_by_date)
 
 
 def compute_collisions_from_data(
@@ -547,6 +595,41 @@ def _simulate_intervals_for_virtual_request(
     ]
 
 
+def _find_blocking_confirmed_from_data(
+    *,
+    members: Sequence[GroupRoleMemberInfo],
+    base_requests: Sequence[CollisionRequestInput],
+    day_types_by_date: Mapping[date, DayType],
+    request_id: int,
+    employee_id: int,
+    start_date: date,
+    end_date: date,
+    check_today: date,
+) -> list[CollisionIntervalResponse]:
+    """Моделирует утверждение заявки по загруженным данным и отбирает актуальные confirmed-коллизии."""
+    if not members or end_date < check_today:
+        return []
+
+    approved_base_requests = [req for req in base_requests if req.status == VacationRequestStatus.APPROVED]
+    intervals = _simulate_intervals_for_virtual_request(
+        members=members,
+        base_requests=approved_base_requests,
+        day_types_by_date=day_types_by_date,
+        virtual_request=CollisionRequestInput(
+            request_id=request_id,
+            employee_id=employee_id,
+            start_date=start_date,
+            end_date=end_date,
+            status=VacationRequestStatus.APPROVED,
+        ),
+    )
+    return [
+        interval
+        for interval in intervals
+        if interval.kind == "collision" and interval.severity == "confirmed" and interval.end_date >= check_today
+    ]
+
+
 async def find_blocking_confirmed_collisions(
     db: AsyncSession,
     *,
@@ -570,26 +653,16 @@ async def find_blocking_confirmed_collisions(
         statuses=(VacationRequestStatus.APPROVED,),
         exclude_request_id=request_id,
     )
-    if not members:
-        return []
-
-    intervals = _simulate_intervals_for_virtual_request(
+    return _find_blocking_confirmed_from_data(
         members=members,
         base_requests=base_requests,
         day_types_by_date=day_types_by_date,
-        virtual_request=CollisionRequestInput(
-            request_id=request_id,
-            employee_id=employee_id,
-            start_date=start_date,
-            end_date=end_date,
-            status=VacationRequestStatus.APPROVED,
-        ),
+        request_id=request_id,
+        employee_id=employee_id,
+        start_date=start_date,
+        end_date=end_date,
+        check_today=check_today,
     )
-    return [
-        interval
-        for interval in intervals
-        if interval.kind == "collision" and interval.severity == "confirmed" and interval.end_date >= check_today
-    ]
 
 
 async def preview_collisions_for_request(
@@ -632,25 +705,14 @@ async def preview_collisions_for_request(
         ),
     )
 
-    check_today = today or date.today()
-    would_block_approve = False
-    if end_date >= check_today:
-        approved_base_requests = [req for req in base_requests if req.status == VacationRequestStatus.APPROVED]
-        approved_intervals = _simulate_intervals_for_virtual_request(
-            members=members,
-            base_requests=approved_base_requests,
-            day_types_by_date=day_types_by_date,
-            virtual_request=CollisionRequestInput(
-                request_id=virtual_request_id,
-                employee_id=employee_id,
-                start_date=start_date,
-                end_date=end_date,
-                status=VacationRequestStatus.APPROVED,
-            ),
-        )
-        would_block_approve = any(
-            interval.kind == "collision" and interval.severity == "confirmed" and interval.end_date >= check_today
-            for interval in approved_intervals
-        )
-
-    return collisions, would_block_approve
+    blocking_intervals = _find_blocking_confirmed_from_data(
+        members=members,
+        base_requests=base_requests,
+        day_types_by_date=day_types_by_date,
+        request_id=virtual_request_id,
+        employee_id=employee_id,
+        start_date=start_date,
+        end_date=end_date,
+        check_today=today or date.today(),
+    )
+    return collisions, bool(blocking_intervals)

@@ -29,6 +29,14 @@ from src.services.collisions import calculate_collisions
 from src.services.employees import get_employee_or_404
 
 
+def _notification_overlaps_interval(
+    notification: CollisionNotification,
+    interval: CollisionIntervalResponse,
+) -> bool:
+    """Проверяет пересечение дат уведомления с интервалом коллизии."""
+    return notification.collision_start_date <= interval.end_date and notification.collision_end_date >= interval.start_date
+
+
 def _build_default_notification_message(
     *,
     group_name: str,
@@ -231,7 +239,6 @@ async def dispatch_collision_notifications(
         active_by_key.setdefault((notif.recipient_employee_id, notif.role_id), []).append(notif)
 
     now = datetime.now(UTC)
-    created_notifications: list[CollisionNotification] = []
     touched_notifications: list[CollisionNotification] = []
     seen_existing_ids: set[int] = set()
     created_count = 0
@@ -251,11 +258,7 @@ async def dispatch_collision_notifications(
 
             candidates = active_by_key.get((recipient_id, interval.role_id), [])
             overlapping = next(
-                (
-                    notif
-                    for notif in candidates
-                    if notif.collision_start_date <= interval.end_date and notif.collision_end_date >= interval.start_date
-                ),
+                (notif for notif in candidates if _notification_overlaps_interval(notif, interval)),
                 None,
             )
             new_severity = NotificationSeverity(interval.severity)
@@ -297,7 +300,6 @@ async def dispatch_collision_notifications(
                 )
                 db.add(notif)
                 active_by_key.setdefault((recipient_id, interval.role_id), []).append(notif)
-                created_notifications.append(notif)
                 touched_notifications.append(notif)
                 created_count += 1
 
@@ -477,11 +479,7 @@ async def reconcile_collision_notifications(
             [],
         )
         matching = next(
-            (
-                interval
-                for interval in candidates
-                if notif.collision_start_date <= interval.end_date and notif.collision_end_date >= interval.start_date
-            ),
+            (interval for interval in candidates if _notification_overlaps_interval(notif, interval)),
             None,
         )
         if matching is not None:

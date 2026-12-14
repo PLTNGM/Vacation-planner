@@ -1,6 +1,15 @@
+from datetime import date
+
 import pytest
 from httpx import AsyncClient
 
+from src.models.calendar import DayType
+from src.models.vacation_request import VacationRequestStatus
+from src.services.collisions import (
+    CollisionRequestInput,
+    GroupRoleMemberInfo,
+    compute_collisions_from_data,
+)
 from tests.vacation_collisions_gantt_and_notifications._helpers import (
     accrue_year,
     add_calendar_day,
@@ -410,3 +419,89 @@ async def test_summary_collisions_across_active_groups_and_filters(client: Async
     )
     assert by_emp1_warn.status_code == 200
     assert [i["control_group_id"] for i in by_emp1_warn.json()] == [group_b["id"]]
+
+
+def test_post_merge_combines_identical_participants_across_non_working_event_only() -> None:
+    """Пост-склейка объединяет сегменты с теми же (employee_id, request_id) через нерабочие дни, но не разные request_id."""
+    members = [
+        GroupRoleMemberInfo(
+            control_group_id=1,
+            control_group_name="Ядро",
+            role_id=10,
+            role_name="Разработчик",
+            role_color="#1E88E5",
+            employee_id=101,
+            employee_full_name="Абрамов Антон",
+            employee_sort_key=("Абрамов", "Антон", "", 101),
+        ),
+        GroupRoleMemberInfo(
+            control_group_id=1,
+            control_group_name="Ядро",
+            role_id=10,
+            role_name="Разработчик",
+            role_color="#1E88E5",
+            employee_id=102,
+            employee_full_name="Борисов Борис",
+            employee_sort_key=("Борисов", "Борис", "", 102),
+        ),
+    ]
+    # 2027-05-07 (пт), 08-09 (сб-вс), 10 (пн holiday) — нерабочие 08..10 мая, 11 (вт) — рабочий.
+    # Событие weekend_req (08..10 мая) делит sweep-line на сегменты 07 мая и 11..12 мая с тем же составом (101:1, 102:2).
+    # Вторая пара заявок 21 мая (пт) и 24..25 мая (пн-вт) имеет разные request_id у emp2 -> не должна склеиваться.
+    requests = [
+        CollisionRequestInput(
+            request_id=1,
+            employee_id=101,
+            start_date=date(2027, 5, 7),
+            end_date=date(2027, 5, 12),
+            status=VacationRequestStatus.APPROVED,
+        ),
+        CollisionRequestInput(
+            request_id=2,
+            employee_id=102,
+            start_date=date(2027, 5, 7),
+            end_date=date(2027, 5, 12),
+            status=VacationRequestStatus.APPROVED,
+        ),
+        CollisionRequestInput(
+            request_id=3,
+            employee_id=101,
+            start_date=date(2027, 5, 8),
+            end_date=date(2027, 5, 10),
+            status=VacationRequestStatus.PENDING,
+        ),
+        CollisionRequestInput(
+            request_id=4,
+            employee_id=101,
+            start_date=date(2027, 5, 21),
+            end_date=date(2027, 5, 25),
+            status=VacationRequestStatus.APPROVED,
+        ),
+        CollisionRequestInput(
+            request_id=5,
+            employee_id=102,
+            start_date=date(2027, 5, 21),
+            end_date=date(2027, 5, 21),
+            status=VacationRequestStatus.APPROVED,
+        ),
+        CollisionRequestInput(
+            request_id=6,
+            employee_id=102,
+            start_date=date(2027, 5, 24),
+            end_date=date(2027, 5, 25),
+            status=VacationRequestStatus.APPROVED,
+        ),
+    ]
+    day_types_by_date = {date(2027, 5, 10): DayType.HOLIDAY}
+
+    intervals = compute_collisions_from_data(
+        members=members,
+        requests=requests,
+        day_types_by_date=day_types_by_date,
+    )
+    assert [(i.start_date, i.end_date, i.working_days_count, i.severity) for i in intervals] == [
+        (date(2027, 5, 7), date(2027, 5, 12), 3, "confirmed"),
+        (date(2027, 5, 21), date(2027, 5, 21), 1, "confirmed"),
+        (date(2027, 5, 24), date(2027, 5, 25), 2, "confirmed"),
+    ]
+    assert [(p.employee_id, p.request_id) for p in intervals[0].participants] == [(101, 1), (102, 2)]
