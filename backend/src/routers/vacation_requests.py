@@ -7,6 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.db import get_db
 from src.models.vacation_request import VacationRequestStatus
 from src.schemas.vacation_request import (
+    CollisionPreviewRequest,
+    CollisionPreviewResponse,
+    VacationRequestApproveDecision,
     VacationRequestCancel,
     VacationRequestCreate,
     VacationRequestDecision,
@@ -20,6 +23,7 @@ from src.services.vacation_requests import (
     create_vacation_request,
     get_vacation_request,
     list_vacation_requests,
+    preview_vacation_request_collisions,
     reject_vacation_request,
     update_vacation_request,
 )
@@ -58,6 +62,15 @@ async def create_vacation_request_endpoint(
     return await create_vacation_request(db, payload)
 
 
+@router.post("/preview-collisions", response_model=CollisionPreviewResponse)
+async def preview_vacation_request_collisions_endpoint(
+    payload: CollisionPreviewRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CollisionPreviewResponse:
+    """Выполняет dry-run проверку коллизий, риска блокировки approve и правил ТК РФ / ЛНД."""
+    return await preview_vacation_request_collisions(db, payload)
+
+
 @router.get("/{request_id}", response_model=VacationRequestResponse)
 async def get_vacation_request_endpoint(
     request_id: Annotated[int, Path(ge=1)],
@@ -81,10 +94,10 @@ async def update_vacation_request_endpoint(
 async def approve_vacation_request_endpoint(
     request_id: Annotated[int, Path(ge=1)],
     db: Annotated[AsyncSession, Depends(get_db)],
-    payload: Annotated[VacationRequestDecision | None, Body()] = None,
+    payload: Annotated[VacationRequestApproveDecision | None, Body()] = None,
 ) -> VacationRequestResponse:
     """Утверждает заявку на отпуск в статусе pending со списанием дней в журнал баланса."""
-    return await approve_vacation_request(db, request_id, payload or VacationRequestDecision())
+    return await approve_vacation_request(db, request_id, payload or VacationRequestApproveDecision())
 
 
 @router.post("/{request_id}/reject", response_model=VacationRequestResponse)
