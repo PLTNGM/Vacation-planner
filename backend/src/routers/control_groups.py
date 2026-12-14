@@ -5,6 +5,7 @@ from sqlalchemy import ColumnElement, case, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db import get_db
+from src.models.calendar import MAX_YEAR, MIN_YEAR
 from src.models.control_group import ControlGroup
 from src.models.employee import Employee
 from src.models.group_role_assignment import GroupRoleAssignment
@@ -16,6 +17,7 @@ from src.routers._helpers import (
     get_entity_or_404,
     group_roles_by_parent,
 )
+from src.schemas.collisions import ActiveVacationStatus
 from src.schemas.common import EntityStatusFilter
 from src.schemas.control_group import (
     ControlGroupCreate,
@@ -28,8 +30,11 @@ from src.schemas.control_group import (
     MemberRolesUpdate,
     RoleCoverageSummaryResponse,
 )
+from src.schemas.gantt import ControlGroupGanttResponse
 from src.schemas.role import RoleBriefResponse
+from src.services.collisions import normalize_active_statuses
 from src.services.employees import get_employee_or_404
+from src.services.gantt import get_control_group_gantt
 
 router = APIRouter(prefix="/api/v1/control-groups", tags=["control-groups"])
 
@@ -189,6 +194,22 @@ async def get_control_group(
         updated_at=group.updated_at,
         members=members,
         role_summary=role_summary,
+    )
+
+
+@router.get("/{group_id}/gantt", response_model=ControlGroupGanttResponse)
+async def get_control_group_gantt_endpoint(
+    group_id: Annotated[int, Path(ge=1)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    year: Annotated[int, Query(ge=MIN_YEAR, le=MAX_YEAR)],
+    statuses: Annotated[list[ActiveVacationStatus] | None, Query(alias="status")] = None,
+) -> ControlGroupGanttResponse:
+    """Возвращает годовую сводку диаграммы Ганта контрольной группы."""
+    return await get_control_group_gantt(
+        db,
+        group_id,
+        year=year,
+        statuses=normalize_active_statuses(statuses),
     )
 
 
