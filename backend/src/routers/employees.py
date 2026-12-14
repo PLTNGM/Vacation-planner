@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query, status
@@ -29,12 +30,18 @@ from src.services.employees import (
     get_employee_or_404,
     lock_employee_or_404,
 )
+from src.services.notifications import reconcile_collision_notifications
 from src.services.vacation_requests import cancel_pending_requests_for_employee
 
 router = APIRouter(prefix="/api/v1/employees", tags=["employees"])
 
 
-async def _commit_employee_or_conflict(db: AsyncSession, employee: Employee) -> EmployeeResponse:
+async def _commit_employee_or_conflict(
+    db: AsyncSession,
+    employee: Employee,
+    *,
+    before_commit: Callable[[], Awaitable[None]] | None = None,
+) -> EmployeeResponse:
     """Фиксирует изменения сотрудника и преобразует конфликт уникальности email в 409 Conflict."""
     saved = await commit_or_conflict(
         db,
@@ -43,6 +50,7 @@ async def _commit_employee_or_conflict(db: AsyncSession, employee: Employee) -> 
         unique_column=Employee.email,
         unique_value=employee.email,
         conflict_detail=f"Сотрудник с email {employee.email!r} уже существует",
+        before_commit=before_commit,
     )
     return EmployeeResponse.model_validate(saved)
 
@@ -166,7 +174,11 @@ async def update_employee(
     if payload.annual_vacation_days is not None:
         employee.annual_vacation_days = payload.annual_vacation_days
 
-    return await _commit_employee_or_conflict(db, employee)
+    async def _reconcile_employee() -> None:
+        await reconcile_collision_notifications(db, employee_id=employee.id)
+
+    before_commit = _reconcile_employee if payload.is_active is not None else None
+    return await _commit_employee_or_conflict(db, employee, before_commit=before_commit)
 
 
 @router.delete("/{employee_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -180,5 +192,7 @@ async def archive_employee(
     if was_active:
         employee.is_active = False
     cancelled_count = await cancel_pending_requests_for_employee(db, employee.id)
+    if was_active:
+        await reconcile_collision_notifications(db, employee_id=employee.id)
     if was_active or cancelled_count > 0:
         await db.commit()

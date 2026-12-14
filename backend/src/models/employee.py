@@ -16,6 +16,13 @@ from sqlalchemy.orm import Mapped, mapped_column
 from src.db import Base
 
 
+def format_full_name(last_name: str, first_name: str, middle_name: str | None) -> str:
+    """Форматирует полное ФИО в виде 'Фамилия Имя[ Отчество]'."""
+    if middle_name:
+        return f"{last_name} {first_name} {middle_name}"
+    return f"{last_name} {first_name}"
+
+
 class Employee(Base):
     """Сотрудник штата или проектной команды для планирования отпусков."""
 
@@ -64,9 +71,7 @@ class Employee(Base):
     @property
     def full_name(self) -> str:
         """Возвращает полное ФИО в формате 'Фамилия Имя[ Отчество]'."""
-        if self.middle_name:
-            return f"{self.last_name} {self.first_name} {self.middle_name}"
-        return f"{self.last_name} {self.first_name}"
+        return format_full_name(self.last_name, self.first_name, self.middle_name)
 
 
 Index("uq_employees_lower_email", func.lower(Employee.email), unique=True)

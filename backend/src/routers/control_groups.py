@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
@@ -5,6 +6,7 @@ from sqlalchemy import ColumnElement, case, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db import get_db
+from src.models.calendar import MAX_YEAR, MIN_YEAR
 from src.models.control_group import ControlGroup
 from src.models.employee import Employee
 from src.models.group_role_assignment import GroupRoleAssignment
@@ -16,6 +18,7 @@ from src.routers._helpers import (
     get_entity_or_404,
     group_roles_by_parent,
 )
+from src.schemas.collisions import ActiveVacationStatus
 from src.schemas.common import EntityStatusFilter
 from src.schemas.control_group import (
     ControlGroupCreate,
@@ -28,8 +31,12 @@ from src.schemas.control_group import (
     MemberRolesUpdate,
     RoleCoverageSummaryResponse,
 )
+from src.schemas.gantt import ControlGroupGanttResponse
 from src.schemas.role import RoleBriefResponse
+from src.services.collisions import normalize_active_statuses
 from src.services.employees import get_employee_or_404
+from src.services.gantt import get_control_group_gantt
+from src.services.notifications import reconcile_collision_notifications
 
 router = APIRouter(prefix="/api/v1/control-groups", tags=["control-groups"])
 
@@ -42,7 +49,24 @@ async def _get_control_group_or_404(db: AsyncSession, group_id: int) -> ControlG
     return await get_entity_or_404(db, ControlGroup, group_id, f"Контрольная группа с id={group_id} не найдена")
 
 
-async def _commit_control_group_or_conflict(db: AsyncSession, group: ControlGroup) -> ControlGroupResponse:
+async def _lock_control_group_or_404(db: AsyncSession, group_id: int) -> ControlGroup:
+    """Блокирует строку контрольной группы (FOR UPDATE) или выбрасывает 404 Not Found."""
+    stmt = select(ControlGroup).where(ControlGroup.id == group_id).with_for_update()
+    group = (await db.execute(stmt)).scalar_one_or_none()
+    if group is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Контрольная группа с id={group_id} не найдена",
+        )
+    return group
+
+
+async def _commit_control_group_or_conflict(
+    db: AsyncSession,
+    group: ControlGroup,
+    *,
+    before_commit: Callable[[], Awaitable[None]] | None = None,
+) -> ControlGroupResponse:
     """Фиксирует изменения контрольной группы и преобразует конфликт уникальности имени в 409 Conflict."""
     saved = await commit_or_conflict(
         db,
@@ -51,6 +75,7 @@ async def _commit_control_group_or_conflict(db: AsyncSession, group: ControlGrou
         unique_column=ControlGroup.name,
         unique_value=group.name,
         conflict_detail=f"Контрольная группа с названием {group.name!r} уже существует",
+        before_commit=before_commit,
     )
     return ControlGroupResponse.model_validate(saved)
 
@@ -192,6 +217,22 @@ async def get_control_group(
     )
 
 
+@router.get("/{group_id}/gantt", response_model=ControlGroupGanttResponse)
+async def get_control_group_gantt_endpoint(
+    group_id: Annotated[int, Path(ge=1)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    year: Annotated[int, Query(ge=MIN_YEAR, le=MAX_YEAR)],
+    statuses: Annotated[list[ActiveVacationStatus] | None, Query(alias="status")] = None,
+) -> ControlGroupGanttResponse:
+    """Возвращает годовую сводку диаграммы Ганта контрольной группы."""
+    return await get_control_group_gantt(
+        db,
+        group_id,
+        year=year,
+        statuses=normalize_active_statuses(statuses),
+    )
+
+
 @router.post("", response_model=ControlGroupResponse, status_code=status.HTTP_201_CREATED)
 async def create_control_group(
     payload: ControlGroupCreate,
@@ -210,7 +251,7 @@ async def update_control_group(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ControlGroupResponse:
     """Частично обновляет или реактивирует контрольную группу."""
-    group = await _get_control_group_or_404(db, group_id)
+    group = await _lock_control_group_or_404(db, group_id)
     ensure_patch_fields_not_null(payload, ("name", "is_active"))
 
     if payload.name is not None:
@@ -220,7 +261,11 @@ async def update_control_group(
     if payload.is_active is not None:
         group.is_active = payload.is_active
 
-    return await _commit_control_group_or_conflict(db, group)
+    async def _reconcile_group() -> None:
+        await reconcile_collision_notifications(db, control_group_ids=(group.id,))
+
+    before_commit = _reconcile_group if payload.is_active is not None else None
+    return await _commit_control_group_or_conflict(db, group, before_commit=before_commit)
 
 
 @router.delete("/{group_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -229,9 +274,10 @@ async def archive_control_group(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
     """Мягко архивирует контрольную группу (is_active = false), идемпотентно возвращая 204 No Content."""
-    group = await _get_control_group_or_404(db, group_id)
+    group = await _lock_control_group_or_404(db, group_id)
     if group.is_active:
         group.is_active = False
+        await reconcile_collision_notifications(db, control_group_ids=(group.id,))
         await db.commit()
 
 
@@ -243,7 +289,7 @@ async def set_member_roles(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ControlGroupMemberResponse:
     """Назначает или заменяет набор ролей сотрудника в контрольной группе."""
-    group = await _get_control_group_or_404(db, group_id)
+    group = await _lock_control_group_or_404(db, group_id)
     employee = await get_employee_or_404(db, employee_id)
 
     roles_stmt = select(Role).where(Role.id.in_(payload.role_ids)).order_by(func.lower(Role.name).asc(), Role.id.asc())
@@ -295,6 +341,7 @@ async def set_member_roles(
             )
         )
     if to_delete or to_add:
+        await reconcile_collision_notifications(db, control_group_ids=(group_id,))
         await db.commit()
 
     return ControlGroupMemberResponse(
@@ -316,7 +363,7 @@ async def remove_group_member(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
     """Исключает сотрудника из контрольной группы, удаляя все его роли в ней."""
-    await _get_control_group_or_404(db, group_id)
+    await _lock_control_group_or_404(db, group_id)
     await get_employee_or_404(db, employee_id)
 
     deleted_role_ids = (
@@ -339,4 +386,5 @@ async def remove_group_member(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Сотрудник с id={employee_id} не состоит в контрольной группе id={group_id}",
         )
+    await reconcile_collision_notifications(db, control_group_ids=(group_id,))
     await db.commit()
