@@ -32,6 +32,7 @@ from src.services.collisions import (
 )
 from src.services.compliance import VirtualVacationRequest, evaluate_employee_compliance
 from src.services.employees import get_employee_or_404, lock_active_employee_or_error, resolve_employee_or_404
+from src.services.notifications import reconcile_collision_notifications
 from src.services.vacation_balances import (
     compute_available_balance,
     get_balance_aggregates,
@@ -183,6 +184,7 @@ async def create_vacation_request(
         comment=payload.comment,
     )
     db.add(request)
+    await reconcile_collision_notifications(db, employee_id=employee.id)
     await db.commit()
     await db.refresh(request)
     return build_vacation_request_response(request, employee, None)
@@ -333,6 +335,9 @@ async def update_vacation_request(
     if "comment" in fields:
         request.comment = payload.comment
 
+    if "start_date" in fields or "end_date" in fields:
+        await reconcile_collision_notifications(db, employee_id=employee.id)
+
     await db.commit()
     await db.refresh(request)
     return build_vacation_request_response(request, employee, None)
@@ -414,6 +419,7 @@ async def _apply_decision(
     request.reviewed_at = datetime.now(UTC)
     request.decision_comment = payload.comment
 
+    await reconcile_collision_notifications(db, employee_id=employee.id)
     await db.commit()
     await db.refresh(request)
     return build_vacation_request_response(request, employee, reviewer)
@@ -583,6 +589,7 @@ async def cancel_vacation_request(
         )
 
     reviewer = await db.get(Employee, request.reviewer_id) if request.reviewer_id is not None else None
+    await reconcile_collision_notifications(db, employee_id=employee.id)
     await db.commit()
     await db.refresh(request)
     return build_vacation_request_response(request, employee, reviewer)
@@ -605,6 +612,8 @@ async def cancel_pending_requests_for_employee(db: AsyncSession, employee_id: in
         .returning(VacationRequest.id)
     )
     cancelled_ids = (await db.execute(stmt)).scalars().all()
+    if cancelled_ids:
+        await reconcile_collision_notifications(db, employee_id=employee_id)
     return len(cancelled_ids)
 
 

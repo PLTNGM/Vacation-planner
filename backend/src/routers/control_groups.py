@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
@@ -35,6 +36,7 @@ from src.schemas.role import RoleBriefResponse
 from src.services.collisions import normalize_active_statuses
 from src.services.employees import get_employee_or_404
 from src.services.gantt import get_control_group_gantt
+from src.services.notifications import reconcile_collision_notifications
 
 router = APIRouter(prefix="/api/v1/control-groups", tags=["control-groups"])
 
@@ -47,7 +49,12 @@ async def _get_control_group_or_404(db: AsyncSession, group_id: int) -> ControlG
     return await get_entity_or_404(db, ControlGroup, group_id, f"Контрольная группа с id={group_id} не найдена")
 
 
-async def _commit_control_group_or_conflict(db: AsyncSession, group: ControlGroup) -> ControlGroupResponse:
+async def _commit_control_group_or_conflict(
+    db: AsyncSession,
+    group: ControlGroup,
+    *,
+    before_commit: Callable[[], Awaitable[None]] | None = None,
+) -> ControlGroupResponse:
     """Фиксирует изменения контрольной группы и преобразует конфликт уникальности имени в 409 Conflict."""
     saved = await commit_or_conflict(
         db,
@@ -56,6 +63,7 @@ async def _commit_control_group_or_conflict(db: AsyncSession, group: ControlGrou
         unique_column=ControlGroup.name,
         unique_value=group.name,
         conflict_detail=f"Контрольная группа с названием {group.name!r} уже существует",
+        before_commit=before_commit,
     )
     return ControlGroupResponse.model_validate(saved)
 
@@ -241,7 +249,11 @@ async def update_control_group(
     if payload.is_active is not None:
         group.is_active = payload.is_active
 
-    return await _commit_control_group_or_conflict(db, group)
+    async def _reconcile_group() -> None:
+        await reconcile_collision_notifications(db, control_group_ids=(group.id,))
+
+    before_commit = _reconcile_group if payload.is_active is not None else None
+    return await _commit_control_group_or_conflict(db, group, before_commit=before_commit)
 
 
 @router.delete("/{group_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -253,6 +265,7 @@ async def archive_control_group(
     group = await _get_control_group_or_404(db, group_id)
     if group.is_active:
         group.is_active = False
+        await reconcile_collision_notifications(db, control_group_ids=(group.id,))
         await db.commit()
 
 
@@ -316,6 +329,7 @@ async def set_member_roles(
             )
         )
     if to_delete or to_add:
+        await reconcile_collision_notifications(db, control_group_ids=(group_id,))
         await db.commit()
 
     return ControlGroupMemberResponse(
@@ -360,4 +374,5 @@ async def remove_group_member(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Сотрудник с id={employee_id} не состоит в контрольной группе id={group_id}",
         )
+    await reconcile_collision_notifications(db, control_group_ids=(group_id,))
     await db.commit()

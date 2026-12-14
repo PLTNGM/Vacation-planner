@@ -17,6 +17,7 @@ from src.schemas.calendar import (
 )
 from src.schemas.errors import validation_error_item
 from src.services.calendar_import import CalendarXmlError, import_calendar_xml
+from src.services.notifications import reconcile_collision_notifications
 
 router = APIRouter(prefix="/api/v1/calendar", tags=["calendar"])
 
@@ -162,4 +163,5 @@ async def delete_calendar_year(
             detail=f"Данные календаря за {year} год не найдены",
         )
 
+    await reconcile_collision_notifications(db)
     await db.commit()

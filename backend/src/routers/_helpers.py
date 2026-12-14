@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from typing import Protocol
 
 from fastapi import HTTPException, status
@@ -49,10 +49,13 @@ async def commit_or_conflict[ModelT: Base](
     unique_column: InstrumentedAttribute[str],
     unique_value: str,
     conflict_detail: str,
+    before_commit: Callable[[], Awaitable[None]] | None = None,
 ) -> ModelT:
     """Фиксирует изменения сущности и преобразует конфликт регистронезависимой уникальности в 409 Conflict."""
     exclude_id: int | None = getattr(entity, id_column.key, None)
     try:
+        if before_commit is not None:
+            await before_commit()
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
