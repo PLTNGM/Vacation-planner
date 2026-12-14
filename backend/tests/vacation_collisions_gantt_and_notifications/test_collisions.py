@@ -127,7 +127,7 @@ async def test_basic_collision_potential_and_confirmed(client: AsyncClient) -> N
         }
     ]
 
-    await approve_vacation_request(client, req2["id"], reviewer_id=reviewer["id"])
+    await approve_vacation_request(client, req2["id"], reviewer_id=reviewer["id"], force=True)
 
     confirmed_resp = await client.get(f"/api/v1/control-groups/{group['id']}/collisions", params={"year": 2027})
     assert confirmed_resp.status_code == 200
@@ -172,7 +172,7 @@ async def test_calendar_working_days_and_interval_merging_or_splitting(client: A
     r1_merge = await create_vacation_request(client, emp1["id"], "2027-05-06", "2027-05-12")
     r2_merge = await create_vacation_request(client, emp2["id"], "2027-05-06", "2027-05-12")
     await approve_vacation_request(client, r1_merge["id"], reviewer_id=reviewer["id"])
-    await approve_vacation_request(client, r2_merge["id"], reviewer_id=reviewer["id"])
+    await approve_vacation_request(client, r2_merge["id"], reviewer_id=reviewer["id"], force=True)
 
     # 3. Рабочая суббота 2027-05-22 + обычное воскресенье 2027-05-23 -> коллизия только 2027-05-22 (1 рабочий день)
     await create_vacation_request(client, emp1["id"], "2027-05-22", "2027-05-23")
@@ -184,8 +184,8 @@ async def test_calendar_working_days_and_interval_merging_or_splitting(client: A
     r2_june_a = await create_vacation_request(client, emp2["id"], "2027-06-07", "2027-06-09")
     r2_june_b = await create_vacation_request(client, emp2["id"], "2027-06-10", "2027-06-11")
     r2_june_c = await create_vacation_request(client, emp2["id"], "2027-06-14", "2027-06-15")
-    await approve_vacation_request(client, r2_june_b["id"], reviewer_id=reviewer["id"])
-    await approve_vacation_request(client, r2_june_c["id"], reviewer_id=reviewer["id"])
+    await approve_vacation_request(client, r2_june_b["id"], reviewer_id=reviewer["id"], force=True)
+    await approve_vacation_request(client, r2_june_c["id"], reviewer_id=reviewer["id"], force=True)
 
     resp = await client.get(f"/api/v1/control-groups/{group['id']}/collisions", params={"year": 2027})
     assert resp.status_code == 200
@@ -288,7 +288,7 @@ async def test_group_collisions_filters_status_kind_severity_and_date_range(clie
     r1_may = await create_vacation_request(client, emp1["id"], "2027-05-10", "2027-05-14")
     r2_may = await create_vacation_request(client, emp2["id"], "2027-05-10", "2027-05-14")
     await approve_vacation_request(client, r1_may["id"], reviewer_id=reviewer["id"])
-    await approve_vacation_request(client, r2_may["id"], reviewer_id=reviewer["id"])
+    await approve_vacation_request(client, r2_may["id"], reviewer_id=reviewer["id"], force=True)
 
     # potential collision: 07-11 июня (emp1 approved, emp2 pending)
     r1_june = await create_vacation_request(client, emp1["id"], "2027-06-07", "2027-06-11")
@@ -373,7 +373,7 @@ async def test_summary_collisions_across_active_groups_and_filters(client: Async
     r2 = await create_vacation_request(client, emp2["id"], "2027-05-12", "2027-05-14")
     r3 = await create_vacation_request(client, emp3["id"], "2027-05-10", "2027-05-14")
     await approve_vacation_request(client, r1["id"], reviewer_id=reviewer["id"])
-    await approve_vacation_request(client, r2["id"], reviewer_id=reviewer["id"])
+    await approve_vacation_request(client, r2["id"], reviewer_id=reviewer["id"], force=True)
     await approve_vacation_request(client, r3["id"], reviewer_id=reviewer["id"])
 
     # В сводном списке:

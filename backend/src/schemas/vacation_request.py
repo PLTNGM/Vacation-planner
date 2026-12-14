@@ -4,7 +4,9 @@ from typing import Self
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
 from src.models.vacation_request import VacationRequestStatus
+from src.schemas.collisions import ActiveVacationStatus, CollisionIntervalResponse
 from src.schemas.common import normalize_optional_text
+from src.schemas.compliance import EmployeeComplianceResponse
 from src.schemas.vacations import MAX_TOTAL_CALENDAR_DAYS, VacationPeriodInput, validate_year_range
 
 
@@ -83,6 +85,12 @@ class VacationRequestDecision(_VacationRequestCommentBase):
     reviewer_id: StrictInt | None = Field(default=None, ge=1)
 
 
+class VacationRequestApproveDecision(VacationRequestDecision):
+    """Схема утверждения заявки на отпуск с опциональным флагом force для обхода коллизий."""
+
+    force: bool = False
+
+
 class VacationRequestCancel(_VacationRequestCommentBase):
     """Схема отмены заявки на отпуск."""
 
@@ -118,3 +126,25 @@ class VacationRequestListResponse(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class CollisionPreviewRequest(VacationPeriodInput):
+    """Параметры dry-run предпросмотра коллизий и проверок ТК РФ / ЛНД для планируемой заявки."""
+
+    employee_id: StrictInt = Field(ge=1)
+    exclude_request_id: StrictInt | None = Field(default=None, ge=1)
+    target_status: ActiveVacationStatus = "pending"
+
+    @model_validator(mode="after")
+    def _validate_max_calendar_days(self) -> Self:
+        """Проверяет, что календарная длительность периода не превышает допустимый лимит."""
+        validate_period_bounds(self.start_date, self.end_date)
+        return self
+
+
+class CollisionPreviewResponse(BaseModel):
+    """Результат dry-run предпросмотра коллизий, риска блокировки approve и аудита ТК РФ / ЛНД."""
+
+    collisions: list[CollisionIntervalResponse]
+    would_block_approve: bool
+    compliance_by_year: list[EmployeeComplianceResponse]

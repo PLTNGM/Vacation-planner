@@ -455,3 +455,202 @@ async def list_summary_collisions(
         kind=kind,
         severity=severity,
     )
+
+
+async def get_active_control_group_ids_for_employee(
+    db: AsyncSession,
+    employee_id: int,
+) -> list[int]:
+    """Возвращает идентификаторы всех активных контрольных групп, в которых состоит сотрудник."""
+    stmt = (
+        select(GroupRoleAssignment.control_group_id)
+        .join(ControlGroup, ControlGroup.id == GroupRoleAssignment.control_group_id)
+        .where(
+            GroupRoleAssignment.employee_id == employee_id,
+            ControlGroup.is_active.is_(True),
+        )
+        .distinct()
+    )
+    return list((await db.execute(stmt)).scalars().all())
+
+
+async def load_active_member_ids_in_groups(
+    db: AsyncSession,
+    control_group_ids: Sequence[int],
+) -> list[int]:
+    """Возвращает отсортированный список ID активных сотрудников, входящих в указанные группы."""
+    if not control_group_ids:
+        return []
+    stmt = (
+        select(GroupRoleAssignment.employee_id)
+        .join(Employee, Employee.id == GroupRoleAssignment.employee_id)
+        .where(
+            GroupRoleAssignment.control_group_id.in_(control_group_ids),
+            Employee.is_active.is_(True),
+        )
+        .distinct()
+        .order_by(GroupRoleAssignment.employee_id.asc())
+    )
+    return list((await db.execute(stmt)).scalars().all())
+
+
+async def _load_simulation_context(
+    db: AsyncSession,
+    *,
+    control_group_ids: Sequence[int],
+    start_date: date,
+    end_date: date,
+    statuses: Sequence[VacationRequestStatus],
+    exclude_request_id: int | None = None,
+) -> tuple[list[GroupRoleMemberInfo], list[CollisionRequestInput], dict[date, DayType]]:
+    """Загружает участников групп, существующие заявки и исключения календаря для симуляции."""
+    if not control_group_ids:
+        return [], [], {}
+
+    members = await load_group_role_members(db, control_group_ids=control_group_ids)
+    if not members:
+        return [], [], {}
+
+    member_ids = sorted({member.employee_id for member in members})
+    db_requests = await load_active_vacation_requests(
+        db,
+        employee_ids=member_ids,
+        statuses=statuses,
+        range_start=start_date,
+        range_end=end_date,
+    )
+    if exclude_request_id is not None:
+        db_requests = [req for req in db_requests if req.request_id != exclude_request_id]
+    day_types_by_date = await load_calendar_day_types(db, start_date, end_date)
+    return members, db_requests, day_types_by_date
+
+
+def _simulate_intervals_for_virtual_request(
+    *,
+    members: Sequence[GroupRoleMemberInfo],
+    base_requests: Sequence[CollisionRequestInput],
+    day_types_by_date: Mapping[date, DayType],
+    virtual_request: CollisionRequestInput,
+) -> list[CollisionIntervalResponse]:
+    """Моделирует коллизии с добавленной виртуальной заявкой и оставляет интервалы с её участием."""
+    intervals = compute_collisions_from_data(
+        members=members,
+        requests=[*base_requests, virtual_request],
+        day_types_by_date=day_types_by_date,
+        range_start=virtual_request.start_date,
+        range_end=virtual_request.end_date,
+    )
+    return [
+        interval
+        for interval in intervals
+        if any(participant.request_id == virtual_request.request_id for participant in interval.participants)
+    ]
+
+
+async def find_blocking_confirmed_collisions(
+    db: AsyncSession,
+    *,
+    request_id: int,
+    employee_id: int,
+    start_date: date,
+    end_date: date,
+    control_group_ids: Sequence[int],
+    today: date | None = None,
+) -> list[CollisionIntervalResponse]:
+    """Возвращает подтверждённые актуальные коллизии (end_date >= today) при утверждении заявки."""
+    check_today = today or date.today()
+    if not control_group_ids or end_date < check_today:
+        return []
+
+    members, base_requests, day_types_by_date = await _load_simulation_context(
+        db,
+        control_group_ids=control_group_ids,
+        start_date=start_date,
+        end_date=end_date,
+        statuses=(VacationRequestStatus.APPROVED,),
+        exclude_request_id=request_id,
+    )
+    if not members:
+        return []
+
+    intervals = _simulate_intervals_for_virtual_request(
+        members=members,
+        base_requests=base_requests,
+        day_types_by_date=day_types_by_date,
+        virtual_request=CollisionRequestInput(
+            request_id=request_id,
+            employee_id=employee_id,
+            start_date=start_date,
+            end_date=end_date,
+            status=VacationRequestStatus.APPROVED,
+        ),
+    )
+    return [
+        interval
+        for interval in intervals
+        if interval.kind == "collision" and interval.severity == "confirmed" and interval.end_date >= check_today
+    ]
+
+
+async def preview_collisions_for_request(
+    db: AsyncSession,
+    *,
+    employee_id: int,
+    start_date: date,
+    end_date: date,
+    target_status: VacationRequestStatus,
+    exclude_request_id: int | None = None,
+    today: date | None = None,
+) -> tuple[list[CollisionIntervalResponse], bool]:
+    """Выполняет dry-run симуляцию коллизий и проверяет, заблокирует ли заявка approve."""
+    active_group_ids = await get_active_control_group_ids_for_employee(db, employee_id)
+    if not active_group_ids:
+        return [], False
+
+    members, base_requests, day_types_by_date = await _load_simulation_context(
+        db,
+        control_group_ids=active_group_ids,
+        start_date=start_date,
+        end_date=end_date,
+        statuses=DEFAULT_ACTIVE_STATUSES,
+        exclude_request_id=exclude_request_id,
+    )
+    if not members:
+        return [], False
+
+    virtual_request_id = exclude_request_id if exclude_request_id is not None else 0
+    collisions = _simulate_intervals_for_virtual_request(
+        members=members,
+        base_requests=base_requests,
+        day_types_by_date=day_types_by_date,
+        virtual_request=CollisionRequestInput(
+            request_id=virtual_request_id,
+            employee_id=employee_id,
+            start_date=start_date,
+            end_date=end_date,
+            status=target_status,
+        ),
+    )
+
+    check_today = today or date.today()
+    would_block_approve = False
+    if end_date >= check_today:
+        approved_base_requests = [req for req in base_requests if req.status == VacationRequestStatus.APPROVED]
+        approved_intervals = _simulate_intervals_for_virtual_request(
+            members=members,
+            base_requests=approved_base_requests,
+            day_types_by_date=day_types_by_date,
+            virtual_request=CollisionRequestInput(
+                request_id=virtual_request_id,
+                employee_id=employee_id,
+                start_date=start_date,
+                end_date=end_date,
+                status=VacationRequestStatus.APPROVED,
+            ),
+        )
+        would_block_approve = any(
+            interval.kind == "collision" and interval.severity == "confirmed" and interval.end_date >= check_today
+            for interval in approved_intervals
+        )
+
+    return collisions, would_block_approve

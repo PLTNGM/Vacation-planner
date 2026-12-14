@@ -118,11 +118,14 @@ async def approve_vacation_request(
     request_id: object,
     *,
     reviewer_id: object | None = None,
+    force: bool = False,
 ) -> dict[str, Any]:
     """Утверждает заявку на отпуск через публичный HTTP API."""
     payload: dict[str, object] = {}
     if reviewer_id is not None:
         payload["reviewer_id"] = reviewer_id
+    if force:
+        payload["force"] = True
     response = await client.post(f"/api/v1/vacation-requests/{request_id}/approve", json=payload)
     assert response.status_code == 200, response.text
     result: dict[str, Any] = response.json()
