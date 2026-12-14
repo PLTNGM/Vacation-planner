@@ -7,7 +7,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db import get_db
 from src.models.calendar import MAX_YEAR, MIN_YEAR
-from src.models.vacation_request import VacationRequestStatus
 from src.schemas.collisions import (
     ActiveVacationStatus,
     CollisionIntervalResponse,
@@ -15,7 +14,7 @@ from src.schemas.collisions import (
     CollisionSeverity,
 )
 from src.schemas.errors import validation_error_item
-from src.services.collisions import get_group_collisions, list_summary_collisions
+from src.services.collisions import get_group_collisions, list_summary_collisions, normalize_active_statuses
 
 router = APIRouter(prefix="/api/v1", tags=["collisions"])
 
@@ -59,18 +58,6 @@ def _resolve_period_bounds(
     return date_from, date_to
 
 
-def _normalize_statuses(statuses: Sequence[ActiveVacationStatus] | None) -> tuple[VacationRequestStatus, ...]:
-    """Нормализует список статусов заявок (пустой или None означает оба активных статуса)."""
-    if not statuses:
-        return (VacationRequestStatus.PENDING, VacationRequestStatus.APPROVED)
-    seen: list[VacationRequestStatus] = []
-    for item in statuses:
-        mapped = VacationRequestStatus(item)
-        if mapped not in seen:
-            seen.append(mapped)
-    return tuple(seen)
-
-
 @router.get("/control-groups/{group_id}/collisions", response_model=list[CollisionIntervalResponse])
 async def get_control_group_collisions_endpoint(
     group_id: Annotated[int, Path(ge=1)],
@@ -89,7 +76,7 @@ async def get_control_group_collisions_endpoint(
         group_id,
         range_start=range_start,
         range_end=range_end,
-        statuses=_normalize_statuses(statuses),
+        statuses=normalize_active_statuses(statuses),
         kind=kind,
         severity=severity,
     )
