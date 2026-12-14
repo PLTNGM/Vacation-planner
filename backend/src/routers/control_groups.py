@@ -1,3 +1,4 @@
+from collections.abc import Awaitable, Callable
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
@@ -48,7 +49,12 @@ async def _get_control_group_or_404(db: AsyncSession, group_id: int) -> ControlG
     return await get_entity_or_404(db, ControlGroup, group_id, f"Контрольная группа с id={group_id} не найдена")
 
 
-async def _commit_control_group_or_conflict(db: AsyncSession, group: ControlGroup) -> ControlGroupResponse:
+async def _commit_control_group_or_conflict(
+    db: AsyncSession,
+    group: ControlGroup,
+    *,
+    before_commit: Callable[[], Awaitable[None]] | None = None,
+) -> ControlGroupResponse:
     """Фиксирует изменения контрольной группы и преобразует конфликт уникальности имени в 409 Conflict."""
     saved = await commit_or_conflict(
         db,
@@ -57,6 +63,7 @@ async def _commit_control_group_or_conflict(db: AsyncSession, group: ControlGrou
         unique_column=ControlGroup.name,
         unique_value=group.name,
         conflict_detail=f"Контрольная группа с названием {group.name!r} уже существует",
+        before_commit=before_commit,
     )
     return ControlGroupResponse.model_validate(saved)
 
@@ -241,9 +248,12 @@ async def update_control_group(
         group.description = payload.description
     if payload.is_active is not None:
         group.is_active = payload.is_active
+
+    async def _reconcile_group() -> None:
         await reconcile_collision_notifications(db, control_group_ids=(group.id,))
 
-    return await _commit_control_group_or_conflict(db, group)
+    before_commit = _reconcile_group if payload.is_active is not None else None
+    return await _commit_control_group_or_conflict(db, group, before_commit=before_commit)
 
 
 @router.delete("/{group_id}", status_code=status.HTTP_204_NO_CONTENT)
