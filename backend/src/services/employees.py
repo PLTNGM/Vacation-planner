@@ -14,6 +14,22 @@ EMPLOYEE_ORDER_BY = (
 )
 
 
+def normalize_department_filter(department: str | None) -> str | None:
+    """Нормализует фильтр подразделения (обрезает пробелы; пустая строка -> None)."""
+    if department is None:
+        return None
+    normalized = department.strip()
+    return normalized or None
+
+
+def build_department_filter_condition(department: str | None) -> ColumnElement[bool] | None:
+    """Строит регистронезависимое SQL-условие равенства подразделения или возвращает None."""
+    normalized = normalize_department_filter(department)
+    if normalized is None:
+        return None
+    return func.lower(Employee.department) == normalized.lower()
+
+
 def build_employee_filter_conditions(
     status_filter: EntityStatusFilter,
     q: str | None,
@@ -27,10 +43,9 @@ def build_employee_filter_conditions(
     elif status_filter == "archived":
         conditions.append(Employee.is_active.is_(False))
 
-    if department is not None:
-        normalized_department = department.strip()
-        if normalized_department:
-            conditions.append(func.lower(Employee.department) == normalized_department.lower())
+    department_condition = build_department_filter_condition(department)
+    if department_condition is not None:
+        conditions.append(department_condition)
 
     if q is not None:
         normalized_q = q.strip()
