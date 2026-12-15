@@ -374,6 +374,8 @@ async def list_notifications(
 async def mark_notification_read(
     db: AsyncSession,
     notification_id: int,
+    *,
+    expected_recipient_employee_id: int | None = None,
 ) -> CollisionNotificationResponse:
     """Идемпотентно отмечает уведомление прочитанным, сохраняя статус active/resolved."""
     row = (await db.execute(_notification_detail_select().where(CollisionNotification.id == notification_id))).one_or_none()
@@ -383,6 +385,11 @@ async def mark_notification_read(
             detail=f"Уведомление с id={notification_id} не найдено",
         )
     notification, recipient, sender, group, role = row
+    if expected_recipient_employee_id is not None and notification.recipient_employee_id != expected_recipient_employee_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Сотрудник может отмечать прочитанными только свои уведомления",
+        )
     if notification.read_at is None:
         now = datetime.now(UTC)
         notification.read_at = now

@@ -5,6 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.auth import SystemRole, require_role
 from src.db import get_db
 from src.models.calendar import MAX_YEAR, MIN_YEAR
 from src.schemas.collisions import (
@@ -16,7 +17,11 @@ from src.schemas.collisions import (
 from src.schemas.errors import validation_error_item
 from src.services.collisions import get_group_collisions, list_summary_collisions, normalize_active_statuses
 
-router = APIRouter(prefix="/api/v1", tags=["collisions"])
+router = APIRouter(
+    prefix="/api/v1",
+    tags=["collisions"],
+    dependencies=[Depends(require_role(SystemRole.MANAGER))],
+)
 
 
 def _query_validation_error(loc: Sequence[str | int], msg: str) -> HTTPException:

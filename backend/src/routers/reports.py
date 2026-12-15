@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.auth import SystemRole, require_role
 from src.db import get_db
 from src.models.calendar import MAX_YEAR, MIN_YEAR
 from src.models.vacation_request import VacationRequestStatus
@@ -11,7 +12,11 @@ from src.services.vacation_schedule_export import (
     export_vacation_schedule_xlsx,
 )
 
-router = APIRouter(prefix="/api/v1/reports", tags=["reports"])
+router = APIRouter(
+    prefix="/api/v1/reports",
+    tags=["reports"],
+    dependencies=[Depends(require_role(SystemRole.MANAGER))],
+)
 
 
 @router.get(
