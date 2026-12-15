@@ -47,6 +47,11 @@ def generate_refresh_token() -> str:
     return secrets.token_urlsafe(48)
 
 
+def generate_invite_token() -> str:
+    """Генерирует криптостойкий одноразовый invite-токен."""
+    return secrets.token_urlsafe(32)
+
+
 def create_access_token(
     account_id: int,
     system_role: SystemRole,

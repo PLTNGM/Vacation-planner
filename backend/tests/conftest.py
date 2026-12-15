@@ -25,7 +25,7 @@ TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", DEFAULT_TEST_DATABASE_UR
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 TRUNCATE_TABLES_SQL = (
-    "TRUNCATE TABLE refresh_tokens, accounts, collision_notifications, vacation_balance_entries, "
+    "TRUNCATE TABLE refresh_tokens, account_invites, accounts, collision_notifications, vacation_balance_entries, "
     "vacation_requests, group_role_assignments, control_groups, employees, roles, "
     "calendar_days, holidays, calendar_years RESTART IDENTITY CASCADE"
 )
