@@ -279,3 +279,306 @@ async def test_archive_employee_idempotency_status_filters_and_reactivation(clie
 
     after_reactivate = await client.get("/api/v1/employees")
     assert after_reactivate.json()["total"] == 2
+
+
+async def test_create_employee_hr_fields_normalization_defaults_and_validation(client: AsyncClient) -> None:
+    """POST поддерживает опциональные кадровые поля, нормализует их и валидирует длину."""
+    without_hr = await client.post(
+        "/api/v1/employees",
+        json={"last_name": "Иванов", "first_name": "Иван", "email": "ivan.nohr@company.ru"},
+    )
+    assert without_hr.status_code == 201
+    body_default = without_hr.json()
+    assert body_default["tab_number"] is None
+    assert body_default["department"] is None
+    assert body_default["position"] is None
+
+    with_hr = await client.post(
+        "/api/v1/employees",
+        json={
+            "last_name": "Петров",
+            "first_name": "Пётр",
+            "email": "petr.hr@company.ru",
+            "tab_number": "  ТН-001  ",
+            "department": "  Отдел разработки  ",
+            "position": "  Ведущий инженер  ",
+        },
+    )
+    assert with_hr.status_code == 201
+    body_hr = with_hr.json()
+    assert body_hr["tab_number"] == "ТН-001"
+    assert body_hr["department"] == "Отдел разработки"
+    assert body_hr["position"] == "Ведущий инженер"
+
+    detail = await client.get(f"/api/v1/employees/{body_hr['id']}")
+    assert detail.status_code == 200
+    assert detail.json()["tab_number"] == "ТН-001"
+    assert detail.json()["department"] == "Отдел разработки"
+    assert detail.json()["position"] == "Ведущий инженер"
+
+    listed = await client.get("/api/v1/employees")
+    assert listed.status_code == 200
+    by_id = {item["id"]: item for item in listed.json()["items"]}
+    assert by_id[body_default["id"]]["tab_number"] is None
+    assert by_id[body_hr["id"]]["tab_number"] == "ТН-001"
+    assert by_id[body_hr["id"]]["department"] == "Отдел разработки"
+    assert by_id[body_hr["id"]]["position"] == "Ведущий инженер"
+
+    blank_hr = await client.post(
+        "/api/v1/employees",
+        json={
+            "last_name": "Сидорова",
+            "first_name": "Анна",
+            "email": "anna.blankhr@company.ru",
+            "tab_number": "   ",
+            "department": "",
+            "position": " \t ",
+        },
+    )
+    assert blank_hr.status_code == 201
+    body_blank = blank_hr.json()
+    assert body_blank["tab_number"] is None
+    assert body_blank["department"] is None
+    assert body_blank["position"] is None
+
+    too_long_tab = await client.post(
+        "/api/v1/employees",
+        json={"last_name": "А", "first_name": "Б", "email": "longtab@company.ru", "tab_number": "1" * 51},
+    )
+    assert too_long_tab.status_code == 422
+
+    too_long_dept = await client.post(
+        "/api/v1/employees",
+        json={"last_name": "А", "first_name": "Б", "email": "longdept@company.ru", "department": "д" * 151},
+    )
+    assert too_long_dept.status_code == 422
+
+    too_long_pos = await client.post(
+        "/api/v1/employees",
+        json={"last_name": "А", "first_name": "Б", "email": "longpos@company.ru", "position": "п" * 151},
+    )
+    assert too_long_pos.status_code == 422
+
+
+async def test_patch_employee_hr_fields_partial_update_and_null_reset(client: AsyncClient) -> None:
+    """PATCH обновляет кадровые поля, сохраняет их при отсутствии и сбрасывает через null/пробелы."""
+    created = (
+        await client.post(
+            "/api/v1/employees",
+            json={
+                "last_name": "Иванов",
+                "first_name": "Иван",
+                "email": "ivan.patch.hr@company.ru",
+                "tab_number": "ТН-100",
+                "department": "Разработка",
+                "position": "Инженер",
+            },
+        )
+    ).json()
+
+    # Отсутствующие поля сохраняют текущие значения
+    keep_res = await client.patch(
+        f"/api/v1/employees/{created['id']}",
+        json={"first_name": "Иван-Обновлённый"},
+    )
+    assert keep_res.status_code == 200
+    assert keep_res.json()["tab_number"] == "ТН-100"
+    assert keep_res.json()["department"] == "Разработка"
+    assert keep_res.json()["position"] == "Инженер"
+
+    # Обновление с обрезкой пробелов и явный сброс через null
+    update_res = await client.patch(
+        f"/api/v1/employees/{created['id']}",
+        json={
+            "tab_number": "  ТН-101 ",
+            "department": None,
+            "position": "  Старший инженер  ",
+        },
+    )
+    assert update_res.status_code == 200
+    assert update_res.json()["tab_number"] == "ТН-101"
+    assert update_res.json()["department"] is None
+    assert update_res.json()["position"] == "Старший инженер"
+
+    # Пробельная строка сбрасывает поле в None, явный null сбрасывает остальные
+    reset_res = await client.patch(
+        f"/api/v1/employees/{created['id']}",
+        json={
+            "tab_number": None,
+            "position": "   ",
+        },
+    )
+    assert reset_res.status_code == 200
+    assert reset_res.json()["tab_number"] is None
+    assert reset_res.json()["department"] is None
+    assert reset_res.json()["position"] is None
+
+    # Превышение длины при PATCH отклоняется с 422
+    assert (await client.patch(f"/api/v1/employees/{created['id']}", json={"tab_number": "1" * 51})).status_code == 422
+    assert (await client.patch(f"/api/v1/employees/{created['id']}", json={"department": "д" * 151})).status_code == 422
+    assert (await client.patch(f"/api/v1/employees/{created['id']}", json={"position": "п" * 151})).status_code == 422
+
+
+async def test_employee_tab_number_uniqueness_and_distinct_409_messages(client: AsyncClient) -> None:
+    """Дубль tab_number (включая регистр и архивных) даёт 409 с отличным от email сообщением, NULL не конфликтует."""
+    # Несколько сотрудников без tab_number допустимы
+    no_tab_1 = await client.post(
+        "/api/v1/employees",
+        json={"last_name": "Безномеров", "first_name": "Один", "email": "notab1@company.ru"},
+    )
+    no_tab_2 = await client.post(
+        "/api/v1/employees",
+        json={"last_name": "Безномеров", "first_name": "Два", "email": "notab2@company.ru", "tab_number": None},
+    )
+    assert no_tab_1.status_code == 201
+    assert no_tab_2.status_code == 201
+
+    e1 = (
+        await client.post(
+            "/api/v1/employees",
+            json={
+                "last_name": "Иванов",
+                "first_name": "Иван",
+                "email": "ivan.uniq@company.ru",
+                "tab_number": "AbC-001",
+            },
+        )
+    ).json()
+    e2 = (
+        await client.post(
+            "/api/v1/employees",
+            json={
+                "last_name": "Петров",
+                "first_name": "Пётр",
+                "email": "petr.uniq@company.ru",
+                "tab_number": "ABC-002",
+            },
+        )
+    ).json()
+
+    # POST с дублем tab_number в другом регистре и пробелами -> 409 про табельный номер
+    dup_tab_post = await client.post(
+        "/api/v1/employees",
+        json={
+            "last_name": "Новый",
+            "first_name": "Сотрудник",
+            "email": "new.uniq@company.ru",
+            "tab_number": "  abc-001  ",
+        },
+    )
+    assert dup_tab_post.status_code == 409
+    assert "табельн" in dup_tab_post.json()["detail"].lower()
+    assert "email" not in dup_tab_post.json()["detail"].lower()
+
+    # PATCH с дублем email -> 409 про email
+    dup_email_patch = await client.patch(
+        f"/api/v1/employees/{e2['id']}",
+        json={"email": "IVAN.UNIQ@company.ru"},
+    )
+    assert dup_email_patch.status_code == 409
+    assert "email" in dup_email_patch.json()["detail"].lower()
+
+    # PATCH собственного tab_number (смена регистра) успешен
+    own_tab_case = await client.patch(
+        f"/api/v1/employees/{e1['id']}",
+        json={"tab_number": "abc-001"},
+    )
+    assert own_tab_case.status_code == 200
+    assert own_tab_case.json()["tab_number"] == "abc-001"
+
+    # Архивируем e1: глобальная уникальность tab_number сохраняется и для архивных
+    assert (await client.delete(f"/api/v1/employees/{e1['id']}")).status_code == 204
+
+    dup_archived_post = await client.post(
+        "/api/v1/employees",
+        json={
+            "last_name": "Ещё",
+            "first_name": "Один",
+            "email": "another.uniq@company.ru",
+            "tab_number": "ABC-001",
+        },
+    )
+    assert dup_archived_post.status_code == 409
+    assert "табельн" in dup_archived_post.json()["detail"].lower()
+
+    dup_archived_patch = await client.patch(
+        f"/api/v1/employees/{e2['id']}",
+        json={"tab_number": "ABC-001"},
+    )
+    assert dup_archived_patch.status_code == 409
+    assert "табельн" in dup_archived_patch.json()["detail"].lower()
+
+
+async def test_list_employees_department_filter_and_hr_search(client: AsyncClient) -> None:
+    """GET /employees фильтрует по точному department (без регистра) и ищет q по tab_number, department и position."""
+    records = [
+        {
+            "last_name": "Абрамов",
+            "first_name": "Иван",
+            "email": "abramov@company.ru",
+            "tab_number": "TN_010",
+            "department": "Отдел разработки",
+            "position": "Ведущий разработчик",
+        },
+        {
+            "last_name": "Борисов",
+            "first_name": "Пётр",
+            "email": "borisov@company.ru",
+            "tab_number": "TN-020",
+            "department": "Разработка",
+            "position": "Аналитик данных",
+        },
+        {
+            "last_name": "Волков",
+            "first_name": "Сергей",
+            "email": "volkov@company.ru",
+            "tab_number": "100%FIN",
+            "department": "Бухгалтерия",
+            "position": "Главный бухгалтер",
+        },
+        {
+            "last_name": "Громов",
+            "first_name": "Олег",
+            "email": "gromov@company.ru",
+        },
+    ]
+    for item in records:
+        assert (await client.post("/api/v1/employees", json=item)).status_code == 201
+
+    # Точный регистронезависимый фильтр по department (не подстрока "Разработка")
+    by_dept = await client.get("/api/v1/employees", params={"department": "  отдел разработки  "})
+    assert by_dept.status_code == 200
+    assert [emp["email"] for emp in by_dept.json()["items"]] == ["abramov@company.ru"]
+
+    # Пустой/пробельный department игнорируется
+    blank_dept = await client.get("/api/v1/employees", params={"department": "   "})
+    assert blank_dept.status_code == 200
+    assert blank_dept.json()["total"] == 4
+
+    # Поиск q по tab_number (включая экранирование _ и %)
+    by_tab = await client.get("/api/v1/employees", params={"q": "tn_01"})
+    assert by_tab.status_code == 200
+    assert [emp["email"] for emp in by_tab.json()["items"]] == ["abramov@company.ru"]
+
+    by_tab_percent = await client.get("/api/v1/employees", params={"q": "100%fin"})
+    assert by_tab_percent.status_code == 200
+    assert [emp["email"] for emp in by_tab_percent.json()["items"]] == ["volkov@company.ru"]
+
+    # Поиск q по подстроке department
+    by_q_dept = await client.get("/api/v1/employees", params={"q": "разработ"})
+    assert by_q_dept.status_code == 200
+    assert [emp["email"] for emp in by_q_dept.json()["items"]] == ["abramov@company.ru", "borisov@company.ru"]
+
+    # Поиск q по подстроке position
+    by_q_pos = await client.get("/api/v1/employees", params={"q": "аналитик"})
+    assert by_q_pos.status_code == 200
+    assert [emp["email"] for emp in by_q_pos.json()["items"]] == ["borisov@company.ru"]
+
+    # Комбинация фильтров department + q
+    combined = await client.get("/api/v1/employees", params={"department": "разработка", "q": "аналитик"})
+    assert combined.status_code == 200
+    assert [emp["email"] for emp in combined.json()["items"]] == ["borisov@company.ru"]
+
+    combined_empty = await client.get("/api/v1/employees", params={"department": "разработка", "q": "ведущий"})
+    assert combined_empty.status_code == 200
+    assert combined_empty.json()["total"] == 0

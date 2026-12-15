@@ -13,6 +13,7 @@ dependencies = [
     "email-validator>=2.4.0",
     "fastapi",
     "greenlet",
+    "openpyxl>=3.1.5",
     "pydantic-settings",
     "python-multipart>=0.0.34",
     "sqlalchemy",
@@ -30,6 +31,7 @@ dev = [
     "pytest-asyncio",
     "ruff",
     "types-defusedxml>=0.7.0.20260504",
+    "types-openpyxl>=3.1.5.20261204",
 ]
 
 [tool.ruff]

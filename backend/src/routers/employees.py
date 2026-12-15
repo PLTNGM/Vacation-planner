@@ -42,14 +42,25 @@ async def _commit_employee_or_conflict(
     *,
     before_commit: Callable[[], Awaitable[None]] | None = None,
 ) -> EmployeeResponse:
-    """Фиксирует изменения сотрудника и преобразует конфликт уникальности email в 409 Conflict."""
+    """Фиксирует изменения сотрудника и преобразует конфликт уникальности email или tab_number в 409 Conflict."""
+    conflict_checks: list[tuple[ColumnElement[bool], str]] = [
+        (
+            func.lower(Employee.email) == employee.email.lower(),
+            f"Сотрудник с email {employee.email!r} уже существует",
+        ),
+    ]
+    if employee.tab_number is not None:
+        conflict_checks.append(
+            (
+                func.lower(Employee.tab_number) == employee.tab_number.lower(),
+                f"Сотрудник с табельным номером {employee.tab_number!r} уже существует",
+            )
+        )
     saved = await commit_or_conflict(
         db,
         employee,
         id_column=Employee.id,
-        unique_column=Employee.email,
-        unique_value=employee.email,
-        conflict_detail=f"Сотрудник с email {employee.email!r} уже существует",
+        conflict_checks=conflict_checks,
         before_commit=before_commit,
     )
     return EmployeeResponse.model_validate(saved)
@@ -60,13 +71,14 @@ async def list_employees(
     db: Annotated[AsyncSession, Depends(get_db)],
     status_filter: Annotated[EntityStatusFilter, Query(alias="status")] = "active",
     q: Annotated[str | None, Query()] = None,
+    department: Annotated[str | None, Query()] = None,
     control_group_id: Annotated[int | None, Query(ge=1)] = None,
     role_id: Annotated[int | None, Query(ge=1)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> EmployeeListResponse:
-    """Возвращает пагинированный список сотрудников с фильтрацией по статусу, поиску, группе и роли."""
-    conditions = build_employee_filter_conditions(status_filter, q)
+    """Возвращает пагинированный список сотрудников с фильтрацией по статусу, подразделению, поиску, группе и роли."""
+    conditions = build_employee_filter_conditions(status_filter, q, department=department)
 
     if control_group_id is not None or role_id is not None:
         assignment_conditions: list[ColumnElement[bool]] = [
@@ -141,6 +153,9 @@ async def create_employee(
         first_name=payload.first_name,
         middle_name=payload.middle_name,
         email=str(payload.email),
+        tab_number=payload.tab_number,
+        department=payload.department,
+        position=payload.position,
         annual_vacation_days=payload.annual_vacation_days,
     )
     db.add(employee)
@@ -167,6 +182,12 @@ async def update_employee(
         employee.first_name = payload.first_name
     if "middle_name" in payload.model_fields_set:
         employee.middle_name = payload.middle_name
+    if "tab_number" in payload.model_fields_set:
+        employee.tab_number = payload.tab_number
+    if "department" in payload.model_fields_set:
+        employee.department = payload.department
+    if "position" in payload.model_fields_set:
+        employee.position = payload.position
     if payload.email is not None:
         employee.email = str(payload.email)
     if payload.is_active is not None:

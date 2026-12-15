@@ -14,16 +14,38 @@ EMPLOYEE_ORDER_BY = (
 )
 
 
+def normalize_department_filter(department: str | None) -> str | None:
+    """Нормализует фильтр подразделения (обрезает пробелы; пустая строка -> None)."""
+    if department is None:
+        return None
+    normalized = department.strip()
+    return normalized or None
+
+
+def build_department_filter_condition(department: str | None) -> ColumnElement[bool] | None:
+    """Строит регистронезависимое SQL-условие равенства подразделения или возвращает None."""
+    normalized = normalize_department_filter(department)
+    if normalized is None:
+        return None
+    return func.lower(Employee.department) == normalized.lower()
+
+
 def build_employee_filter_conditions(
     status_filter: EntityStatusFilter,
     q: str | None,
+    *,
+    department: str | None = None,
 ) -> list[ColumnElement[bool]]:
-    """Формирует SQL-условия фильтрации сотрудников по статусу активности и строке поиска q."""
+    """Формирует SQL-условия фильтрации сотрудников по статусу активности, подразделению и строке поиска q."""
     conditions: list[ColumnElement[bool]] = []
     if status_filter == "active":
         conditions.append(Employee.is_active.is_(True))
     elif status_filter == "archived":
         conditions.append(Employee.is_active.is_(False))
+
+    department_condition = build_department_filter_condition(department)
+    if department_condition is not None:
+        conditions.append(department_condition)
 
     if q is not None:
         normalized_q = q.strip()
@@ -36,6 +58,9 @@ def build_employee_filter_conditions(
                     Employee.first_name.ilike(pattern, escape="\\"),
                     Employee.middle_name.ilike(pattern, escape="\\"),
                     Employee.email.ilike(pattern, escape="\\"),
+                    Employee.tab_number.ilike(pattern, escape="\\"),
+                    Employee.department.ilike(pattern, escape="\\"),
+                    Employee.position.ilike(pattern, escape="\\"),
                     full_name_expr.ilike(pattern, escape="\\"),
                 )
             )
