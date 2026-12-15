@@ -11,10 +11,10 @@ class _EmployeeInputBase(BaseModel):
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    @field_validator("middle_name", mode="before", check_fields=False)
+    @field_validator("middle_name", "tab_number", "department", "position", mode="before", check_fields=False)
     @classmethod
-    def normalize_middle_name(cls, value: object) -> object:
-        """Нормализует опциональное отчество."""
+    def normalize_optional_fields(cls, value: object) -> object:
+        """Нормализует опциональные строковые поля сотрудника."""
         return normalize_optional_text(value)
 
     @field_validator("email", mode="before", check_fields=False)
@@ -33,6 +33,9 @@ class EmployeeCreate(_EmployeeInputBase):
     first_name: str = Field(min_length=1, max_length=100)
     middle_name: str | None = Field(default=None, max_length=100)
     email: EmailStr = Field(max_length=255)
+    tab_number: str | None = Field(default=None, max_length=50)
+    department: str | None = Field(default=None, max_length=150)
+    position: str | None = Field(default=None, max_length=150)
     annual_vacation_days: StrictInt = Field(default=28, ge=0, le=366)
 
 
@@ -43,6 +46,9 @@ class EmployeeUpdate(_EmployeeInputBase):
     first_name: str | None = Field(default=None, min_length=1, max_length=100)
     middle_name: str | None = Field(default=None, max_length=100)
     email: EmailStr | None = Field(default=None, max_length=255)
+    tab_number: str | None = Field(default=None, max_length=50)
+    department: str | None = Field(default=None, max_length=150)
+    position: str | None = Field(default=None, max_length=150)
     is_active: bool | None = None
     annual_vacation_days: StrictInt | None = Field(default=None, ge=0, le=366)
 
@@ -58,6 +64,9 @@ class EmployeeResponse(BaseModel):
     middle_name: str | None
     full_name: str
     email: str
+    tab_number: str | None
+    department: str | None
+    position: str | None
     annual_vacation_days: int
     is_active: bool
     created_at: datetime

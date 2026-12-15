@@ -1,8 +1,9 @@
 from collections.abc import Awaitable, Callable
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from sqlalchemy import ColumnElement, exists, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db import get_db
@@ -11,7 +12,6 @@ from src.models.employee import Employee
 from src.models.group_role_assignment import GroupRoleAssignment
 from src.models.role import Role
 from src.routers._helpers import (
-    commit_or_conflict,
     ensure_patch_fields_not_null,
     group_roles_by_parent,
 )
@@ -42,17 +42,41 @@ async def _commit_employee_or_conflict(
     *,
     before_commit: Callable[[], Awaitable[None]] | None = None,
 ) -> EmployeeResponse:
-    """Фиксирует изменения сотрудника и преобразует конфликт уникальности email в 409 Conflict."""
-    saved = await commit_or_conflict(
-        db,
-        employee,
-        id_column=Employee.id,
-        unique_column=Employee.email,
-        unique_value=employee.email,
-        conflict_detail=f"Сотрудник с email {employee.email!r} уже существует",
-        before_commit=before_commit,
-    )
-    return EmployeeResponse.model_validate(saved)
+    """Фиксирует изменения сотрудника и преобразует конфликт уникальности email или tab_number в 409 Conflict."""
+    exclude_id = employee.id
+    email_value = employee.email
+    tab_number_value = employee.tab_number
+    try:
+        if before_commit is not None:
+            await before_commit()
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        conflict_checks: list[tuple[ColumnElement[bool], str]] = [
+            (
+                func.lower(Employee.email) == email_value.lower(),
+                f"Сотрудник с email {email_value!r} уже существует",
+            ),
+        ]
+        if tab_number_value is not None:
+            conflict_checks.append(
+                (
+                    func.lower(Employee.tab_number) == tab_number_value.lower(),
+                    f"Сотрудник с табельным номером {tab_number_value!r} уже существует",
+                )
+            )
+        for condition, conflict_detail in conflict_checks:
+            stmt = select(Employee.id).where(condition)
+            if exclude_id is not None:
+                stmt = stmt.where(Employee.id != exclude_id)
+            if (await db.execute(stmt.limit(1))).scalar_one_or_none() is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=conflict_detail,
+                ) from exc
+        raise
+    await db.refresh(employee)
+    return EmployeeResponse.model_validate(employee)
 
 
 @router.get("", response_model=EmployeeListResponse)
@@ -60,13 +84,14 @@ async def list_employees(
     db: Annotated[AsyncSession, Depends(get_db)],
     status_filter: Annotated[EntityStatusFilter, Query(alias="status")] = "active",
     q: Annotated[str | None, Query()] = None,
+    department: Annotated[str | None, Query()] = None,
     control_group_id: Annotated[int | None, Query(ge=1)] = None,
     role_id: Annotated[int | None, Query(ge=1)] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> EmployeeListResponse:
-    """Возвращает пагинированный список сотрудников с фильтрацией по статусу, поиску, группе и роли."""
-    conditions = build_employee_filter_conditions(status_filter, q)
+    """Возвращает пагинированный список сотрудников с фильтрацией по статусу, подразделению, поиску, группе и роли."""
+    conditions = build_employee_filter_conditions(status_filter, q, department=department)
 
     if control_group_id is not None or role_id is not None:
         assignment_conditions: list[ColumnElement[bool]] = [
@@ -141,6 +166,9 @@ async def create_employee(
         first_name=payload.first_name,
         middle_name=payload.middle_name,
         email=str(payload.email),
+        tab_number=payload.tab_number,
+        department=payload.department,
+        position=payload.position,
         annual_vacation_days=payload.annual_vacation_days,
     )
     db.add(employee)
@@ -167,6 +195,12 @@ async def update_employee(
         employee.first_name = payload.first_name
     if "middle_name" in payload.model_fields_set:
         employee.middle_name = payload.middle_name
+    if "tab_number" in payload.model_fields_set:
+        employee.tab_number = payload.tab_number
+    if "department" in payload.model_fields_set:
+        employee.department = payload.department
+    if "position" in payload.model_fields_set:
+        employee.position = payload.position
     if payload.email is not None:
         employee.email = str(payload.email)
     if payload.is_active is not None:

@@ -17,13 +17,20 @@ EMPLOYEE_ORDER_BY = (
 def build_employee_filter_conditions(
     status_filter: EntityStatusFilter,
     q: str | None,
+    *,
+    department: str | None = None,
 ) -> list[ColumnElement[bool]]:
-    """Формирует SQL-условия фильтрации сотрудников по статусу активности и строке поиска q."""
+    """Формирует SQL-условия фильтрации сотрудников по статусу активности, подразделению и строке поиска q."""
     conditions: list[ColumnElement[bool]] = []
     if status_filter == "active":
         conditions.append(Employee.is_active.is_(True))
     elif status_filter == "archived":
         conditions.append(Employee.is_active.is_(False))
+
+    if department is not None:
+        normalized_department = department.strip()
+        if normalized_department:
+            conditions.append(func.lower(Employee.department) == normalized_department.lower())
 
     if q is not None:
         normalized_q = q.strip()
@@ -36,6 +43,9 @@ def build_employee_filter_conditions(
                     Employee.first_name.ilike(pattern, escape="\\"),
                     Employee.middle_name.ilike(pattern, escape="\\"),
                     Employee.email.ilike(pattern, escape="\\"),
+                    Employee.tab_number.ilike(pattern, escape="\\"),
+                    Employee.department.ilike(pattern, escape="\\"),
+                    Employee.position.ilike(pattern, escape="\\"),
                     full_name_expr.ilike(pattern, escape="\\"),
                 )
             )
