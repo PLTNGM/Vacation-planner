@@ -160,7 +160,7 @@ async def test_access_token_validation_and_instant_revocation(
     """get_current_account отклоняет невалидный/просроченный JWT и мгновенно реагирует на блокировку/архивацию."""
     # Невалидная подпись -> 401 + WWW-Authenticate
     bad_sig = jwt.encode(
-        {"sub": "1", "type": "access", "iat": 1, "exp": 9999999999, "jti": "x"},
+        {"sub": "1", "role": "admin", "type": "access", "iat": 1, "exp": 9999999999, "jti": "x"},
         "wrong-secret" * 4,
         algorithm="HS256",
     )
@@ -170,13 +170,33 @@ async def test_access_token_validation_and_instant_revocation(
 
     # Неверный type != "access" -> 401
     wrong_type = jwt.encode(
-        {"sub": "1", "type": "refresh", "iat": 1, "exp": 9999999999, "jti": "x"},
+        {"sub": "1", "role": "admin", "type": "refresh", "iat": 1, "exp": 9999999999, "jti": "x"},
         settings.jwt_secret_key,
         algorithm="HS256",
     )
     resp_wrong_type = await anon_client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {wrong_type}"})
     assert resp_wrong_type.status_code == 401
     assert resp_wrong_type.headers.get("www-authenticate") == "Bearer"
+
+    # Отсутствующий или невалидный claim role -> 401
+    _, active_emp = await auth_client_factory(system_role=SystemRole.EMPLOYEE, create_employee=True)
+    missing_role = jwt.encode(
+        {"sub": str(active_emp.id), "type": "access", "iat": 1, "exp": 9999999999, "jti": "x"},
+        settings.jwt_secret_key,
+        algorithm="HS256",
+    )
+    resp_missing_role = await anon_client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {missing_role}"})
+    assert resp_missing_role.status_code == 401
+    assert resp_missing_role.headers.get("www-authenticate") == "Bearer"
+
+    invalid_role = jwt.encode(
+        {"sub": str(active_emp.id), "role": "superadmin", "type": "access", "iat": 1, "exp": 9999999999, "jti": "x"},
+        settings.jwt_secret_key,
+        algorithm="HS256",
+    )
+    resp_invalid_role = await anon_client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {invalid_role}"})
+    assert resp_invalid_role.status_code == 401
+    assert resp_invalid_role.headers.get("www-authenticate") == "Bearer"
 
     # Просроченный токен -> 401
     expired_token, _ = create_access_token(1, SystemRole.ADMIN, expires_delta=timedelta(seconds=-10))

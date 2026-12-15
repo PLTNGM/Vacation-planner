@@ -13,6 +13,7 @@ from sqlalchemy.pool import NullPool
 from src.config import settings
 from src.models.account import Account, SystemRole
 from src.models.employee import Employee
+from src.schemas.auth import normalize_email_input
 from src.services.security import hash_password, validate_password_policy
 
 _EMAIL_ADAPTER: TypeAdapter[EmailStr] = TypeAdapter(EmailStr)
@@ -47,14 +48,14 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def _normalize_and_validate_email(raw_email: str) -> str:
     """Нормализует и валидирует email для учётной записи."""
-    normalized = raw_email.strip().lower()
+    normalized = normalize_email_input(raw_email)
     if len(normalized) > 255:
         raise _CliError("Email не должен превышать 255 символов")
     try:
         validated = _EMAIL_ADAPTER.validate_python(normalized)
     except ValidationError as exc:
         raise _CliError(f"Некорректный email: {raw_email!r}") from exc
-    return str(validated).lower()
+    return normalize_email_input(str(validated))
 
 
 def _resolve_password(raw_password: str | None) -> str:

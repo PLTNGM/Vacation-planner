@@ -42,7 +42,7 @@ async def login(
     payload: AuthLoginRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> AuthTokenResponse:
-    """Аутентифицирует пользователя по email и паролю и выдаёт пару токенов."""
+    """Аутентифицирует учётную запись по email и паролю и выдаёт пару токенов."""
     return await login_account(db, payload)
 
 

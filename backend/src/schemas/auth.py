@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, overload
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, field_validator
 
@@ -11,6 +11,14 @@ PasswordStr = Annotated[
     Field(min_length=PASSWORD_MIN_LENGTH, max_length=PASSWORD_MAX_LENGTH),
     AfterValidator(validate_password_policy),
 ]
+
+
+@overload
+def normalize_email_input(value: str) -> str: ...
+
+
+@overload
+def normalize_email_input(value: object) -> object: ...
 
 
 def normalize_email_input(value: object) -> object:
