@@ -3,7 +3,7 @@ from typing import Protocol
 
 from fastapi import HTTPException, status
 from pydantic import BaseModel
-from sqlalchemy import Row, func, select
+from sqlalchemy import ColumnElement, Row, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
@@ -46,12 +46,21 @@ async def commit_or_conflict[ModelT: Base](
     entity: ModelT,
     *,
     id_column: InstrumentedAttribute[int],
-    unique_column: InstrumentedAttribute[str],
-    unique_value: str,
-    conflict_detail: str,
+    unique_column: InstrumentedAttribute[str] | None = None,
+    unique_value: str | None = None,
+    conflict_detail: str | None = None,
+    conflict_checks: Sequence[tuple[ColumnElement[bool], str]] | None = None,
     before_commit: Callable[[], Awaitable[None]] | None = None,
 ) -> ModelT:
-    """Фиксирует изменения сущности и преобразует конфликт регистронезависимой уникальности в 409 Conflict."""
+    """Фиксирует изменения сущности и преобразует конфликт уникальности в 409 Conflict."""
+    checks: list[tuple[ColumnElement[bool], str]] = list(conflict_checks) if conflict_checks is not None else []
+    if unique_column is not None or unique_value is not None or conflict_detail is not None:
+        if unique_column is None or unique_value is None or conflict_detail is None:
+            raise ValueError("unique_column, unique_value и conflict_detail должны передаваться вместе")
+        checks.insert(0, (func.lower(unique_column) == unique_value.lower(), conflict_detail))
+    if not checks:
+        raise ValueError("Необходимо передать unique_column/unique_value/conflict_detail или conflict_checks")
+
     exclude_id: int | None = getattr(entity, id_column.key, None)
     try:
         if before_commit is not None:
@@ -59,15 +68,16 @@ async def commit_or_conflict[ModelT: Base](
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        stmt = select(id_column).where(func.lower(unique_column) == unique_value.lower())
-        if exclude_id is not None:
-            stmt = stmt.where(id_column != exclude_id)
-        conflict_id = (await db.execute(stmt.limit(1))).scalar_one_or_none()
-        if conflict_id is not None:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail=conflict_detail,
-            ) from exc
+        for condition, detail in checks:
+            stmt = select(id_column).where(condition)
+            if exclude_id is not None:
+                stmt = stmt.where(id_column != exclude_id)
+            conflict_id = (await db.execute(stmt.limit(1))).scalar_one_or_none()
+            if conflict_id is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=detail,
+                ) from exc
         raise
     await db.refresh(entity)
     return entity

@@ -1,9 +1,8 @@
 from collections.abc import Awaitable, Callable
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from fastapi import APIRouter, Depends, Path, Query, status
 from sqlalchemy import ColumnElement, exists, func, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db import get_db
@@ -12,6 +11,7 @@ from src.models.employee import Employee
 from src.models.group_role_assignment import GroupRoleAssignment
 from src.models.role import Role
 from src.routers._helpers import (
+    commit_or_conflict,
     ensure_patch_fields_not_null,
     group_roles_by_parent,
 )
@@ -43,40 +43,27 @@ async def _commit_employee_or_conflict(
     before_commit: Callable[[], Awaitable[None]] | None = None,
 ) -> EmployeeResponse:
     """Фиксирует изменения сотрудника и преобразует конфликт уникальности email или tab_number в 409 Conflict."""
-    exclude_id = employee.id
-    email_value = employee.email
-    tab_number_value = employee.tab_number
-    try:
-        if before_commit is not None:
-            await before_commit()
-        await db.commit()
-    except IntegrityError as exc:
-        await db.rollback()
-        conflict_checks: list[tuple[ColumnElement[bool], str]] = [
+    conflict_checks: list[tuple[ColumnElement[bool], str]] = [
+        (
+            func.lower(Employee.email) == employee.email.lower(),
+            f"Сотрудник с email {employee.email!r} уже существует",
+        ),
+    ]
+    if employee.tab_number is not None:
+        conflict_checks.append(
             (
-                func.lower(Employee.email) == email_value.lower(),
-                f"Сотрудник с email {email_value!r} уже существует",
-            ),
-        ]
-        if tab_number_value is not None:
-            conflict_checks.append(
-                (
-                    func.lower(Employee.tab_number) == tab_number_value.lower(),
-                    f"Сотрудник с табельным номером {tab_number_value!r} уже существует",
-                )
+                func.lower(Employee.tab_number) == employee.tab_number.lower(),
+                f"Сотрудник с табельным номером {employee.tab_number!r} уже существует",
             )
-        for condition, conflict_detail in conflict_checks:
-            stmt = select(Employee.id).where(condition)
-            if exclude_id is not None:
-                stmt = stmt.where(Employee.id != exclude_id)
-            if (await db.execute(stmt.limit(1))).scalar_one_or_none() is not None:
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail=conflict_detail,
-                ) from exc
-        raise
-    await db.refresh(employee)
-    return EmployeeResponse.model_validate(employee)
+        )
+    saved = await commit_or_conflict(
+        db,
+        employee,
+        id_column=Employee.id,
+        conflict_checks=conflict_checks,
+        before_commit=before_commit,
+    )
+    return EmployeeResponse.model_validate(saved)
 
 
 @router.get("", response_model=EmployeeListResponse)
