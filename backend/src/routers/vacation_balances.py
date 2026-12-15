@@ -3,8 +3,11 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.auth import get_current_account, require_role
 from src.db import get_db
+from src.models.account import Account, SystemRole
 from src.models.vacation_balance import BalanceEntryType
+from src.routers._helpers import autofill_admin_actor_field, ensure_employee_ownership
 from src.schemas.common import EntityStatusFilter
 from src.schemas.vacation_balance import (
     VacationBalanceAccrualCreate,
@@ -26,15 +29,17 @@ from src.services.vacation_balances import (
     list_vacation_balances,
 )
 
-router = APIRouter(prefix="/api/v1", tags=["vacation-balances"])
+router = APIRouter(prefix="/api/v1", tags=["vacation-balances"], dependencies=[Depends(get_current_account)])
 
 
 @router.get("/employees/{employee_id}/vacation-balance", response_model=VacationBalanceSummaryResponse)
 async def get_employee_vacation_balance(
     employee_id: Annotated[int, Path(ge=1)],
+    current_account: Annotated[Account, Depends(get_current_account)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> VacationBalanceSummaryResponse:
     """Возвращает сводку сквозного баланса отпускных дней сотрудника."""
+    ensure_employee_ownership(current_account, employee_id)
     employee = await get_employee_or_404(db, employee_id)
     aggregates = await get_balance_aggregates(db, (employee.id,))
     return build_balance_summary(employee, aggregates.get(employee.id))
@@ -43,12 +48,14 @@ async def get_employee_vacation_balance(
 @router.get("/employees/{employee_id}/vacation-balance/entries", response_model=VacationBalanceEntryListResponse)
 async def list_employee_vacation_balance_entries(
     employee_id: Annotated[int, Path(ge=1)],
+    current_account: Annotated[Account, Depends(get_current_account)],
     db: Annotated[AsyncSession, Depends(get_db)],
     entry_type: Annotated[BalanceEntryType | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> VacationBalanceEntryListResponse:
     """Возвращает пагинированную историю операций баланса сотрудника."""
+    ensure_employee_ownership(current_account, employee_id)
     await get_employee_or_404(db, employee_id)
     return await list_balance_entries(db, employee_id, entry_type=entry_type, limit=limit, offset=offset)
 
@@ -61,10 +68,12 @@ async def list_employee_vacation_balance_entries(
 async def accrue_employee_vacation_balance(
     employee_id: Annotated[int, Path(ge=1)],
     payload: VacationBalanceAccrualCreate,
+    current_account: Annotated[Account, Depends(require_role(SystemRole.ADMIN))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> VacationBalanceEntryResponse:
     """Точечно начисляет годовую норму отпуска сотруднику за указанный год."""
-    return await create_spot_annual_accrual(db, employee_id, payload)
+    effective_payload = autofill_admin_actor_field(payload, current_account, "created_by_employee_id")
+    return await create_spot_annual_accrual(db, employee_id, effective_payload)
 
 
 @router.post(
@@ -75,22 +84,30 @@ async def accrue_employee_vacation_balance(
 async def adjust_employee_vacation_balance(
     employee_id: Annotated[int, Path(ge=1)],
     payload: VacationBalanceAdjustmentCreate,
+    current_account: Annotated[Account, Depends(require_role(SystemRole.ADMIN))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> VacationBalanceEntryResponse:
     """Выполняет ручную положительную или отрицательную корректировку баланса сотрудника."""
-    return await create_manual_adjustment(db, employee_id, payload)
+    effective_payload = autofill_admin_actor_field(payload, current_account, "created_by_employee_id")
+    return await create_manual_adjustment(db, employee_id, effective_payload)
 
 
 @router.post("/vacation-balances/accrue-year", response_model=VacationBalanceAccrueYearResponse)
 async def accrue_vacation_balances_for_year(
     payload: VacationBalanceAccrualCreate,
+    current_account: Annotated[Account, Depends(require_role(SystemRole.ADMIN))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> VacationBalanceAccrueYearResponse:
     """Массово начисляет годовую норму отпуска всем активным сотрудникам за указанный год."""
-    return await accrue_year_for_active_employees(db, payload)
+    effective_payload = autofill_admin_actor_field(payload, current_account, "created_by_employee_id")
+    return await accrue_year_for_active_employees(db, effective_payload)
 
 
-@router.get("/vacation-balances", response_model=VacationBalanceListResponse)
+@router.get(
+    "/vacation-balances",
+    response_model=VacationBalanceListResponse,
+    dependencies=[Depends(require_role(SystemRole.MANAGER))],
+)
 async def list_employee_vacation_balances(
     db: Annotated[AsyncSession, Depends(get_db)],
     status_filter: Annotated[EntityStatusFilter, Query(alias="status")] = "active",
