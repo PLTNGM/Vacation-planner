@@ -5,6 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.auth import SystemRole, get_current_account, require_role
 from src.db import get_db
 from src.models.calendar import CalendarDay, Holiday
 from src.schemas.calendar import HolidayCreate, HolidayResponse, HolidayUpdate
@@ -45,14 +46,23 @@ async def _commit_holiday_or_conflict(db: AsyncSession, holiday: Holiday) -> Hol
     return HolidayResponse.model_validate(holiday)
 
 
-@router.get("", response_model=list[HolidayResponse])
+@router.get(
+    "",
+    response_model=list[HolidayResponse],
+    dependencies=[Depends(get_current_account)],
+)
 async def list_holidays(db: Annotated[AsyncSession, Depends(get_db)]) -> list[HolidayResponse]:
     """Возвращает список всех праздников справочника, отсортированный по названию."""
     result = await db.execute(select(Holiday).order_by(Holiday.title.asc()))
     return [HolidayResponse.model_validate(item) for item in result.scalars().all()]
 
 
-@router.post("", response_model=HolidayResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=HolidayResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_role(SystemRole.ADMIN))],
+)
 async def create_holiday(
     payload: HolidayCreate,
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -63,7 +73,11 @@ async def create_holiday(
     return await _commit_holiday_or_conflict(db, holiday)
 
 
-@router.patch("/{holiday_id}", response_model=HolidayResponse)
+@router.patch(
+    "/{holiday_id}",
+    response_model=HolidayResponse,
+    dependencies=[Depends(require_role(SystemRole.ADMIN))],
+)
 async def update_holiday(
     holiday_id: int,
     payload: HolidayUpdate,
@@ -75,7 +89,11 @@ async def update_holiday(
     return await _commit_holiday_or_conflict(db, holiday)
 
 
-@router.delete("/{holiday_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{holiday_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_role(SystemRole.ADMIN))],
+)
 async def delete_holiday(
     holiday_id: int,
     db: Annotated[AsyncSession, Depends(get_db)],
