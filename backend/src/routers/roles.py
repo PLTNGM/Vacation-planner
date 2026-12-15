@@ -5,6 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.auth import SystemRole, get_current_account, require_role
 from src.db import get_db
 from src.models.group_role_assignment import GroupRoleAssignment
 from src.models.role import Role
@@ -32,14 +33,22 @@ async def _commit_role_or_conflict(db: AsyncSession, role: Role) -> RoleResponse
     return RoleResponse.model_validate(saved)
 
 
-@router.get("", response_model=list[RoleResponse])
+@router.get(
+    "",
+    response_model=list[RoleResponse],
+    dependencies=[Depends(get_current_account)],
+)
 async def list_roles(db: Annotated[AsyncSession, Depends(get_db)]) -> list[RoleResponse]:
     """Возвращает список всех ролей справочника, отсортированный по названию и ID."""
     result = await db.execute(select(Role).order_by(func.lower(Role.name).asc(), Role.id.asc()))
     return [RoleResponse.model_validate(item) for item in result.scalars().all()]
 
 
-@router.get("/{role_id}", response_model=RoleResponse)
+@router.get(
+    "/{role_id}",
+    response_model=RoleResponse,
+    dependencies=[Depends(get_current_account)],
+)
 async def get_role(
     role_id: Annotated[int, Path(ge=1)],
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -49,7 +58,12 @@ async def get_role(
     return RoleResponse.model_validate(role)
 
 
-@router.post("", response_model=RoleResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=RoleResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_role(SystemRole.ADMIN))],
+)
 async def create_role(
     payload: RoleCreate,
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -64,7 +78,11 @@ async def create_role(
     return await _commit_role_or_conflict(db, role)
 
 
-@router.patch("/{role_id}", response_model=RoleResponse)
+@router.patch(
+    "/{role_id}",
+    response_model=RoleResponse,
+    dependencies=[Depends(require_role(SystemRole.ADMIN))],
+)
 async def update_role(
     role_id: Annotated[int, Path(ge=1)],
     payload: RoleUpdate,
@@ -84,7 +102,11 @@ async def update_role(
     return await _commit_role_or_conflict(db, role)
 
 
-@router.delete("/{role_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{role_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_role(SystemRole.ADMIN))],
+)
 async def delete_role(
     role_id: Annotated[int, Path(ge=1)],
     db: Annotated[AsyncSession, Depends(get_db)],

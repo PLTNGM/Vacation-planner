@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from src.auth import SystemRole, get_current_account, require_role
 from src.db import get_db
 from src.models.calendar import CalendarDay, DaySource, DayType, Holiday
 from src.schemas.calendar import CalendarDayCreate, CalendarDayResponse, CalendarDayUpdate
@@ -72,7 +73,11 @@ async def _get_day_or_404(db: AsyncSession, day_date: date) -> CalendarDay:
     return day
 
 
-@router.get("/{day_date}", response_model=CalendarDayResponse)
+@router.get(
+    "/{day_date}",
+    response_model=CalendarDayResponse,
+    dependencies=[Depends(get_current_account)],
+)
 async def get_calendar_day(
     day_date: date,
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -82,7 +87,12 @@ async def get_calendar_day(
     return CalendarDayResponse.model_validate(day)
 
 
-@router.post("", response_model=CalendarDayResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=CalendarDayResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_role(SystemRole.ADMIN))],
+)
 async def create_calendar_day(
     payload: CalendarDayCreate,
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -121,7 +131,11 @@ async def create_calendar_day(
     return CalendarDayResponse.model_validate(created_day)
 
 
-@router.patch("/{day_date}", response_model=CalendarDayResponse)
+@router.patch(
+    "/{day_date}",
+    response_model=CalendarDayResponse,
+    dependencies=[Depends(require_role(SystemRole.ADMIN))],
+)
 async def update_calendar_day(
     day_date: date,
     payload: CalendarDayUpdate,
@@ -168,7 +182,11 @@ async def update_calendar_day(
     return CalendarDayResponse.model_validate(updated_day)
 
 
-@router.delete("/{day_date}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{day_date}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_role(SystemRole.ADMIN))],
+)
 async def delete_calendar_day(
     day_date: date,
     db: Annotated[AsyncSession, Depends(get_db)],

@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Path, Query, status
 from sqlalchemy import ColumnElement, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.auth import SystemRole, get_current_account, require_role
 from src.db import get_db
 from src.models.control_group import ControlGroup
 from src.models.employee import Employee
@@ -66,7 +67,11 @@ async def _commit_employee_or_conflict(
     return EmployeeResponse.model_validate(saved)
 
 
-@router.get("", response_model=EmployeeListResponse)
+@router.get(
+    "",
+    response_model=EmployeeListResponse,
+    dependencies=[Depends(get_current_account)],
+)
 async def list_employees(
     db: Annotated[AsyncSession, Depends(get_db)],
     status_filter: Annotated[EntityStatusFilter, Query(alias="status")] = "active",
@@ -103,7 +108,11 @@ async def list_employees(
     )
 
 
-@router.get("/{employee_id}", response_model=EmployeeDetailResponse)
+@router.get(
+    "/{employee_id}",
+    response_model=EmployeeDetailResponse,
+    dependencies=[Depends(get_current_account)],
+)
 async def get_employee(
     employee_id: Annotated[int, Path(ge=1)],
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -142,7 +151,12 @@ async def get_employee(
     return EmployeeDetailResponse(**base.model_dump(), control_groups=control_groups)
 
 
-@router.post("", response_model=EmployeeResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=EmployeeResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_role(SystemRole.ADMIN))],
+)
 async def create_employee(
     payload: EmployeeCreate,
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -162,7 +176,11 @@ async def create_employee(
     return await _commit_employee_or_conflict(db, employee)
 
 
-@router.patch("/{employee_id}", response_model=EmployeeResponse)
+@router.patch(
+    "/{employee_id}",
+    response_model=EmployeeResponse,
+    dependencies=[Depends(require_role(SystemRole.ADMIN))],
+)
 async def update_employee(
     employee_id: Annotated[int, Path(ge=1)],
     payload: EmployeeUpdate,
@@ -202,7 +220,11 @@ async def update_employee(
     return await _commit_employee_or_conflict(db, employee, before_commit=before_commit)
 
 
-@router.delete("/{employee_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{employee_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_role(SystemRole.ADMIN))],
+)
 async def archive_employee(
     employee_id: Annotated[int, Path(ge=1)],
     db: Annotated[AsyncSession, Depends(get_db)],
