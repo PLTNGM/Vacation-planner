@@ -39,8 +39,19 @@ _SYSTEM_ROLE_LEVEL: dict[SystemRole, int] = {
 }
 
 
+def _system_role_enum() -> Enum:
+    """Создаёт SQLAlchemy-тип Enum для хранения SystemRole в VARCHAR(20)."""
+    return Enum(
+        SystemRole,
+        values_callable=lambda enum_cls: [item.value for item in enum_cls],
+        native_enum=False,
+        length=20,
+        name="system_role",
+    )
+
+
 class Account(Base):
-    """Учётная запись пользователя для аутентификации и контроля доступа (RBAC)."""
+    """Учётная запись для аутентификации и контроля доступа (RBAC)."""
 
     __tablename__ = "accounts"
     __table_args__ = (
@@ -59,13 +70,7 @@ class Account(Base):
     email: Mapped[str] = mapped_column(String(255), nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     system_role: Mapped[SystemRole] = mapped_column(
-        Enum(
-            SystemRole,
-            values_callable=lambda enum_cls: [item.value for item in enum_cls],
-            native_enum=False,
-            length=20,
-            name="system_role",
-        ),
+        _system_role_enum(),
         nullable=False,
     )
     is_active: Mapped[bool] = mapped_column(
@@ -148,13 +153,7 @@ class AccountInvite(Base):
         nullable=False,
     )
     system_role: Mapped[SystemRole] = mapped_column(
-        Enum(
-            SystemRole,
-            values_callable=lambda enum_cls: [item.value for item in enum_cls],
-            native_enum=False,
-            length=20,
-            name="system_role",
-        ),
+        _system_role_enum(),
         nullable=False,
     )
     token_hash: Mapped[str] = mapped_column(String(64), nullable=False)

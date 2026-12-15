@@ -81,12 +81,19 @@ def decode_access_token(token: str) -> int | None:
             token,
             settings.jwt_secret_key,
             algorithms=[JWT_ALGORITHM],
-            options={"require": ["sub", "type", "exp", "iat", "jti"]},
+            options={"require": ["sub", "role", "type", "exp", "iat", "jti"]},
         )
     except jwt.PyJWTError:
         return None
 
     if payload.get("type") != "access":
+        return None
+    role = payload.get("role")
+    if not isinstance(role, str):
+        return None
+    try:
+        SystemRole(role)
+    except ValueError:
         return None
     sub = payload.get("sub")
     if not isinstance(sub, str) or not sub.isdigit():

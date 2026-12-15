@@ -34,18 +34,28 @@ from src.services.security import (
 )
 
 
-async def issue_auth_tokens(db: AsyncSession, account: Account, *, now: datetime | None = None) -> AuthTokenResponse:
-    """Создаёт новую пару access/refresh токенов, сохраняет хэш refresh-токена и фиксирует изменения."""
-    current_time = now if now is not None else datetime.now(UTC)
+async def _issue_token_pair(
+    db: AsyncSession,
+    account: Account,
+    *,
+    now: datetime,
+    replaced_token: RefreshToken | None = None,
+) -> AuthTokenResponse:
+    """Создаёт и сохраняет refresh-токен (с опциональной ротацией), выпускает JWT и формирует AuthTokenResponse."""
     raw_refresh = generate_refresh_token()
     refresh_row = RefreshToken(
         account_id=account.id,
         token_hash=hash_token(raw_refresh),
-        expires_at=current_time + timedelta(days=settings.refresh_token_expire_days),
+        expires_at=now + timedelta(days=settings.refresh_token_expire_days),
     )
     db.add(refresh_row)
+    if replaced_token is not None:
+        await db.flush()
+        replaced_token.revoked_at = now
+        replaced_token.replaced_by_token_id = refresh_row.id
     await db.commit()
-    await db.refresh(account)
+    if replaced_token is None:
+        await db.refresh(account)
     access_token, expires_in = create_access_token(account.id, account.system_role)
     return AuthTokenResponse(
         access_token=access_token,
@@ -53,6 +63,12 @@ async def issue_auth_tokens(db: AsyncSession, account: Account, *, now: datetime
         expires_in=expires_in,
         account=account_to_response(account),
     )
+
+
+async def issue_auth_tokens(db: AsyncSession, account: Account, *, now: datetime | None = None) -> AuthTokenResponse:
+    """Создаёт новую пару access/refresh токенов, сохраняет хэш refresh-токена и фиксирует изменения."""
+    current_time = now if now is not None else datetime.now(UTC)
+    return await _issue_token_pair(db, account, now=current_time)
 
 
 async def login_account(db: AsyncSession, payload: AuthLoginRequest) -> AuthTokenResponse:
@@ -127,25 +143,7 @@ async def refresh_auth_tokens(db: AsyncSession, payload: AuthRefreshRequest) -> 
             detail="Учётная запись или связанный сотрудник неактивны",
         )
 
-    raw_refresh = generate_refresh_token()
-    new_token = RefreshToken(
-        account_id=account.id,
-        token_hash=hash_token(raw_refresh),
-        expires_at=now + timedelta(days=settings.refresh_token_expire_days),
-    )
-    db.add(new_token)
-    await db.flush()
-    token_row.revoked_at = now
-    token_row.replaced_by_token_id = new_token.id
-    await db.commit()
-
-    access_token, expires_in = create_access_token(account.id, account.system_role)
-    return AuthTokenResponse(
-        access_token=access_token,
-        refresh_token=raw_refresh,
-        expires_in=expires_in,
-        account=account_to_response(account),
-    )
+    return await _issue_token_pair(db, account, now=now, replaced_token=token_row)
 
 
 async def logout_session(db: AsyncSession, payload: AuthLogoutRequest) -> None:
