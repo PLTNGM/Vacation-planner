@@ -133,3 +133,52 @@ Index(
     RefreshToken.expires_at,
     postgresql_where=text("revoked_at IS NULL"),
 )
+
+
+class AccountInvite(Base):
+    """Одноразовое приглашение для самостоятельной регистрации сотрудника (хранится SHA-256 хэш)."""
+
+    __tablename__ = "account_invites"
+    __table_args__ = (CheckConstraint("btrim(token_hash) <> ''", name="ck_account_invites_token_hash_non_empty"),)
+
+    id: Mapped[int] = mapped_column(Integer, Identity(always=True), primary_key=True)
+    employee_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    system_role: Mapped[SystemRole] = mapped_column(
+        Enum(
+            SystemRole,
+            values_callable=lambda enum_cls: [item.value for item in enum_cls],
+            native_enum=False,
+            length=20,
+            name="system_role",
+        ),
+        nullable=False,
+    )
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_by_account_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("accounts.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+    employee: Mapped[Employee] = relationship(Employee)
+
+
+Index("uq_account_invites_token_hash", AccountInvite.token_hash, unique=True)
+Index(
+    "ix_account_invites_employee_pending",
+    AccountInvite.employee_id,
+    AccountInvite.expires_at,
+    postgresql_where=text("used_at IS NULL AND revoked_at IS NULL"),
+)

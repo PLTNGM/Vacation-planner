@@ -58,6 +58,20 @@ class AuthLoginRequest(BaseModel):
         return normalize_email_input(value)
 
 
+class AuthRegisterRequest(BaseModel):
+    """Схема запроса регистрации сотрудника по одноразовому invite-токену."""
+
+    invite_token: str = Field(min_length=1)
+    password: PasswordStr
+
+    @field_validator("invite_token", mode="before")
+    @classmethod
+    def _strip_invite_token(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+
 class _RefreshTokenRequest(BaseModel):
     """Общая схема запроса, принимающего refresh_token."""
 

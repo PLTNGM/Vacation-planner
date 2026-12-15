@@ -12,6 +12,7 @@ from src.schemas.auth import (
     AuthLoginRequest,
     AuthLogoutRequest,
     AuthRefreshRequest,
+    AuthRegisterRequest,
     AuthTokenResponse,
 )
 from src.services.auth import (
@@ -21,9 +22,19 @@ from src.services.auth import (
     logout_all_sessions,
     logout_session,
     refresh_auth_tokens,
+    register_by_invite,
 )
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
+
+
+@router.post("/register", response_model=AuthTokenResponse, status_code=status.HTTP_201_CREATED)
+async def register(
+    payload: AuthRegisterRequest,
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> AuthTokenResponse:
+    """Регистрирует сотрудника по одноразовому invite_token и автоматически выполняет вход."""
+    return await register_by_invite(db, payload)
 
 
 @router.post("/login", response_model=AuthTokenResponse, status_code=status.HTTP_200_OK)
