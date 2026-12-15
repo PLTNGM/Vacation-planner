@@ -1,12 +1,14 @@
 from collections.abc import Awaitable, Callable
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from sqlalchemy import ColumnElement, exists, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth import SystemRole, get_current_account, require_role
 from src.db import get_db
+from src.models.account import Account
 from src.models.control_group import ControlGroup
 from src.models.employee import Employee
 from src.models.group_role_assignment import GroupRoleAssignment
@@ -25,6 +27,7 @@ from src.schemas.employee import (
     EmployeeResponse,
     EmployeeUpdate,
 )
+from src.services.accounts import deactivate_account_and_invites_for_employee, sync_linked_account_email
 from src.services.employees import (
     EMPLOYEE_ORDER_BY,
     build_employee_filter_conditions,
@@ -42,8 +45,9 @@ async def _commit_employee_or_conflict(
     employee: Employee,
     *,
     before_commit: Callable[[], Awaitable[None]] | None = None,
+    linked_account_id: int | None = None,
 ) -> EmployeeResponse:
-    """Фиксирует изменения сотрудника и преобразует конфликт уникальности email или tab_number в 409 Conflict."""
+    """Фиксирует изменения сотрудника и преобразует конфликт уникальности email/tab_number (включая accounts) в 409."""
     conflict_checks: list[tuple[ColumnElement[bool], str]] = [
         (
             func.lower(Employee.email) == employee.email.lower(),
@@ -57,13 +61,30 @@ async def _commit_employee_or_conflict(
                 f"Сотрудник с табельным номером {employee.tab_number!r} уже существует",
             )
         )
-    saved = await commit_or_conflict(
-        db,
-        employee,
-        id_column=Employee.id,
-        conflict_checks=conflict_checks,
-        before_commit=before_commit,
-    )
+    normalized_email = employee.email.strip().lower()
+    try:
+        saved = await commit_or_conflict(
+            db,
+            employee,
+            id_column=Employee.id,
+            conflict_checks=conflict_checks,
+            before_commit=before_commit,
+        )
+    except IntegrityError as exc:
+        if linked_account_id is not None:
+            account_conflict = (
+                await db.execute(
+                    select(Account.id)
+                    .where(func.lower(Account.email) == normalized_email, Account.id != linked_account_id)
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if account_conflict is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Учётная запись с email {normalized_email!r} уже существует",
+                ) from exc
+        raise
     return EmployeeResponse.model_validate(saved)
 
 
@@ -193,6 +214,7 @@ async def update_employee(
     target_is_active = payload.is_active if payload.is_active is not None else employee.is_active
     if not target_is_active:
         await cancel_pending_requests_for_employee(db, employee.id)
+        await deactivate_account_and_invites_for_employee(db, employee.id)
 
     if payload.last_name is not None:
         employee.last_name = payload.last_name
@@ -206,8 +228,10 @@ async def update_employee(
         employee.department = payload.department
     if "position" in payload.model_fields_set:
         employee.position = payload.position
+    linked_account_id: int | None = None
     if payload.email is not None:
         employee.email = str(payload.email)
+        linked_account_id = await sync_linked_account_email(db, employee.id, employee.email)
     if payload.is_active is not None:
         employee.is_active = payload.is_active
     if payload.annual_vacation_days is not None:
@@ -217,7 +241,12 @@ async def update_employee(
         await reconcile_collision_notifications(db, employee_id=employee.id)
 
     before_commit = _reconcile_employee if payload.is_active is not None else None
-    return await _commit_employee_or_conflict(db, employee, before_commit=before_commit)
+    return await _commit_employee_or_conflict(
+        db,
+        employee,
+        before_commit=before_commit,
+        linked_account_id=linked_account_id,
+    )
 
 
 @router.delete(
@@ -229,13 +258,14 @@ async def archive_employee(
     employee_id: Annotated[int, Path(ge=1)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
-    """Мягко архивирует сотрудника (is_active = false) с автоотменой pending-заявок, идемпотентно возвращая 204."""
+    """Мягко архивирует сотрудника (is_active = false) с автоотменой pending-заявок и блокировкой УЗ/инвайтов."""
     employee = await lock_employee_or_404(db, employee_id)
     was_active = employee.is_active
     if was_active:
         employee.is_active = False
     cancelled_count = await cancel_pending_requests_for_employee(db, employee.id)
+    account_or_invites_changed = await deactivate_account_and_invites_for_employee(db, employee.id)
     if was_active:
         await reconcile_collision_notifications(db, employee_id=employee.id)
-    if was_active or cancelled_count > 0:
+    if was_active or cancelled_count > 0 or account_or_invites_changed:
         await db.commit()

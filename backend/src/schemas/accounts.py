@@ -1,12 +1,58 @@
 from datetime import datetime
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StrictInt, field_validator, model_validator
 
 from src.models.account import SystemRole
+from src.schemas.auth import AccountResponse, PasswordStr, normalize_email_input
 
 InviteStatus = Literal["pending", "used", "revoked", "expired"]
 InviteStatusFilter = Literal["pending", "used", "revoked", "expired", "all"]
+
+
+class AccountCreate(BaseModel):
+    """Схема прямого создания учётной записи администратором."""
+
+    employee_id: StrictInt | None = Field(default=None, ge=1)
+    email: EmailStr | None = Field(default=None, max_length=255)
+    password: PasswordStr
+    system_role: SystemRole = SystemRole.EMPLOYEE
+
+    @field_validator("email", mode="before")
+    @classmethod
+    def _normalize_email(cls, value: object) -> object:
+        return normalize_email_input(value)
+
+    @model_validator(mode="after")
+    def _validate_technical_admin_mode(self) -> Self:
+        if self.employee_id is None:
+            if self.system_role != SystemRole.ADMIN:
+                raise ValueError("Учётная запись без привязки к сотруднику может иметь только роль admin")
+            if self.email is None:
+                raise ValueError("Для технического администратора без employee_id поле email обязательно")
+        return self
+
+
+class AccountUpdate(BaseModel):
+    """Схема частичного обновления системной роли или активности учётной записи."""
+
+    system_role: SystemRole | None = None
+    is_active: bool | None = None
+
+
+class AccountResetPasswordRequest(BaseModel):
+    """Схема административного сброса пароля учётной записи."""
+
+    new_password: PasswordStr
+
+
+class AccountListResponse(BaseModel):
+    """Пагинированный список учётных записей."""
+
+    items: list[AccountResponse]
+    total: int
+    limit: int
+    offset: int
 
 
 class AccountInviteCreate(BaseModel):

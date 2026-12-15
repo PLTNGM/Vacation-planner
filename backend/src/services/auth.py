@@ -1,14 +1,13 @@
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from src.config import settings
 from src.models.account import Account, AccountInvite, RefreshToken
 from src.schemas.auth import (
-    AccountResponse,
     AuthChangePasswordRequest,
     AuthLoginRequest,
     AuthLogoutRequest,
@@ -16,7 +15,15 @@ from src.schemas.auth import (
     AuthRegisterRequest,
     AuthTokenResponse,
 )
-from src.services.accounts import ensure_employee_has_no_account_conflict
+from src.services.accounts import (
+    account_to_response as account_to_response,
+)
+from src.services.accounts import (
+    ensure_employee_has_no_account_conflict,
+)
+from src.services.accounts import (
+    revoke_all_account_refresh_tokens as revoke_all_account_refresh_tokens,
+)
 from src.services.employees import lock_active_employee_or_error
 from src.services.security import (
     create_access_token,
@@ -25,22 +32,6 @@ from src.services.security import (
     hash_token,
     verify_password,
 )
-
-
-def account_to_response(account: Account) -> AccountResponse:
-    """Преобразует ORM-модель Account (с загруженным employee) в AccountResponse."""
-    employee = account.employee
-    return AccountResponse(
-        id=account.id,
-        employee_id=account.employee_id,
-        employee_full_name=employee.full_name if employee is not None else None,
-        email=account.email,
-        system_role=account.system_role,
-        is_active=account.is_active,
-        last_login_at=account.last_login_at,
-        created_at=account.created_at,
-        updated_at=account.updated_at,
-    )
 
 
 async def issue_auth_tokens(db: AsyncSession, account: Account, *, now: datetime | None = None) -> AuthTokenResponse:
@@ -88,21 +79,6 @@ async def login_account(db: AsyncSession, payload: AuthLoginRequest) -> AuthToke
     now = datetime.now(UTC)
     account.last_login_at = now
     return await issue_auth_tokens(db, account, now=now)
-
-
-async def revoke_all_account_refresh_tokens(
-    db: AsyncSession,
-    account_id: int,
-    *,
-    revoked_at: datetime | None = None,
-) -> None:
-    """Отзывает все активные refresh-токены указанной учётной записи (без commit)."""
-    current_time = revoked_at if revoked_at is not None else datetime.now(UTC)
-    await db.execute(
-        update(RefreshToken)
-        .where(RefreshToken.account_id == account_id, RefreshToken.revoked_at.is_(None))
-        .values(revoked_at=current_time)
-    )
 
 
 async def refresh_auth_tokens(db: AsyncSession, payload: AuthRefreshRequest) -> AuthTokenResponse:
