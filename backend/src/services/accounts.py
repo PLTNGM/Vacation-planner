@@ -2,22 +2,145 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException, status
 from sqlalchemy import ColumnElement, func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from src.config import settings
-from src.models.account import Account, AccountInvite
+from src.models.account import Account, AccountInvite, RefreshToken, SystemRole
 from src.models.employee import Employee
+from src.routers._helpers import escape_like_pattern
 from src.schemas.accounts import (
+    AccountCreate,
     AccountInviteCreate,
     AccountInviteCreatedResponse,
     AccountInviteListResponse,
     AccountInviteResponse,
+    AccountListResponse,
+    AccountResetPasswordRequest,
+    AccountUpdate,
     InviteStatus,
     InviteStatusFilter,
 )
+from src.schemas.auth import AccountResponse
+from src.schemas.errors import validation_error_item
 from src.services.employees import lock_active_employee_or_error
-from src.services.security import generate_invite_token, hash_token
+from src.services.security import generate_invite_token, hash_password, hash_token
+
+
+def account_to_response(account: Account) -> AccountResponse:
+    """Преобразует ORM-модель Account (с загруженным employee) в AccountResponse."""
+    employee = account.employee
+    return AccountResponse(
+        id=account.id,
+        employee_id=account.employee_id,
+        employee_full_name=employee.full_name if employee is not None else None,
+        email=account.email,
+        system_role=account.system_role,
+        is_active=account.is_active,
+        last_login_at=account.last_login_at,
+        created_at=account.created_at,
+        updated_at=account.updated_at,
+    )
+
+
+async def revoke_all_account_refresh_tokens(
+    db: AsyncSession,
+    account_id: int,
+    *,
+    revoked_at: datetime | None = None,
+) -> int:
+    """Отзывает все активные refresh-токены учётной записи (без commit) и возвращает число отозванных."""
+    current_time = revoked_at if revoked_at is not None else datetime.now(UTC)
+    stmt = (
+        update(RefreshToken)
+        .where(RefreshToken.account_id == account_id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=current_time)
+        .returning(RefreshToken.id)
+    )
+    revoked_ids = (await db.execute(stmt)).scalars().all()
+    return len(revoked_ids)
+
+
+def _build_account_filter_conditions(
+    *,
+    system_role: SystemRole | None = None,
+    is_active: bool | None = None,
+    q: str | None = None,
+) -> tuple[list[ColumnElement[bool]], bool]:
+    """Формирует SQL-условия фильтрации учётных записей и флаг необходимости outerjoin(Employee)."""
+    conditions: list[ColumnElement[bool]] = []
+    if system_role is not None:
+        conditions.append(Account.system_role == system_role)
+    if is_active is not None:
+        conditions.append(Account.is_active.is_(is_active))
+
+    needs_employee_join = False
+    if q is not None:
+        normalized_q = q.strip()
+        if normalized_q:
+            needs_employee_join = True
+            pattern = f"%{escape_like_pattern(normalized_q)}%"
+            full_name_expr = func.concat_ws(" ", Employee.last_name, Employee.first_name, Employee.middle_name)
+            conditions.append(
+                or_(
+                    Account.email.ilike(pattern, escape="\\"),
+                    Employee.last_name.ilike(pattern, escape="\\"),
+                    Employee.first_name.ilike(pattern, escape="\\"),
+                    Employee.middle_name.ilike(pattern, escape="\\"),
+                    full_name_expr.ilike(pattern, escape="\\"),
+                )
+            )
+    return conditions, needs_employee_join
+
+
+async def list_accounts(
+    db: AsyncSession,
+    *,
+    system_role: SystemRole | None = None,
+    is_active: bool | None = None,
+    q: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> AccountListResponse:
+    """Возвращает пагинированный список учётных записей с фильтрацией по роли, статусу и поиску."""
+    conditions, needs_employee_join = _build_account_filter_conditions(
+        system_role=system_role,
+        is_active=is_active,
+        q=q,
+    )
+
+    total_stmt = select(func.count()).select_from(Account)
+    if needs_employee_join:
+        total_stmt = total_stmt.outerjoin(Employee, Account.employee_id == Employee.id)
+    total_stmt = total_stmt.where(*conditions)
+    total = int((await db.execute(total_stmt)).scalar_one())
+
+    items_stmt = select(Account).options(joinedload(Account.employee))
+    if needs_employee_join:
+        items_stmt = items_stmt.outerjoin(Employee, Account.employee_id == Employee.id)
+    items_stmt = (
+        items_stmt.where(*conditions).order_by(func.lower(Account.email).asc(), Account.id.asc()).limit(limit).offset(offset)
+    )
+    accounts = (await db.execute(items_stmt)).scalars().all()
+    return AccountListResponse(
+        items=[account_to_response(item) for item in accounts],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+async def get_account_detail(db: AsyncSession, account_id: int) -> AccountResponse:
+    """Возвращает карточку учётной записи по ID или выбрасывает 404 Not Found."""
+    stmt = select(Account).options(joinedload(Account.employee)).where(Account.id == account_id)
+    account = (await db.execute(stmt)).scalar_one_or_none()
+    if account is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Учётная запись с id={account_id} не найдена",
+        )
+    return account_to_response(account)
 
 
 def compute_invite_status(invite: AccountInvite, *, now: datetime | None = None) -> InviteStatus:
@@ -72,6 +195,227 @@ async def ensure_employee_has_no_account_conflict(db: AsyncSession, employee: Em
     )
 
 
+async def revoke_pending_invites_for_employee(
+    db: AsyncSession,
+    employee_id: int,
+    *,
+    revoked_at: datetime | None = None,
+) -> int:
+    """Отзывает все неиспользованные и неотозванные приглашения сотрудника (без commit) и возвращает их число."""
+    current_time = revoked_at if revoked_at is not None else datetime.now(UTC)
+    stmt = (
+        update(AccountInvite)
+        .where(
+            AccountInvite.employee_id == employee_id,
+            AccountInvite.used_at.is_(None),
+            AccountInvite.revoked_at.is_(None),
+        )
+        .values(revoked_at=current_time)
+        .returning(AccountInvite.id)
+    )
+    revoked_ids = (await db.execute(stmt)).scalars().all()
+    return len(revoked_ids)
+
+
+async def ensure_email_available(db: AsyncSession, normalized_email: str) -> None:
+    """Проверяет отсутствие учётной записи с указанным email (без учёта регистра), иначе 409 Conflict."""
+    stmt = select(Account.id).where(func.lower(Account.email) == normalized_email)
+    existing_id = (await db.execute(stmt)).scalar_one_or_none()
+    if existing_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Учётная запись с email {normalized_email!r} уже существует",
+        )
+
+
+async def create_account(db: AsyncSession, payload: AccountCreate) -> AccountResponse:
+    """Создаёт учётную запись напрямую администратором (для сотрудника или технического admin)."""
+    now = datetime.now(UTC)
+    employee: Employee | None = None
+
+    if payload.employee_id is not None:
+        employee = await lock_active_employee_or_error(
+            db,
+            payload.employee_id,
+            inactive_detail=f"Нельзя создать учётную запись для архивного сотрудника id={payload.employee_id}",
+        )
+        await ensure_employee_has_no_account_conflict(db, employee)
+        resolved_email = employee.email.strip().lower()
+        if payload.email is not None and str(payload.email) != resolved_email:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=[
+                    validation_error_item(
+                        ("body", "email"),
+                        "Переданный email должен совпадать с email сотрудника",
+                    )
+                ],
+            )
+        await revoke_pending_invites_for_employee(db, employee.id, revoked_at=now)
+    else:
+        if payload.system_role != SystemRole.ADMIN or payload.email is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=[
+                    validation_error_item(
+                        ("body",),
+                        "Без employee_id допустимо создание только роли admin с обязательным email",
+                    )
+                ],
+            )
+        resolved_email = str(payload.email).strip().lower()
+        await ensure_email_available(db, resolved_email)
+
+    account = Account(
+        employee_id=employee.id if employee is not None else None,
+        email=resolved_email,
+        password_hash=hash_password(payload.password),
+        system_role=payload.system_role,
+        is_active=True,
+        employee=employee,
+    )
+    db.add(account)
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        if employee is not None:
+            await ensure_employee_has_no_account_conflict(db, employee)
+        await ensure_email_available(db, resolved_email)
+        raise exc
+    await db.refresh(account)
+    return account_to_response(account)
+
+
+async def update_account(
+    db: AsyncSession,
+    account_id: int,
+    payload: AccountUpdate,
+    *,
+    current_account: Account,
+) -> AccountResponse:
+    """Обновляет системную роль/активность учётной записи с проверкой защитных инвариантов."""
+    stmt = select(Account).options(joinedload(Account.employee)).where(Account.id == account_id).with_for_update(of=Account)
+    account = (await db.execute(stmt)).scalar_one_or_none()
+    if account is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Учётная запись с id={account_id} не найдена",
+        )
+
+    target_role = payload.system_role if payload.system_role is not None else account.system_role
+    target_is_active = payload.is_active if payload.is_active is not None else account.is_active
+
+    if account.id == current_account.id:
+        if not target_is_active:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Нельзя заблокировать собственную учётную запись",
+            )
+        if target_role != SystemRole.ADMIN:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Нельзя понизить системную роль собственной учётной записи",
+            )
+
+    if account.employee_id is None and target_role != SystemRole.ADMIN:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Нельзя назначить роль ниже admin учётной записи без привязки к сотруднику",
+        )
+
+    if (
+        payload.is_active is True
+        and account.employee_id is not None
+        and (account.employee is None or not account.employee.is_active)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Нельзя разблокировать учётную запись архивного сотрудника id={account.employee_id}",
+        )
+
+    loses_active_admin = (
+        account.system_role == SystemRole.ADMIN
+        and account.is_active
+        and (target_role != SystemRole.ADMIN or not target_is_active)
+    )
+    if loses_active_admin:
+        active_admin_ids = (
+            (
+                await db.execute(
+                    select(Account.id)
+                    .where(Account.system_role == SystemRole.ADMIN, Account.is_active.is_(True))
+                    .with_for_update()
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if len(active_admin_ids) <= 1:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Нельзя заблокировать или понизить последнего активного администратора",
+            )
+
+    account.system_role = target_role
+    account.is_active = target_is_active
+    if not target_is_active:
+        await revoke_all_account_refresh_tokens(db, account.id)
+
+    await db.commit()
+    await db.refresh(account)
+    return account_to_response(account)
+
+
+async def reset_account_password(
+    db: AsyncSession,
+    account_id: int,
+    payload: AccountResetPasswordRequest,
+) -> None:
+    """Устанавливает новый пароль учётной записи и отзывает все её активные refresh-токены."""
+    stmt = select(Account).where(Account.id == account_id).with_for_update()
+    account = (await db.execute(stmt)).scalar_one_or_none()
+    if account is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Учётная запись с id={account_id} не найдена",
+        )
+    account.password_hash = hash_password(payload.new_password)
+    await revoke_all_account_refresh_tokens(db, account.id)
+    await db.commit()
+
+
+async def deactivate_account_and_invites_for_employee(db: AsyncSession, employee_id: int) -> bool:
+    """Блокирует привязанную УЗ, отзывает её refresh-токены и pending-инвайты сотрудника (без commit)."""
+    now = datetime.now(UTC)
+    with db.no_autoflush:
+        stmt = select(Account).where(Account.employee_id == employee_id).with_for_update()
+        account = (await db.execute(stmt)).scalar_one_or_none()
+
+        changed = False
+        if account is not None:
+            if account.is_active:
+                account.is_active = False
+                changed = True
+            if await revoke_all_account_refresh_tokens(db, account.id, revoked_at=now) > 0:
+                changed = True
+
+        if await revoke_pending_invites_for_employee(db, employee_id, revoked_at=now) > 0:
+            changed = True
+    return changed
+
+
+async def sync_linked_account_email(db: AsyncSession, employee_id: int, new_email: str) -> int | None:
+    """Синхронизирует email связанной учётной записи (без commit) и возвращает её ID при наличии."""
+    with db.no_autoflush:
+        stmt = select(Account).where(Account.employee_id == employee_id).with_for_update()
+        account = (await db.execute(stmt)).scalar_one_or_none()
+        if account is None:
+            return None
+        account.email = new_email.strip().lower()
+        return account.id
+
+
 async def create_account_invite(
     db: AsyncSession,
     payload: AccountInviteCreate,
@@ -87,15 +431,7 @@ async def create_account_invite(
     await ensure_employee_has_no_account_conflict(db, employee)
 
     now = datetime.now(UTC)
-    await db.execute(
-        update(AccountInvite)
-        .where(
-            AccountInvite.employee_id == employee.id,
-            AccountInvite.used_at.is_(None),
-            AccountInvite.revoked_at.is_(None),
-        )
-        .values(revoked_at=now)
-    )
+    await revoke_pending_invites_for_employee(db, employee.id, revoked_at=now)
 
     raw_token = generate_invite_token()
     invite = AccountInvite(

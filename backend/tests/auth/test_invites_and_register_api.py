@@ -5,6 +5,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.models.account import Account, AccountInvite, SystemRole
+from src.models.employee import Employee
 from src.services.security import hash_password, hash_token
 from tests.conftest import AuthClientFactory
 
@@ -460,7 +461,8 @@ async def test_register_by_invite_negative_cases(
         )
     ).status_code == 409
 
-    # 409 если сотрудник архивирован до регистрации
+    # При архивации сотрудника через DELETE инвайт отзывается (400 при регистрации),
+    # а при неактивном сотруднике в БД с неотозванным инвайтом срабатывает защита 409
     emp2 = (
         await client.post(
             "/api/v1/employees",
@@ -472,6 +474,23 @@ async def test_register_by_invite_negative_cases(
     assert (
         await anon_client.post(
             "/api/v1/auth/register", json={"invite_token": inv_emp2["invite_token"], "password": "ValidPass123!"}
+        )
+    ).status_code == 400
+
+    emp2_race = (
+        await client.post(
+            "/api/v1/employees",
+            json={"last_name": "Зайцева", "first_name": "Ольга", "email": "o.zaitseva@company.ru"},
+        )
+    ).json()
+    inv_emp2_race = (await client.post("/api/v1/accounts/invites", json={"employee_id": emp2_race["id"]})).json()
+    async with db_session_factory() as session:
+        await session.execute(update(Employee).where(Employee.id == emp2_race["id"]).values(is_active=False))
+        await session.commit()
+    assert (
+        await anon_client.post(
+            "/api/v1/auth/register",
+            json={"invite_token": inv_emp2_race["invite_token"], "password": "ValidPass123!"},
         )
     ).status_code == 409
 
