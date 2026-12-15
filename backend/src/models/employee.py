@@ -32,6 +32,9 @@ class Employee(Base):
         CheckConstraint("btrim(first_name) <> ''", name="ck_employees_first_name_non_empty"),
         CheckConstraint("middle_name IS NULL OR btrim(middle_name) <> ''", name="ck_employees_middle_name_non_empty"),
         CheckConstraint("btrim(email) <> ''", name="ck_employees_email_non_empty"),
+        CheckConstraint("tab_number IS NULL OR btrim(tab_number) <> ''", name="ck_employees_tab_number_non_empty"),
+        CheckConstraint("department IS NULL OR btrim(department) <> ''", name="ck_employees_department_non_empty"),
+        CheckConstraint("position IS NULL OR btrim(position) <> ''", name="ck_employees_position_non_empty"),
         CheckConstraint(
             "annual_vacation_days BETWEEN 0 AND 366",
             name="ck_employees_annual_vacation_days_range",
@@ -44,6 +47,9 @@ class Employee(Base):
     first_name: Mapped[str] = mapped_column(String(100), nullable=False)
     middle_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     email: Mapped[str] = mapped_column(String(255), nullable=False)
+    tab_number: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    department: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    position: Mapped[str | None] = mapped_column(String(150), nullable=True)
     annual_vacation_days: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
@@ -75,3 +81,14 @@ class Employee(Base):
 
 
 Index("uq_employees_lower_email", func.lower(Employee.email), unique=True)
+Index(
+    "uq_employees_lower_tab_number",
+    func.lower(Employee.tab_number),
+    unique=True,
+    postgresql_where=text("tab_number IS NOT NULL"),
+)
+Index(
+    "ix_employees_lower_department",
+    func.lower(Employee.department),
+    postgresql_where=text("department IS NOT NULL"),
+)
