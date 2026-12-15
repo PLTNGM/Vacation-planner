@@ -99,6 +99,15 @@ async def accrue_year(client: AsyncClient, employee_id: object, year: int) -> No
     assert response.status_code == 201, response.text
 
 
+async def adjust_balance(client: AsyncClient, employee_id: object, days_delta: int, comment: str) -> None:
+    """Создаёт ручную корректировку баланса сотрудника через HTTP API."""
+    response = await client.post(
+        f"/api/v1/employees/{employee_id}/vacation-balance/adjustments",
+        json={"days_delta": days_delta, "comment": comment},
+    )
+    assert response.status_code == 201, response.text
+
+
 async def create_vacation_request(
     client: AsyncClient,
     employee_id: object,

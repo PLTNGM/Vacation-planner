@@ -1,11 +1,14 @@
-from datetime import datetime
+from collections.abc import Sequence
+from datetime import UTC, datetime
 from io import BytesIO
 
 import openpyxl
 from httpx import AsyncClient
+from openpyxl.worksheet.worksheet import Worksheet
 
 from tests.vacation_schedule_export._helpers import (
     accrue_year,
+    adjust_balance,
     approve_vacation_request,
     archive_control_group,
     archive_employee,
@@ -38,6 +41,16 @@ EXPECTED_HEADERS = [
 XLSX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
+def _sum_int_column(ws: Worksheet, rows: Sequence[int], col: int) -> int:
+    """Суммирует целочисленные значения ячеек указанной колонки с проверкой типа."""
+    total = 0
+    for row_idx in rows:
+        value = ws.cell(row=row_idx, column=col).value
+        assert isinstance(value, int) and not isinstance(value, bool)
+        total += value
+    return total
+
+
 async def test_export_empty_schedule_returns_valid_xlsx_and_headers(client: AsyncClient) -> None:
     """Пустая выборка возвращает 200 OK, корректные заголовки HTTP и пустой лист с 14 колонками."""
     response = await client.get("/api/v1/reports/vacation-schedule.xlsx", params={"year": 2026})
@@ -46,7 +59,7 @@ async def test_export_empty_schedule_returns_valid_xlsx_and_headers(client: Asyn
     assert response.headers["content-disposition"] == 'attachment; filename="vacation-schedule-2026.xlsx"'
 
     wb = openpyxl.load_workbook(BytesIO(response.content))
-    assert wb.sheetnames == ["График отпусков"]
+    assert wb.sheetnames == ["График отпусков", "Сводка"]
     ws = wb["График отпусков"]
 
     assert ws.max_row == 1
@@ -57,6 +70,43 @@ async def test_export_empty_schedule_returns_valid_xlsx_and_headers(client: Asyn
     assert list(ws.merged_cells.ranges) == []
     assert all(ws.cell(row=1, column=col).font.bold is True for col in range(1, 15))
     assert all(ws.cell(row=1, column=col).alignment.wrap_text is True for col in range(1, 15))
+
+    ws_summary = wb["Сводка"]
+    assert list(ws_summary.merged_cells.ranges) == []
+    assert [(ws_summary.cell(row=r, column=1).value, ws_summary.cell(row=r, column=2).value) for r in range(1, 5)] == [
+        ("Год", 2026),
+        ("Статусы заявок", "Согласована"),
+        ("Контрольная группа", "Все"),
+        ("Подразделение", "Все"),
+    ]
+    assert ws_summary.cell(row=5, column=1).value == "Сформировано"
+    generated_str = str(ws_summary.cell(row=5, column=2).value)
+    assert generated_str.endswith(" UTC")
+    datetime.strptime(generated_str, "%Y-%m-%d %H:%M UTC")
+
+    assert ws_summary.cell(row=7, column=1).value == "По подразделениям"
+    assert [ws_summary.cell(row=8, column=col).value for col in range(1, 6)] == [
+        "Подразделение",
+        "Сотрудников",
+        "Заявок",
+        "Календарных дней",
+        "Списываемых дней",
+    ]
+    assert ws_summary.cell(row=10, column=1).value == "По сотрудникам"
+    assert [ws_summary.cell(row=11, column=col).value for col in range(1, 12)] == [
+        "Табельный номер",
+        "ФИО",
+        "Подразделение",
+        "Должность",
+        "Статус сотрудника",
+        "Заявок",
+        "Календарных дней",
+        "Списываемых дней",
+        "Годовая норма",
+        "Начислено за 2026",
+        "Текущий доступный баланс",
+    ]
+    assert ws_summary.max_row == 11
 
 
 async def test_export_boundary_years_accepted(client: AsyncClient) -> None:
@@ -420,3 +470,255 @@ async def test_export_control_group_and_department_filters(client: AsyncClient) 
     ws_empty_dept = openpyxl.load_workbook(BytesIO(empty_dept_resp.content))["График отпусков"]
     assert ws_empty_dept.max_row == 1
     assert ws_empty_dept.auto_filter.ref == "A1:N1"
+
+
+async def test_summary_sheet_metadata_and_department_totals_with_no_department_last(client: AsyncClient) -> None:
+    """Лист «Сводка» выводит параметры фильтрации и таблицу по подразделениям с «Без подразделения» в конце."""
+    await import_calendar_2027(client)
+
+    role_dev = await create_role(client, "Разработчик")
+    group = await create_control_group(client, "Команда Сводки")
+
+    emp_z = await create_employee(client, "Яковлев", "Яков", "yakovlev@example.com", department="Янтарный отдел")
+    emp_b1 = await create_employee(client, "Белов", "Борис", "belov1@example.com", department="бухгалтерия")
+    emp_b2 = await create_employee(client, "Бобров", "Глеб", "bobrov@example.com", department="бухгалтерия")
+    emp_a = await create_employee(client, "Антонов", "Антон", "antonov@example.com", department="Аналитика")
+    emp_none1 = await create_employee(client, "Немов", "Никита", "nemov1@example.com")
+    emp_none2 = await create_employee(client, "Носов", "Олег", "nosov@example.com")
+
+    for emp in (emp_z, emp_b1, emp_b2, emp_a, emp_none1, emp_none2):
+        await accrue_year(client, emp["id"], 2026)
+        await accrue_year(client, emp["id"], 2027)
+
+    await assign_member_roles(client, group["id"], emp_b1["id"], [role_dev["id"]])
+    await assign_member_roles(client, group["id"], emp_a["id"], [role_dev["id"]])
+
+    # Заявки за 2027 (по calendar.xml в июле/августе/сентябре/октябре 2027 праздников нет -> 1 к.д. = 1 спис.д.)
+    req_z = await create_vacation_request(client, emp_z["id"], "2027-07-01", "2027-07-04")  # 4 дня
+    req_b1_1 = await create_vacation_request(client, emp_b1["id"], "2027-05-01", "2027-05-10")  # 10 кал., 8 спис.
+    req_b1_2 = await create_vacation_request(client, emp_b1["id"], "2027-08-01", "2027-08-03")  # 3 дня
+    req_b1_rejected = await create_vacation_request(client, emp_b1["id"], "2027-09-01", "2027-09-02")  # отклонена
+    req_b1_2026 = await create_vacation_request(client, emp_b1["id"], "2026-10-01", "2026-10-05")  # другой год
+    req_b2 = await create_vacation_request(client, emp_b2["id"], "2027-08-10", "2027-08-14")  # 5 дней
+    req_a = await create_vacation_request(client, emp_a["id"], "2027-09-10", "2027-09-11")  # 2 дня
+    req_none1 = await create_vacation_request(client, emp_none1["id"], "2027-10-01", "2027-10-03")  # 3 дня
+    req_none2 = await create_vacation_request(client, emp_none2["id"], "2027-10-10", "2027-10-13")  # 4 дня
+    # Ожидающая заявка, которая попадёт только при включённом status=pending
+    req_b2_pending = await create_vacation_request(client, emp_b2["id"], "2027-11-01", "2027-11-02")
+    assert req_b2_pending["status"] == "pending"
+
+    for req in (req_z, req_b1_1, req_b1_2, req_b1_2026, req_b2, req_a, req_none1, req_none2):
+        await approve_vacation_request(client, req["id"])
+    await reject_vacation_request(client, req_b1_rejected["id"])
+
+    before_utc = datetime.now(UTC)
+    resp = await client.get("/api/v1/reports/vacation-schedule.xlsx", params={"year": 2027})
+    after_utc = datetime.now(UTC)
+    assert resp.status_code == 200
+
+    wb = openpyxl.load_workbook(BytesIO(resp.content))
+    ws_sched = wb["График отпусков"]
+    ws_sum = wb["Сводка"]
+
+    assert [(ws_sum.cell(row=r, column=1).value, ws_sum.cell(row=r, column=2).value) for r in range(1, 5)] == [
+        ("Год", 2027),
+        ("Статусы заявок", "Согласована"),
+        ("Контрольная группа", "Все"),
+        ("Подразделение", "Все"),
+    ]
+    generated_at = datetime.strptime(str(ws_sum.cell(row=5, column=2).value), "%Y-%m-%d %H:%M UTC").replace(tzinfo=UTC)
+    assert before_utc.replace(second=0, microsecond=0) <= generated_at <= after_utc.replace(second=0, microsecond=0)
+
+    # Таблица 1: заголовки в 8-й строке, 4 подразделения в строках 9..12
+    assert [ws_sum.cell(row=8, column=c).value for c in range(1, 6)] == [
+        "Подразделение",
+        "Сотрудников",
+        "Заявок",
+        "Календарных дней",
+        "Списываемых дней",
+    ]
+    dept_rows = [[ws_sum.cell(row=r, column=c).value for c in range(1, 6)] for r in range(9, 13)]
+    assert dept_rows == [
+        ["Аналитика", 1, 1, 2, 2],
+        ["бухгалтерия", 2, 3, 18, 16],
+        ["Янтарный отдел", 1, 1, 4, 4],
+        ["Без подразделения", 2, 2, 7, 7],
+    ]
+
+    # Согласованность сумм между листом 1 и таблицей подразделений листа 2
+    sched_rows = list(range(2, ws_sched.max_row + 1))
+    dept_row_indices = list(range(9, 13))
+    assert _sum_int_column(ws_sum, dept_row_indices, 3) == len(sched_rows)
+    assert _sum_int_column(ws_sum, dept_row_indices, 4) == _sum_int_column(ws_sched, sched_rows, 9)
+    assert _sum_int_column(ws_sum, dept_row_indices, 5) == _sum_int_column(ws_sched, sched_rows, 10)
+
+    # Проверяем блок метаданных и фильтрацию таблицы подразделений при указании фильтров
+    filtered_resp = await client.get(
+        "/api/v1/reports/vacation-schedule.xlsx",
+        params=[
+            ("year", "2027"),
+            ("control_group_id", str(group["id"])),
+            ("department", "  бухгалтерия  "),
+            ("status", "pending"),
+            ("status", "approved"),
+        ],
+    )
+    assert filtered_resp.status_code == 200
+    ws_filtered_sum = openpyxl.load_workbook(BytesIO(filtered_resp.content))["Сводка"]
+    assert [(ws_filtered_sum.cell(row=r, column=1).value, ws_filtered_sum.cell(row=r, column=2).value) for r in range(1, 5)] == [
+        ("Год", 2027),
+        ("Статусы заявок", "На согласовании, Согласована"),
+        ("Контрольная группа", "Команда Сводки"),
+        ("Подразделение", "бухгалтерия"),
+    ]
+    assert [ws_filtered_sum.cell(row=9, column=c).value for c in range(1, 6)] == [
+        "бухгалтерия",
+        1,
+        2,
+        13,
+        11,
+    ]
+
+
+async def test_summary_sheet_employee_totals_balances_sorting_and_cross_sheet_consistency(client: AsyncClient) -> None:
+    """Таблица «По сотрудникам» сохраняет порядок листа 1, выводит начисление за год, баланс и нули при отсутствии записей."""
+    await import_calendar_2027(client)
+
+    emp_a = await create_employee(
+        client,
+        "Алексеев",
+        "Алексей",
+        "alekseev@example.com",
+        middle_name="Петрович",
+        tab_number="00101",
+        department="Аналитика",
+        position="Старший аналитик",
+        annual_vacation_days=31,
+    )
+    emp_p1 = await create_employee(
+        client,
+        "Петров",
+        "Пётр",
+        "petrov_sum1@example.com",
+        tab_number="00201",
+        department="Бизнес",
+        position="Менеджер",
+        annual_vacation_days=28,
+    )
+    emp_p2 = await create_employee(
+        client,
+        "Петров",
+        "Пётр",
+        "petrov_sum2@example.com",
+        tab_number="00202",
+        department="Бизнес",
+        position="Младший менеджер",
+        annual_vacation_days=28,
+    )
+    emp_arch = await create_employee(
+        client,
+        "Архипов",
+        "Артём",
+        "arhipov@example.com",
+        annual_vacation_days=28,
+    )
+    emp_unused = await create_employee(
+        client,
+        "Неиспользуемый",
+        "Иван",
+        "unused@example.com",
+        department="Аналитика",
+    )
+
+    # Сотрудник emp_a: начислено 31 за 2027 + ручная корректировка +5 -> 36
+    await accrue_year(client, emp_a["id"], 2027)
+    await adjust_balance(client, emp_a["id"], 5, "Дополнительный отпуск")
+    req_a_approved = await create_vacation_request(client, emp_a["id"], "2027-05-01", "2027-05-10")  # 10 к.д., 8 спис.д.
+    await approve_vacation_request(client, req_a_approved["id"])
+    req_a_pending = await create_vacation_request(client, emp_a["id"], "2027-07-01", "2027-07-03")  # 3 к.д., 3 спис.д. (резерв)
+    assert req_a_pending["status"] == "pending"
+
+    # Сотрудник emp_p1: начислено только за 2026 (28), за 2027 начисления нет -> Начислено за 2027 = 0, доступный = 28 - 4 = 24
+    await accrue_year(client, emp_p1["id"], 2026)
+    req_p1 = await create_vacation_request(client, emp_p1["id"], "2027-08-01", "2027-08-04")  # 4 дня
+    await approve_vacation_request(client, req_p1["id"])
+
+    # Сотрудник emp_p2: нет годовых начислений, итоговый баланс обнулён -> Начислено за 2027 = 0, доступный = 0
+    await adjust_balance(client, emp_p2["id"], 2, "Временный аванс")
+    req_p2_rejected = await create_vacation_request(client, emp_p2["id"], "2027-09-01", "2027-09-02")  # 2 дня
+    await reject_vacation_request(client, req_p2_rejected["id"])
+    await adjust_balance(client, emp_p2["id"], -2, "Снятие временного аванса")
+
+    # Сотрудник emp_arch: без подразделения, начислено 28 за 2027,
+    # утверждена заявка на 5 дней, затем архивирован -> доступный = 23
+    await accrue_year(client, emp_arch["id"], 2027)
+    req_arch = await create_vacation_request(client, emp_arch["id"], "2027-10-01", "2027-10-05")  # 5 дней
+    await approve_vacation_request(client, req_arch["id"])
+    await archive_employee(client, emp_arch["id"])
+
+    # Сотрудник emp_unused: заявка только в 2026, не должен попасть на лист «Сводка» за 2027
+    await accrue_year(client, emp_unused["id"], 2026)
+    req_unused_2026 = await create_vacation_request(client, emp_unused["id"], "2026-06-01", "2026-06-03")
+    await approve_vacation_request(client, req_unused_2026["id"])
+
+    resp = await client.get(
+        "/api/v1/reports/vacation-schedule.xlsx",
+        params=[
+            ("year", "2027"),
+            ("status", "approved"),
+            ("status", "pending"),
+            ("status", "rejected"),
+        ],
+    )
+    assert resp.status_code == 200
+    wb = openpyxl.load_workbook(BytesIO(resp.content))
+    ws_sched = wb["График отпусков"]
+    ws_sum = wb["Сводка"]
+
+    # Таблица 1: 3 подразделения ("Аналитика", "Бизнес", "Без подразделения") -> строки 9..11, пустая строка 12,
+    # заголовок "По сотрудникам" в 13, шапка таблицы в 14, 4 сотрудника в строках 15..18
+    assert ws_sum.cell(row=13, column=1).value == "По сотрудникам"
+    assert [ws_sum.cell(row=14, column=c).value for c in range(1, 12)] == [
+        "Табельный номер",
+        "ФИО",
+        "Подразделение",
+        "Должность",
+        "Статус сотрудника",
+        "Заявок",
+        "Календарных дней",
+        "Списываемых дней",
+        "Годовая норма",
+        "Начислено за 2027",
+        "Текущий доступный баланс",
+    ]
+    assert ws_sum.max_row == 18
+
+    emp_rows = [[ws_sum.cell(row=r, column=c).value for c in range(1, 12)] for r in range(15, 19)]
+    assert emp_rows == [
+        ["00101", "Алексеев Алексей Петрович", "Аналитика", "Старший аналитик", "Активен", 2, 13, 11, 31, 31, 25],
+        ["00201", "Петров Пётр", "Бизнес", "Менеджер", "Активен", 1, 4, 4, 28, 0, 24],
+        ["00202", "Петров Пётр", "Бизнес", "Младший менеджер", "Активен", 1, 2, 2, 28, 0, 0],
+        [None, "Архипов Артём", None, None, "В архиве", 1, 5, 5, 28, 28, 23],
+    ]
+
+    assert ws_sum.cell(row=15, column=1).number_format == "@"
+    assert ws_sum.cell(row=15, column=1).data_type == "s"
+    for row_idx in range(15, 19):
+        for col_idx in range(6, 12):
+            assert ws_sum.cell(row=row_idx, column=col_idx).number_format == "0"
+
+    # Проверка согласованности итогов по всем листам и таблицам
+    sched_rows = list(range(2, ws_sched.max_row + 1))
+    dept_row_indices = list(range(9, 12))
+    emp_row_indices = list(range(15, 19))
+    assert _sum_int_column(ws_sum, emp_row_indices, 6) == _sum_int_column(ws_sum, dept_row_indices, 3) == len(sched_rows)
+    assert (
+        _sum_int_column(ws_sum, emp_row_indices, 7)
+        == _sum_int_column(ws_sum, dept_row_indices, 4)
+        == _sum_int_column(ws_sched, sched_rows, 9)
+    )
+    assert (
+        _sum_int_column(ws_sum, emp_row_indices, 8)
+        == _sum_int_column(ws_sum, dept_row_indices, 5)
+        == _sum_int_column(ws_sched, sched_rows, 10)
+    )
