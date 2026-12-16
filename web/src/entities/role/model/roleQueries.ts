@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { controlGroupKeys } from "@/entities/control-group";
+import { employeeKeys } from "@/entities/employee";
 import type { RoleCreate, RoleUpdate } from "@/shared/api/types";
 
 import { createRole, deleteRole, listRoles, updateRole } from "../api/rolesApi";
@@ -36,26 +38,34 @@ export type UpdateRoleVariables = {
   payload: RoleUpdate;
 };
 
-/** Мутация редактирования функциональной роли с инвалидацией кэша ролей. */
+/** Мутация редактирования функциональной роли с инвалидацией кэша ролей, групп и сотрудников. */
 export function useUpdateRoleMutation() {
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: ({ roleId, payload }: UpdateRoleVariables) => updateRole(roleId, payload),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: roleKeys.all });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: roleKeys.all }),
+        queryClient.invalidateQueries({ queryKey: controlGroupKeys.all }),
+        queryClient.invalidateQueries({ queryKey: employeeKeys.all }),
+      ]);
     },
   });
 }
 
-/** Мутация удаления функциональной роли с инвалидацией кэша ролей. */
+/** Мутация удаления функциональной роли с инвалидацией кэша ролей, групп и сотрудников. */
 export function useDeleteRoleMutation() {
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: (roleId: number) => deleteRole(roleId),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: roleKeys.all });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: roleKeys.all }),
+        queryClient.invalidateQueries({ queryKey: controlGroupKeys.all }),
+        queryClient.invalidateQueries({ queryKey: employeeKeys.all }),
+      ]);
     },
   });
 }

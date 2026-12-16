@@ -8,7 +8,7 @@ import { z } from "zod";
 import { useAuth } from "@/app/providers/useAuth";
 import { useToast } from "@/app/providers/useToast";
 import { AuthLoadingScreen } from "@/app/router/guards/AuthLoadingScreen";
-import { isApiError } from "@/shared/api/errors";
+import { applyFormApiError } from "@/shared/api/errors";
 import { getHomeRouteForRole } from "@/shared/config/permissions";
 import { Button, Input, Logo } from "@/shared/ui";
 
@@ -69,9 +69,9 @@ export function LoginPage() {
       notify({ title: "Вы вошли в систему", tone: "success" });
       navigate(safeFrom ?? getHomeRouteForRole(signedInUser.systemRole), { replace: true });
     } catch (error) {
-      if (isApiError(error)) {
-        if (error.isValidation) {
-          const fieldErrors = error.fieldErrors();
+      applyFormApiError(error, {
+        fallbackMessage: "Не удалось выполнить вход. Попробуйте ещё раз.",
+        onFieldErrors: (fieldErrors) => {
           let hasMappedField = false;
           if (fieldErrors.email) {
             setError("email", { message: fieldErrors.email });
@@ -81,15 +81,10 @@ export function LoginPage() {
             setError("password", { message: fieldErrors.password });
             hasMappedField = true;
           }
-          if (!hasMappedField) {
-            setServerError(error.message);
-          }
-          return;
-        }
-        setServerError(error.message);
-        return;
-      }
-      setServerError("Не удалось выполнить вход. Попробуйте ещё раз.");
+          return hasMappedField;
+        },
+        onFormError: setServerError,
+      });
     }
   };
 

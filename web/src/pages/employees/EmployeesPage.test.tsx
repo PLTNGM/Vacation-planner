@@ -213,9 +213,9 @@ describe("EmployeesPage", () => {
 
     await userEvent.type(screen.getByPlaceholderText(/Поиск/i), "Петрова");
     await waitFor(() => {
+      expect(screen.getByText("Петрова Мария")).toBeInTheDocument();
       expect(screen.queryByText("Иванов Алексей Сергеевич")).not.toBeInTheDocument();
     });
-    expect(screen.getByText("Петрова Мария")).toBeInTheDocument();
   });
 
   it("в режиме manager не запрашивает /api/v1/accounts и скрывает колонку, плитку и мутации", async () => {
@@ -415,11 +415,17 @@ describe("EmployeesPage", () => {
       expect(screen.getByText("00999")).toBeInTheDocument();
     });
 
-    // Архивировать сотрудника 101
+    // Архивировать сотрудника 101 (с подтверждением в модалке)
     await userEvent.click(
       screen.getByRole("button", { name: "Действия: Иванов Алексей Сергеевич" }),
     );
     await userEvent.click(screen.getByRole("menuitem", { name: "Архивировать" }));
+
+    const archiveConfirmDialog = screen.getByRole("dialog");
+    expect(within(archiveConfirmDialog).getByText(/Архивировать сотрудника/)).toBeInTheDocument();
+    await userEvent.click(
+      within(archiveConfirmDialog).getByRole("button", { name: "Архивировать" }),
+    );
 
     await waitFor(() => {
       expect(screen.getByText("Сотрудник перенесён в архив")).toBeInTheDocument();

@@ -2,6 +2,7 @@ export {
   archiveControlGroup,
   createControlGroup,
   getControlGroup,
+  listAllControlGroups,
   listControlGroups,
   removeGroupMember,
   setGroupMemberRoles,
@@ -9,6 +10,7 @@ export {
 } from "./api";
 export {
   controlGroupKeys,
+  useAllControlGroupsQuery,
   useArchiveControlGroupMutation,
   useControlGroupQuery,
   useControlGroupsQuery,

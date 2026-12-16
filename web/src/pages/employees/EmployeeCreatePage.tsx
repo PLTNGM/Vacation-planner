@@ -6,10 +6,10 @@ import { useSelectedYear } from "@/app/providers/useSelectedYear";
 import { useToast } from "@/app/providers/useToast";
 import { useCreateAccountInviteMutation } from "@/entities/account";
 import {
-  useControlGroupsQuery,
+  useAllControlGroupsQuery,
   useSetGroupMemberRolesMutation,
 } from "@/entities/control-group";
-import { useCreateEmployeeMutation, useEmployeesQuery } from "@/entities/employee";
+import { useAllEmployeesQuery, useCreateEmployeeMutation } from "@/entities/employee";
 import { useRolesQuery } from "@/entities/role";
 import {
   useAccrueVacationBalanceMutation,
@@ -20,12 +20,12 @@ import {
   EmployeeBalanceCard,
   EmployeeForm,
   groupMembershipsByGroup,
+  parseDays,
   useEmployeeForm,
   type EmployeeFormValues,
   type SelectOption,
 } from "@/features/employee-create";
-import { parseDays } from "@/features/employee-create/model/useEmployeeForm";
-import { isApiError } from "@/shared/api/errors";
+import { applyFormApiError, isApiError } from "@/shared/api/errors";
 import type { AccountInviteCreatedResponse, EmployeeResponse } from "@/shared/api/types";
 import { roleLabels } from "@/shared/config/permissions";
 import { Button, Modal } from "@/shared/ui";
@@ -91,8 +91,8 @@ export function EmployeeCreatePage() {
   const { notify } = useToast();
   const employee = useEmployeeForm();
 
-  const employeesQuery = useEmployeesQuery({ status: "all", limit: 200 });
-  const groupsQuery = useControlGroupsQuery({ status: "active", limit: 200 });
+  const employeesQuery = useAllEmployeesQuery({ status: "all" });
+  const groupsQuery = useAllControlGroupsQuery({ status: "active" });
   const rolesQuery = useRolesQuery();
 
   const createEmployeeMutation = useCreateEmployeeMutation();
@@ -108,12 +108,20 @@ export function EmployeeCreatePage() {
   const [tokenCopied, setTokenCopied] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
 
-  const progressRef = useRef<PipelineProgress>({
+  const initialProgress: PipelineProgress = {
     accrualDone: false,
     adjustmentDone: false,
     completedGroupIds: [],
     inviteCreated: null,
-  });
+  };
+  const progressRef = useRef<PipelineProgress>(initialProgress);
+  const [pipelineProgress, setPipelineProgress] = useState<PipelineProgress>(initialProgress);
+
+  const patchProgress = useCallback((patch: Partial<PipelineProgress>) => {
+    const next = { ...progressRef.current, ...patch };
+    progressRef.current = next;
+    setPipelineProgress(next);
+  }, []);
 
   const departments = useMemo(() => {
     const unique = new Set<string>();
@@ -155,7 +163,7 @@ export function EmployeeCreatePage() {
             employeeId: targetEmployee.id,
             payload: { year: selectedYear },
           });
-          progressRef.current.accrualDone = true;
+          patchProgress({ accrualDone: true });
         } catch (error) {
           throw new PipelineStepError(`Начисление отпуска за ${selectedYear} год`, error);
         }
@@ -170,7 +178,7 @@ export function EmployeeCreatePage() {
               comment: "Перенесённый остаток при создании сотрудника",
             },
           });
-          progressRef.current.adjustmentDone = true;
+          patchProgress({ adjustmentDone: true });
         } catch (error) {
           throw new PipelineStepError("Корректировка остатка прошлых лет", error);
         }
@@ -186,10 +194,9 @@ export function EmployeeCreatePage() {
             employeeId: targetEmployee.id,
             payload: { role_ids: roleIds },
           });
-          progressRef.current.completedGroupIds = [
-            ...progressRef.current.completedGroupIds,
-            groupId,
-          ];
+          patchProgress({
+            completedGroupIds: [...progressRef.current.completedGroupIds, groupId],
+          });
         } catch (error) {
           throw new PipelineStepError("Назначение в контрольные группы", error);
         }
@@ -205,7 +212,7 @@ export function EmployeeCreatePage() {
             employee_id: targetEmployee.id,
             system_role: employee.systemRole,
           });
-          progressRef.current.inviteCreated = invite;
+          patchProgress({ inviteCreated: invite });
         } catch (error) {
           throw new PipelineStepError("Выпуск приглашения в систему", error);
         }
@@ -218,6 +225,7 @@ export function EmployeeCreatePage() {
       employee.accountEnabled,
       employee.memberships,
       employee.systemRole,
+      patchProgress,
       selectedYear,
       setGroupMemberRolesMutation,
     ],
@@ -300,9 +308,9 @@ export function EmployeeCreatePage() {
           });
           setCreatedEmployee(targetEmployee);
         } catch (error) {
-          if (isApiError(error)) {
-            if (error.isValidation) {
-              const serverFields = error.fieldErrors();
+          applyFormApiError(error, {
+            fallbackMessage: "Не удалось создать сотрудника",
+            onFieldErrors: (serverFields) => {
               const fieldNames: Array<keyof EmployeeFormValues> = [
                 "last_name",
                 "first_name",
@@ -325,15 +333,10 @@ export function EmployeeCreatePage() {
                 });
                 hasFieldError = true;
               }
-              if (!hasFieldError) {
-                setFormError(error.message);
-              }
-              return;
-            }
-            setFormError(error.message);
-            return;
-          }
-          setFormError("Не удалось создать сотрудника");
+              return hasFieldError;
+            },
+            onFormError: setFormError,
+          });
           return;
         }
       }
@@ -351,6 +354,13 @@ export function EmployeeCreatePage() {
 
   const handleRetryRemaining = async () => {
     if (!createdEmployee || isRunning) return;
+    const isPastDaysValid = await employee.form.trigger("pastDays");
+    if (!isPastDaysValid) return;
+    if (employee.accountEnabled && !employee.systemRole) {
+      employee.setAccountError("Выберите системную роль");
+      return;
+    }
+
     const values = employee.form.getValues();
     setPipelineError(null);
     setIsRunning(true);
@@ -363,6 +373,19 @@ export function EmployeeCreatePage() {
       setIsRunning(false);
     }
   };
+
+  const groupedMemberships = useMemo(
+    () => groupMembershipsByGroup(employee.memberships),
+    [employee.memberships],
+  );
+  const allGroupsDone =
+    createdEmployee !== null &&
+    groupedMemberships.length > 0 &&
+    groupedMemberships.every((item) => pipelineProgress.completedGroupIds.includes(item.groupId));
+  const profileDisabled = isRunning || createdEmployee !== null;
+  const pastDaysDisabled = isRunning || pipelineProgress.adjustmentDone;
+  const membershipsDisabled = isRunning || allGroupsDone;
+  const accountDisabled = isRunning || pipelineProgress.inviteCreated !== null;
 
   const handleCopyToken = async () => {
     if (!inviteModal) return;
@@ -447,7 +470,9 @@ export function EmployeeCreatePage() {
           groups={groupOptions}
           roles={roleOptions}
           departments={departments}
-          disabled={isRunning || createdEmployee !== null}
+          profileDisabled={profileDisabled}
+          pastDaysDisabled={pastDaysDisabled}
+          membershipsDisabled={membershipsDisabled}
           onSubmit={employee.form.handleSubmit(
             (values) => {
               void onSubmit(values);
@@ -467,7 +492,7 @@ export function EmployeeCreatePage() {
             enabled={employee.accountEnabled}
             role={employee.systemRole}
             error={employee.accountError}
-            disabled={isRunning || createdEmployee !== null}
+            disabled={accountDisabled}
             onEnabledChange={employee.setAccountEnabled}
             onRoleChange={employee.setSystemRole}
           />

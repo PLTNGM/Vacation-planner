@@ -40,15 +40,8 @@ export function buildMonitoringData(
   requests: VacationRequestResponse[],
 ): MonitoringData {
   const requestsByEmployee = new Map<number, VacationRequestResponse[]>();
-  let pendingRequestsCount = 0;
-  let approvedRequestsCount = 0;
 
   for (const request of requests) {
-    if (request.status === "pending") {
-      pendingRequestsCount += 1;
-    } else if (request.status === "approved") {
-      approvedRequestsCount += 1;
-    }
     const bucket = requestsByEmployee.get(request.employee_id);
     if (bucket) {
       bucket.push(request);
@@ -58,7 +51,9 @@ export function buildMonitoringData(
   }
 
   let pendingEmployeesCount = 0;
+  let pendingRequestsCount = 0;
   let approvedEmployeesCount = 0;
+  let approvedRequestsCount = 0;
   let rejectedEmployeesCount = 0;
   let emptyEmployeesCount = 0;
   const departmentsSet = new Set<string>();
@@ -70,19 +65,19 @@ export function buildMonitoringData(
     }
 
     const employeeRequests = requestsByEmployee.get(employee.id) ?? [];
-    let hasPending = false;
-    let hasApproved = false;
+    let pendingForEmployee = 0;
+    let approvedForEmployee = 0;
     let hasRejected = false;
     let plannedDays = 0;
     let activeRequestsCount = 0;
 
     for (const request of employeeRequests) {
       if (request.status === "pending") {
-        hasPending = true;
+        pendingForEmployee += 1;
         plannedDays += request.vacation_days;
         activeRequestsCount += 1;
       } else if (request.status === "approved") {
-        hasApproved = true;
+        approvedForEmployee += 1;
         plannedDays += request.vacation_days;
         activeRequestsCount += 1;
       } else if (request.status === "rejected") {
@@ -91,12 +86,14 @@ export function buildMonitoringData(
     }
 
     let status: MonitoringStatus;
-    if (hasPending) {
+    if (pendingForEmployee > 0) {
       status = "pending";
       pendingEmployeesCount += 1;
-    } else if (hasApproved) {
+      pendingRequestsCount += pendingForEmployee;
+    } else if (approvedForEmployee > 0) {
       status = "approved";
       approvedEmployeesCount += 1;
+      approvedRequestsCount += approvedForEmployee;
     } else if (hasRejected) {
       status = "rejected";
       rejectedEmployeesCount += 1;

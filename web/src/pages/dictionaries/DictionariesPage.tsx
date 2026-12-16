@@ -17,9 +17,9 @@ import {
   type RoleFormFieldErrors,
   type RoleFormValues,
 } from "@/features/dictionaries";
-import { isApiError } from "@/shared/api/errors";
+import { applyFormApiError, isApiError, pickFieldErrors } from "@/shared/api/errors";
 import type { RoleResponse } from "@/shared/api/types";
-import { Button } from "@/shared/ui";
+import { Button, ConfirmModal } from "@/shared/ui";
 
 const NEW_ROLE: RoleFormValues = {
   id: null,
@@ -46,6 +46,7 @@ export function DictionariesPage() {
   const [roleForm, setRoleForm] = useState<RoleFormValues>(NEW_ROLE);
   const [roleError, setRoleError] = useState<string>();
   const [roleFieldErrors, setRoleFieldErrors] = useState<RoleFormFieldErrors>({});
+  const [roleToDelete, setRoleToDelete] = useState<RoleResponse | null>(null);
 
   const rolesQuery = useRolesQuery();
   const createRoleMutation = useCreateRoleMutation();
@@ -91,14 +92,18 @@ export function DictionariesPage() {
     });
   };
 
-  const handleDeleteRole = async (role: RoleResponse) => {
+  const handleConfirmDeleteRole = async () => {
+    if (!roleToDelete) return;
+    const target = roleToDelete;
     try {
-      await deleteRoleMutation.mutateAsync(role.id);
-      if (selectedId === role.id) {
+      await deleteRoleMutation.mutateAsync(target.id);
+      if (selectedId === target.id) {
         resetForm();
       }
-      notify({ title: "Роль удалена", description: role.name, tone: "success" });
+      setRoleToDelete(null);
+      notify({ title: "Роль удалена", description: target.name, tone: "success" });
     } catch (error) {
+      setRoleToDelete(null);
       if (isApiError(error) && error.status === 409) {
         notify({
           title: "Нельзя удалить роль",
@@ -167,27 +172,19 @@ export function DictionariesPage() {
       }
       resetForm();
     } catch (error) {
-      if (isApiError(error)) {
-        if (error.isValidation) {
-          const serverFields = error.fieldErrors();
-          const mappedFields: RoleFormFieldErrors = {
-            name: serverFields.name,
-            description: serverFields.description,
-            color: serverFields.color,
-          };
-          const hasMappedField = Boolean(
-            mappedFields.name || mappedFields.description || mappedFields.color,
-          );
-          setRoleFieldErrors(mappedFields);
-          if (!hasMappedField) {
-            setRoleError(error.message);
-          }
-          return;
-        }
-        setRoleError(error.message);
-        return;
-      }
-      setRoleError("Не удалось сохранить роль");
+      applyFormApiError(error, {
+        fallbackMessage: "Не удалось сохранить роль",
+        onFieldErrors: (serverFields) => {
+          const { mapped, hasAny } = pickFieldErrors(serverFields, [
+            "name",
+            "description",
+            "color",
+          ] as const);
+          setRoleFieldErrors(mapped);
+          return hasAny;
+        },
+        onFormError: setRoleError,
+      });
     }
   };
 
@@ -230,9 +227,7 @@ export function DictionariesPage() {
           }}
           canManage={isAdmin}
           onEdit={editRole}
-          onDelete={(role) => {
-            void handleDeleteRole(role);
-          }}
+          onDelete={(role) => setRoleToDelete(role)}
         />
 
         {isAdmin ? (
@@ -261,6 +256,20 @@ export function DictionariesPage() {
           />
         ) : null}
       </div>
+
+      <ConfirmModal
+        open={roleToDelete !== null}
+        title="Удалить роль?"
+        description={
+          roleToDelete
+            ? `Роль «${roleToDelete.name}» будет удалена из справочника.`
+            : undefined
+        }
+        confirmLabel="Удалить"
+        isLoading={deleteRoleMutation.isPending}
+        onConfirm={handleConfirmDeleteRole}
+        onCancel={() => setRoleToDelete(null)}
+      />
     </div>
   );
 }

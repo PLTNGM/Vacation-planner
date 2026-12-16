@@ -1,40 +1,32 @@
 import { api } from "@/shared/api/client";
 import { endpoints } from "@/shared/api/endpoints";
+import { fetchAllPages, type AllPagesResult } from "@/shared/api/pagination";
+import { withQueryString } from "@/shared/api/query-params";
 import type {
   AccountInviteCreate,
   AccountInviteCreatedResponse,
   AccountListParams,
   AccountListResponse,
+  AccountResponse,
 } from "@/shared/api/types";
-
-function buildAccountsQueryString(params: AccountListParams): string {
-  const search = new URLSearchParams();
-  if (params.system_role !== undefined) {
-    search.set("system_role", params.system_role);
-  }
-  if (params.is_active !== undefined) {
-    search.set("is_active", String(params.is_active));
-  }
-  if (params.q !== undefined && params.q !== "") {
-    search.set("q", params.q);
-  }
-  if (params.limit !== undefined) {
-    search.set("limit", String(params.limit));
-  }
-  if (params.offset !== undefined) {
-    search.set("offset", String(params.offset));
-  }
-  return search.toString();
-}
 
 /** Загружает пагинированный список учётных записей (только для admin). */
 export function listAccounts(
   params: AccountListParams = {},
   signal?: AbortSignal,
 ): Promise<AccountListResponse> {
-  const query = buildAccountsQueryString(params);
-  const path = query ? `${endpoints.accounts.list}?${query}` : endpoints.accounts.list;
-  return api.get<AccountListResponse>(path, { signal });
+  return api.get<AccountListResponse>(withQueryString(endpoints.accounts.list, params), { signal });
+}
+
+/** Загружает все страницы учётных записей. */
+export function listAllAccounts(
+  params: Omit<AccountListParams, "limit" | "offset"> = {},
+  signal?: AbortSignal,
+): Promise<AllPagesResult<AccountResponse>> {
+  return fetchAllPages(
+    (pagination, pageSignal) => listAccounts({ ...params, ...pagination }, pageSignal),
+    { signal },
+  );
 }
 
 /** Создаёт одноразовый инвайт на регистрацию учётной записи сотрудника. */

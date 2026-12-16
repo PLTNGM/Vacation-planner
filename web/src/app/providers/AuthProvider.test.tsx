@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -325,5 +326,43 @@ describe("AuthProvider, RequireAuth и RequireRole", () => {
     expect(getRefreshToken()).toBeNull();
     expect(window.localStorage.length).toBe(0);
     expect(window.sessionStorage.length).toBe(0);
+  });
+
+  it("очищает кэш TanStack Query при signOut и смене сессии", async () => {
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url.endsWith(endpoints.auth.login)) {
+        return Promise.resolve(jsonResponse(makeTokenResponse()));
+      }
+      if (url.endsWith(endpoints.auth.logout)) {
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    const queryClient = new QueryClient();
+    queryClient.setQueryData(["accounts", "list"], { items: [{ id: 1 }] });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <AuthProvider>
+          <AuthConsumer rememberMe />
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Войти" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("user")).not.toHaveTextContent("none");
+    });
+    expect(queryClient.getQueryData(["accounts", "list"])).toBeUndefined();
+
+    queryClient.setQueryData(["employees", "list"], { items: [{ id: 10 }] });
+    await userEvent.click(screen.getByRole("button", { name: "Выйти" }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("user")).toHaveTextContent("none");
+    });
+    expect(queryClient.getQueryData(["employees", "list"])).toBeUndefined();
   });
 });

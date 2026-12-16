@@ -42,3 +42,47 @@ export class ApiError extends Error {
 export function isApiError(error: unknown): error is ApiError {
   return error instanceof ApiError;
 }
+
+/** Выбирает из карты `fieldErrors()` только известные поля формы и признак наличия совпадений. */
+export function pickFieldErrors<K extends string>(
+  serverFields: Record<string, string>,
+  keys: readonly K[],
+): { mapped: Partial<Record<K, string>>; hasAny: boolean } {
+  const mapped: Partial<Record<K, string>> = {};
+  let hasAny = false;
+  for (const key of keys) {
+    const message = serverFields[key];
+    if (message) {
+      mapped[key] = message;
+      hasAny = true;
+    }
+  }
+  return { mapped, hasAny };
+}
+
+/** Единообразная обработка ошибок мутаций форм: 422 по полям, иначе общая ошибка формы. */
+export function applyFormApiError(
+  error: unknown,
+  {
+    fallbackMessage,
+    onFieldErrors,
+    onFormError,
+  }: {
+    fallbackMessage: string;
+    onFieldErrors: (fieldErrors: Record<string, string>) => boolean;
+    onFormError: (message: string) => void;
+  },
+): void {
+  if (!isApiError(error)) {
+    onFormError(fallbackMessage);
+    return;
+  }
+  if (error.isValidation) {
+    const handled = onFieldErrors(error.fieldErrors());
+    if (!handled) {
+      onFormError(error.message);
+    }
+    return;
+  }
+  onFormError(error.message);
+}

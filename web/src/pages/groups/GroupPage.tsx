@@ -21,7 +21,7 @@ import {
 import { isApiError } from "@/shared/api/errors";
 import type { ControlGroupMemberResponse } from "@/shared/api/types";
 import { pluralize } from "@/shared/lib/format";
-import { Button, EmptyState, Skeleton } from "@/shared/ui";
+import { Button, ConfirmModal, EmptyState, Skeleton } from "@/shared/ui";
 
 /**
  * A5 · Карточка контрольной группы (`/admin/groups/:groupId`).
@@ -72,6 +72,8 @@ function GroupDetailView({ groupId }: { groupId: number }) {
   const [memberModalOpen, setMemberModalOpen] = useState(false);
   const [editingMember, setEditingMember] = useState<ControlGroupMemberResponse | null>(null);
   const [editGroupOpen, setEditGroupOpen] = useState(false);
+  const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
+  const [memberToRemove, setMemberToRemove] = useState<ControlGroupMemberResponse | null>(null);
 
   const closeMemberModal = useCallback(() => {
     setMemberModalOpen(false);
@@ -164,15 +166,18 @@ function GroupDetailView({ groupId }: { groupId: number }) {
     setMemberModalOpen(true);
   };
 
-  const handleRemoveMember = async (member: ControlGroupMemberResponse) => {
+  const handleConfirmRemoveMember = async () => {
+    if (!memberToRemove) return;
+    const target = memberToRemove;
     try {
       await removeMemberMutation.mutateAsync({
         groupId: group.id,
-        employeeId: member.employee_id,
+        employeeId: target.employee_id,
       });
+      setMemberToRemove(null);
       notify({
         title: "Участник убран из группы",
-        description: member.full_name,
+        description: target.full_name,
         tone: "info",
       });
     } catch (error) {
@@ -184,26 +189,35 @@ function GroupDetailView({ groupId }: { groupId: number }) {
     }
   };
 
-  const handleToggleArchive = async () => {
+  const handleConfirmArchive = async () => {
     try {
-      if (group.is_active) {
-        await archiveMutation.mutateAsync(group.id);
-        notify({
-          title: "Группа перенесена в архив",
-          description: group.name,
-          tone: "success",
-        });
-      } else {
-        await updateMutation.mutateAsync({
-          groupId: group.id,
-          payload: { is_active: true },
-        });
-        notify({
-          title: "Группа восстановлена",
-          description: group.name,
-          tone: "success",
-        });
-      }
+      await archiveMutation.mutateAsync(group.id);
+      setArchiveConfirmOpen(false);
+      notify({
+        title: "Группа перенесена в архив",
+        description: group.name,
+        tone: "success",
+      });
+    } catch (error) {
+      notify({
+        title: "Не удалось изменить статус группы",
+        description: isApiError(error) ? error.message : "Попробуйте повторить позже",
+        tone: "error",
+      });
+    }
+  };
+
+  const handleRestore = async () => {
+    try {
+      await updateMutation.mutateAsync({
+        groupId: group.id,
+        payload: { is_active: true },
+      });
+      notify({
+        title: "Группа восстановлена",
+        description: group.name,
+        tone: "success",
+      });
     } catch (error) {
       notify({
         title: "Не удалось изменить статус группы",
@@ -236,7 +250,11 @@ function GroupDetailView({ groupId }: { groupId: number }) {
               variant="secondary"
               disabled={isStatusPending}
               onClick={() => {
-                void handleToggleArchive();
+                if (group.is_active) {
+                  setArchiveConfirmOpen(true);
+                } else {
+                  void handleRestore();
+                }
               }}
             >
               {group.is_active ? "Архивировать" : "Вернуть из архива"}
@@ -277,9 +295,7 @@ function GroupDetailView({ groupId }: { groupId: number }) {
           canManage={isAdmin}
           isGroupActive={group.is_active}
           onEditRoles={openEditRoles}
-          onRemove={(member) => {
-            void handleRemoveMember(member);
-          }}
+          onRemove={(member) => setMemberToRemove(member)}
           onAddFirst={openAdd}
         />
       </div>
@@ -304,6 +320,30 @@ function GroupDetailView({ groupId }: { groupId: number }) {
           onClose={closeMemberModal}
         />
       ) : null}
+
+      <ConfirmModal
+        open={archiveConfirmOpen}
+        title="Архивировать группу?"
+        description={`Контрольная группа «${group.name}» будет перенесена в архив и скрыта из активного планирования.`}
+        confirmLabel="Архивировать"
+        isLoading={archiveMutation.isPending}
+        onConfirm={handleConfirmArchive}
+        onCancel={() => setArchiveConfirmOpen(false)}
+      />
+
+      <ConfirmModal
+        open={memberToRemove !== null}
+        title="Убрать участника из группы?"
+        description={
+          memberToRemove
+            ? `Сотрудник ${memberToRemove.full_name} будет исключён из контрольной группы «${group.name}».`
+            : undefined
+        }
+        confirmLabel="Убрать"
+        isLoading={removeMemberMutation.isPending}
+        onConfirm={handleConfirmRemoveMember}
+        onCancel={() => setMemberToRemove(null)}
+      />
     </div>
   );
 }

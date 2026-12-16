@@ -3,9 +3,9 @@ import { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { useSelectedYear } from "@/app/providers/useSelectedYear";
-import { useControlGroupsQuery } from "@/entities/control-group";
-import { useEmployeesQuery } from "@/entities/employee";
-import { useVacationRequestsQuery } from "@/entities/vacation-request";
+import { useAllControlGroupsQuery } from "@/entities/control-group";
+import { useAllEmployeesQuery } from "@/entities/employee";
+import { useAllVacationRequestsQuery } from "@/entities/vacation-request";
 import { buildMonitoringData, MonitorKpiTile, MonitoringCard } from "@/features/dashboard";
 import { isApiError } from "@/shared/api/errors";
 import { formatNumber, pluralize } from "@/shared/lib/format";
@@ -20,12 +20,11 @@ export function AdminDashboardPage() {
   const navigate = useNavigate();
   const { selectedYear } = useSelectedYear();
 
-  const employeesQuery = useEmployeesQuery({ status: "active", limit: 200 });
-  const controlGroupsQuery = useControlGroupsQuery({ status: "active", limit: 200 });
-  const vacationRequestsQuery = useVacationRequestsQuery({
+  const employeesQuery = useAllEmployeesQuery({ status: "active" });
+  const controlGroupsQuery = useAllControlGroupsQuery({ status: "active" });
+  const vacationRequestsQuery = useAllVacationRequestsQuery({
     date_from: `${selectedYear}-01-01`,
     date_to: `${selectedYear}-12-31`,
-    limit: 200,
   });
 
   const employees = useMemo(

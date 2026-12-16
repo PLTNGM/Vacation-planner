@@ -2,7 +2,7 @@ import { useState } from "react";
 
 import { useToast } from "@/app/providers/useToast";
 import { useUpdateControlGroupMutation } from "@/entities/control-group";
-import { isApiError } from "@/shared/api/errors";
+import { applyFormApiError } from "@/shared/api/errors";
 import { Button, Input, Modal } from "@/shared/ui";
 
 type EditGroupModalProps = {
@@ -64,20 +64,15 @@ export function EditGroupModal({
       });
       onClose();
     } catch (error) {
-      if (isApiError(error)) {
-        if (error.isValidation) {
-          const serverFields = error.fieldErrors();
+      applyFormApiError(error, {
+        fallbackMessage: "Не удалось сохранить изменения",
+        onFieldErrors: (serverFields) => {
           setNameError(serverFields.name);
           setDescriptionError(serverFields.description);
-          if (!serverFields.name && !serverFields.description) {
-            setFormError(error.message);
-          }
-          return;
-        }
-        setFormError(error.message);
-        return;
-      }
-      setFormError("Не удалось сохранить изменения");
+          return Boolean(serverFields.name || serverFields.description);
+        },
+        onFormError: setFormError,
+      });
     }
   };
 

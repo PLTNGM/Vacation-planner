@@ -279,11 +279,14 @@ describe("DictionariesPage", () => {
     expect(nameInput).toHaveValue("Аналитик");
     expect(descriptionInput).toHaveValue("Бизнес- и системный анализ");
 
+    const radioButtons = screen.getAllByRole("radio");
+    expect(radioButtons).toHaveLength(9);
+
     await userEvent.clear(nameInput);
     await userEvent.type(nameInput, "Ведущий аналитик");
     await userEvent.clear(descriptionInput);
     await userEvent.type(descriptionInput, "Архитектура требований");
-    await userEvent.click(screen.getByRole("radio", { name: "серо-коричневый (#7A766C)" }));
+    await userEvent.click(screen.getByRole("radio", { name: /\(#8A8478\)/ }));
     await userEvent.click(screen.getByRole("button", { name: "Сохранить роль" }));
 
     await waitFor(() => {
@@ -295,7 +298,7 @@ describe("DictionariesPage", () => {
       expect(within(rolesList).getByText("Ведущий аналитик")).toBeInTheDocument();
     });
     expect(within(rolesList).getByText("Архитектура требований")).toBeInTheDocument();
-    expect(within(rolesList).getByText("#7A766C")).toBeInTheDocument();
+    expect(within(rolesList).getByText("#8A8478")).toBeInTheDocument();
   });
 
   it("удаляет роль через DELETE /api/v1/roles/{id} и показывает сообщение при 409 Conflict", async () => {
@@ -332,10 +335,21 @@ describe("DictionariesPage", () => {
       expect(screen.getByText("Аналитик")).toBeInTheDocument();
     });
 
-    // Попытка удалить роль, назначенную в группах -> 409 Conflict
+    // Попытка удалить роль, назначенную в группах -> открывается модалка подтверждения,
+    // отмена не вызывает DELETE, подтверждение отправляет DELETE -> 409 Conflict
     await userEvent.click(screen.getByRole("button", { name: "Действия: Аналитик" }));
     expect(screen.queryByRole("menuitem", { name: /архив/i })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("menuitem", { name: "Удалить роль" }));
+
+    const cancelDialog = screen.getByRole("dialog");
+    expect(within(cancelDialog).getByText(/Удалить роль/)).toBeInTheDocument();
+    await userEvent.click(within(cancelDialog).getByRole("button", { name: "Отмена" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Действия: Аналитик" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Удалить роль" }));
+    const confirmDialog1 = screen.getByRole("dialog");
+    await userEvent.click(within(confirmDialog1).getByRole("button", { name: "Удалить" }));
 
     await waitFor(() => {
       expect(screen.getByText("Нельзя удалить роль")).toBeInTheDocument();
@@ -347,9 +361,11 @@ describe("DictionariesPage", () => {
     ).toBeInTheDocument();
     expect(within(screen.getByRole("list")).getByText("Аналитик")).toBeInTheDocument();
 
-    // Удаление свободной роли -> 204 No Content
+    // Удаление свободной роли с подтверждением -> 204 No Content
     await userEvent.click(screen.getByRole("button", { name: "Действия: Программист" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Удалить роль" }));
+    const confirmDialog2 = screen.getByRole("dialog");
+    await userEvent.click(within(confirmDialog2).getByRole("button", { name: "Удалить" }));
 
     await waitFor(() => {
       expect(screen.getByText("Роль удалена")).toBeInTheDocument();

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useToast } from "@/app/providers/useToast";
 import { useSetGroupMemberRolesMutation } from "@/entities/control-group";
-import { useEmployeesQuery } from "@/entities/employee";
+import { useAllEmployeesQuery } from "@/entities/employee";
 import { isApiError } from "@/shared/api/errors";
 import type { ControlGroupMemberResponse, RoleResponse } from "@/shared/api/types";
 import { cn } from "@/shared/lib/cn";
@@ -31,8 +31,8 @@ export function AddMemberModal({
   onClose,
 }: AddMemberModalProps) {
   const { notify } = useToast();
-  const employeesQuery = useEmployeesQuery(
-    { status: "active", limit: 200 },
+  const employeesQuery = useAllEmployeesQuery(
+    { status: "active" },
     { enabled: editing === null },
   );
   const setMemberRolesMutation = useSetGroupMemberRolesMutation();

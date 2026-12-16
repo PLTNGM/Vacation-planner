@@ -7,12 +7,12 @@ import { YearProvider } from "./YearProvider";
 
 export function AppProviders({ children }: { children: ReactNode }) {
   return (
-    <AuthProvider>
-      <QueryProvider>
+    <QueryProvider>
+      <AuthProvider>
         <YearProvider>
           <ToastProvider>{children}</ToastProvider>
         </YearProvider>
-      </QueryProvider>
-    </AuthProvider>
+      </AuthProvider>
+    </QueryProvider>
   );
 }
