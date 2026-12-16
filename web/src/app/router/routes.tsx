@@ -1,6 +1,5 @@
-import { Navigate, type RouteObject } from "react-router-dom";
+import type { RouteObject } from "react-router-dom";
 
-import { useAuth } from "@/app/providers/useAuth";
 import { AdminDashboardPage } from "@/pages/admin/AdminDashboardPage";
 import { DictionariesPage } from "@/pages/dictionaries/DictionariesPage";
 import { EmployeeCreatePage } from "@/pages/employees/EmployeeCreatePage";
@@ -11,28 +10,13 @@ import { GroupsPage } from "@/pages/groups/GroupsPage";
 import { LoginPage } from "@/pages/login/LoginPage";
 import { NotFoundPage } from "@/pages/not-found/NotFoundPage";
 import { PlaceholderPage } from "@/pages/placeholder/PlaceholderPage";
-import { getHomeRouteForRole } from "@/shared/config/permissions";
 import { AppShell } from "@/widgets/app-shell";
 
-import { AuthLoadingScreen } from "./guards/AuthLoadingScreen";
 import { RequireAuth } from "./guards/RequireAuth";
 import { RequireRole } from "./guards/RequireRole";
+import { RoleHomeRedirect } from "./guards/RoleHomeRedirect";
 
 const DISABLED_SUBTITLE = "Раздел отключён: серверное API ещё не реализовано";
-
-function RoleHomeRedirect() {
-  const { user, isLoading } = useAuth();
-
-  if (isLoading) {
-    return <AuthLoadingScreen />;
-  }
-
-  if (!user) {
-    return <Navigate to="/login" replace />;
-  }
-
-  return <Navigate to={getHomeRouteForRole(user.systemRole)} replace />;
-}
 
 /** Таблица маршрутов (structure.md, раздел 6). */
 export const routes: RouteObject[] = [
