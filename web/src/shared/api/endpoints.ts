@@ -19,4 +19,8 @@ export const endpoints = {
   vacations: {
     calculate: "/vacations/calculate",
   },
+  roles: {
+    list: "/roles",
+    detail: (id: number | string) => `/roles/${id}`,
+  },
 } as const;
