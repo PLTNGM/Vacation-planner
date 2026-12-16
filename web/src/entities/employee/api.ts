@@ -1,5 +1,7 @@
 import { api } from "@/shared/api/client";
 import { endpoints } from "@/shared/api/endpoints";
+import { fetchAllPages, type AllPagesResult } from "@/shared/api/pagination";
+import { withQueryString } from "@/shared/api/query-params";
 import type {
   EmployeeCreate,
   EmployeeDetailParams,
@@ -10,40 +12,25 @@ import type {
   EmployeeUpdate,
 } from "@/shared/api/types";
 
-function buildEmployeesQueryString(params: EmployeeListParams): string {
-  const search = new URLSearchParams();
-  if (params.status !== undefined) {
-    search.set("status", params.status);
-  }
-  if (params.q !== undefined && params.q !== "") {
-    search.set("q", params.q);
-  }
-  if (params.department !== undefined && params.department !== "") {
-    search.set("department", params.department);
-  }
-  if (params.control_group_id !== undefined) {
-    search.set("control_group_id", String(params.control_group_id));
-  }
-  if (params.role_id !== undefined) {
-    search.set("role_id", String(params.role_id));
-  }
-  if (params.limit !== undefined) {
-    search.set("limit", String(params.limit));
-  }
-  if (params.offset !== undefined) {
-    search.set("offset", String(params.offset));
-  }
-  return search.toString();
-}
-
 /** Загружает пагинированный список сотрудников с фильтрацией. */
 export function listEmployees(
   params: EmployeeListParams = {},
   signal?: AbortSignal,
 ): Promise<EmployeeListResponse> {
-  const query = buildEmployeesQueryString(params);
-  const path = query ? `${endpoints.employees.list}?${query}` : endpoints.employees.list;
-  return api.get<EmployeeListResponse>(path, { signal });
+  return api.get<EmployeeListResponse>(withQueryString(endpoints.employees.list, params), {
+    signal,
+  });
+}
+
+/** Загружает все страницы списка сотрудников с фильтрацией. */
+export function listAllEmployees(
+  params: Omit<EmployeeListParams, "limit" | "offset"> = {},
+  signal?: AbortSignal,
+): Promise<AllPagesResult<EmployeeResponse>> {
+  return fetchAllPages(
+    (pagination, pageSignal) => listEmployees({ ...params, ...pagination }, pageSignal),
+    { signal },
+  );
 }
 
 /** Возвращает детальную карточку сотрудника с назначениями в контрольных группах. */
@@ -52,14 +39,10 @@ export function getEmployee(
   params: EmployeeDetailParams = {},
   signal?: AbortSignal,
 ): Promise<EmployeeDetailResponse> {
-  const search = new URLSearchParams();
-  if (params.include_archived !== undefined) {
-    search.set("include_archived", String(params.include_archived));
-  }
-  const query = search.toString();
-  const base = endpoints.employees.detail(employeeId);
-  const path = query ? `${base}?${query}` : base;
-  return api.get<EmployeeDetailResponse>(path, { signal });
+  return api.get<EmployeeDetailResponse>(
+    withQueryString(endpoints.employees.detail(employeeId), params),
+    { signal },
+  );
 }
 
 /** Создаёт нового сотрудника. */

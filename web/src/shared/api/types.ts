@@ -1,5 +1,17 @@
 import type { SystemRole } from "@/shared/config/permissions";
 
+export type PaginationParams = {
+  limit?: number;
+  offset?: number;
+};
+
+export type PaginatedResponse<T> = {
+  items: T[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
 export type Pagination = {
   page: number;
   perPage: number;

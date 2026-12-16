@@ -126,9 +126,9 @@ export function RoleFormCard({
               onClick={() => onChange({ color: item.hex })}
               style={{ backgroundColor: item.hex }}
               className={cn(
-                "flex h-11 w-11 items-center justify-center rounded-control transition-shadow",
+                "flex h-11 w-11 items-center justify-center rounded-control transition-colors",
                 selected
-                  ? "border-2 border-ink shadow-[inset_0_0_0_1px] shadow-surface"
+                  ? "border-2 border-ink ring-2 ring-inset ring-surface"
                   : "border border-line-soft hover:opacity-90",
               )}
             >

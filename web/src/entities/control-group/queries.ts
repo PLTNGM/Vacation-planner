@@ -1,9 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import type { AllPagesResult } from "@/shared/api/pagination";
 import type {
   ControlGroupCreate,
   ControlGroupDetailParams,
   ControlGroupDetailResponse,
+  ControlGroupListItemResponse,
   ControlGroupListParams,
   ControlGroupListResponse,
   ControlGroupUpdate,
@@ -14,6 +16,7 @@ import {
   archiveControlGroup,
   createControlGroup,
   getControlGroup,
+  listAllControlGroups,
   listControlGroups,
   removeGroupMember,
   setGroupMemberRoles,
@@ -25,6 +28,8 @@ export const controlGroupKeys = {
   all: ["control-groups"] as const,
   lists: () => [...controlGroupKeys.all, "list"] as const,
   list: (params: ControlGroupListParams) => [...controlGroupKeys.lists(), params] as const,
+  allList: (params: Omit<ControlGroupListParams, "limit" | "offset">) =>
+    [...controlGroupKeys.lists(), "all", params] as const,
   details: () => [...controlGroupKeys.all, "detail"] as const,
   detail: (id: number, params: ControlGroupDetailParams = {}) =>
     [...controlGroupKeys.details(), id, params] as const,
@@ -38,6 +43,18 @@ export function useControlGroupsQuery(
   return useQuery<ControlGroupListResponse>({
     queryKey: controlGroupKeys.list(params),
     queryFn: ({ signal }) => listControlGroups(params, signal),
+    enabled: options?.enabled ?? true,
+  });
+}
+
+/** Запрос всех страниц контрольных групп (с авто-пагинацией по 200). */
+export function useAllControlGroupsQuery(
+  params: Omit<ControlGroupListParams, "limit" | "offset"> = {},
+  options?: { enabled?: boolean },
+) {
+  return useQuery<AllPagesResult<ControlGroupListItemResponse>>({
+    queryKey: controlGroupKeys.allList(params),
+    queryFn: ({ signal }) => listAllControlGroups(params, signal),
     enabled: options?.enabled ?? true,
   });
 }

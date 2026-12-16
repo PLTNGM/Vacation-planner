@@ -1,11 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import type { AllPagesResult } from "@/shared/api/pagination";
 import type {
   EmployeeCreate,
   EmployeeDetailParams,
   EmployeeDetailResponse,
   EmployeeListParams,
   EmployeeListResponse,
+  EmployeeResponse,
   EmployeeUpdate,
 } from "@/shared/api/types";
 
@@ -13,6 +15,7 @@ import {
   archiveEmployee,
   createEmployee,
   getEmployee,
+  listAllEmployees,
   listEmployees,
   updateEmployee,
 } from "./api";
@@ -22,6 +25,8 @@ export const employeeKeys = {
   all: ["employees"] as const,
   lists: () => [...employeeKeys.all, "list"] as const,
   list: (params: EmployeeListParams) => [...employeeKeys.lists(), params] as const,
+  allList: (params: Omit<EmployeeListParams, "limit" | "offset">) =>
+    [...employeeKeys.lists(), "all", params] as const,
   details: () => [...employeeKeys.all, "detail"] as const,
   detail: (id: number, params: EmployeeDetailParams = {}) =>
     [...employeeKeys.details(), id, params] as const,
@@ -35,6 +40,18 @@ export function useEmployeesQuery(
   return useQuery<EmployeeListResponse>({
     queryKey: employeeKeys.list(params),
     queryFn: ({ signal }) => listEmployees(params, signal),
+    enabled: options?.enabled ?? true,
+  });
+}
+
+/** Запрос всех страниц списка сотрудников (с авто-пагинацией по 200). */
+export function useAllEmployeesQuery(
+  params: Omit<EmployeeListParams, "limit" | "offset"> = {},
+  options?: { enabled?: boolean },
+) {
+  return useQuery<AllPagesResult<EmployeeResponse>>({
+    queryKey: employeeKeys.allList(params),
+    queryFn: ({ signal }) => listAllEmployees(params, signal),
     enabled: options?.enabled ?? true,
   });
 }

@@ -2,11 +2,13 @@ export {
   archiveEmployee,
   createEmployee,
   getEmployee,
+  listAllEmployees,
   listEmployees,
   updateEmployee,
 } from "./api";
 export {
   employeeKeys,
+  useAllEmployeesQuery,
   useArchiveEmployeeMutation,
   useCreateEmployeeMutation,
   useEmployeeQuery,

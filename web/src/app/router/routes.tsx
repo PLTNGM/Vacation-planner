@@ -40,27 +40,15 @@ export const routes: RouteObject[] = [
       },
       {
         path: "campaigns",
-        element: (
-          <RequireRole role="admin">
-            <PlaceholderPage title="Кампании планирования" subtitle={DISABLED_SUBTITLE} />
-          </RequireRole>
-        ),
+        element: <PlaceholderPage title="Кампании планирования" subtitle={DISABLED_SUBTITLE} />,
       },
       {
         path: "campaigns/new",
-        element: (
-          <RequireRole role="admin">
-            <PlaceholderPage title="Новая кампания" subtitle={DISABLED_SUBTITLE} />
-          </RequireRole>
-        ),
+        element: <PlaceholderPage title="Новая кампания" subtitle={DISABLED_SUBTITLE} />,
       },
       {
         path: "campaigns/preview",
-        element: (
-          <RequireRole role="admin">
-            <PlaceholderPage title="Предпросмотр кампании" subtitle={DISABLED_SUBTITLE} />
-          </RequireRole>
-        ),
+        element: <PlaceholderPage title="Предпросмотр кампании" subtitle={DISABLED_SUBTITLE} />,
       },
       {
         path: "employees",
@@ -80,11 +68,7 @@ export const routes: RouteObject[] = [
       },
       {
         path: "employees/import",
-        element: (
-          <RequireRole role="admin">
-            <PlaceholderPage title="Импорт сотрудников" subtitle={DISABLED_SUBTITLE} />
-          </RequireRole>
-        ),
+        element: <PlaceholderPage title="Импорт сотрудников" subtitle={DISABLED_SUBTITLE} />,
       },
       {
         path: "groups",

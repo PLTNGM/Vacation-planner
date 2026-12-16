@@ -1,9 +1,12 @@
 import { api } from "@/shared/api/client";
 import { endpoints } from "@/shared/api/endpoints";
+import { fetchAllPages, type AllPagesResult } from "@/shared/api/pagination";
+import { withQueryString } from "@/shared/api/query-params";
 import type {
   ControlGroupCreate,
   ControlGroupDetailParams,
   ControlGroupDetailResponse,
+  ControlGroupListItemResponse,
   ControlGroupListParams,
   ControlGroupListResponse,
   ControlGroupMemberResponse,
@@ -12,31 +15,25 @@ import type {
   MemberRolesUpdate,
 } from "@/shared/api/types";
 
-function buildControlGroupsQueryString(params: ControlGroupListParams): string {
-  const search = new URLSearchParams();
-  if (params.status !== undefined) {
-    search.set("status", params.status);
-  }
-  if (params.q !== undefined && params.q !== "") {
-    search.set("q", params.q);
-  }
-  if (params.limit !== undefined) {
-    search.set("limit", String(params.limit));
-  }
-  if (params.offset !== undefined) {
-    search.set("offset", String(params.offset));
-  }
-  return search.toString();
-}
-
 /** Возвращает пагинированный список контрольных групп с фильтрацией по статусу и поиску. */
 export function listControlGroups(
   params: ControlGroupListParams = {},
   signal?: AbortSignal,
 ): Promise<ControlGroupListResponse> {
-  const query = buildControlGroupsQueryString(params);
-  const path = query ? `${endpoints.controlGroups.list}?${query}` : endpoints.controlGroups.list;
-  return api.get<ControlGroupListResponse>(path, { signal });
+  return api.get<ControlGroupListResponse>(withQueryString(endpoints.controlGroups.list, params), {
+    signal,
+  });
+}
+
+/** Загружает все страницы контрольных групп с фильтрацией по статусу и поиску. */
+export function listAllControlGroups(
+  params: Omit<ControlGroupListParams, "limit" | "offset"> = {},
+  signal?: AbortSignal,
+): Promise<AllPagesResult<ControlGroupListItemResponse>> {
+  return fetchAllPages(
+    (pagination, pageSignal) => listControlGroups({ ...params, ...pagination }, pageSignal),
+    { signal },
+  );
 }
 
 /** Возвращает детальную карточку контрольной группы с участниками и ролевой сводкой. */
@@ -45,14 +42,10 @@ export function getControlGroup(
   params: ControlGroupDetailParams = {},
   signal?: AbortSignal,
 ): Promise<ControlGroupDetailResponse> {
-  const search = new URLSearchParams();
-  if (params.include_archived !== undefined) {
-    search.set("include_archived", String(params.include_archived));
-  }
-  const query = search.toString();
-  const base = endpoints.controlGroups.detail(groupId);
-  const path = query ? `${base}?${query}` : base;
-  return api.get<ControlGroupDetailResponse>(path, { signal });
+  return api.get<ControlGroupDetailResponse>(
+    withQueryString(endpoints.controlGroups.detail(groupId), params),
+    { signal },
+  );
 }
 
 /** Создаёт новую контрольную группу. */

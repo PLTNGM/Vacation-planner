@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
+import { useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import {
   clearAuthTokens,
@@ -30,17 +31,19 @@ function mapAccountToAuthUser(account: AccountResponse): AuthUser {
 
 /** Провайдер JWT-аутентификации: восстанавливает сессию по refresh_token и синхронизирует 401. */
 export function AuthProvider({ children }: { children: ReactNode }) {
+  const queryClient = useContext(QueryClientContext);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(() => Boolean(getRefreshToken()));
 
   useEffect(() => {
     setUnauthorizedHandler(() => {
+      queryClient?.clear();
       setUser(null);
     });
     return () => {
       setUnauthorizedHandler(null);
     };
-  }, []);
+  }, [queryClient]);
 
   useEffect(() => {
     const refreshToken = getRefreshToken();
@@ -61,6 +64,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch {
         if (!active) return;
         clearAuthTokens();
+        queryClient?.clear();
         setUser(null);
       } finally {
         if (active) {
@@ -74,29 +78,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [queryClient]);
 
-  const signIn = useCallback(async (email: string, password: string, rememberMe: boolean) => {
-    const response = await api.post<AuthTokenResponse>(endpoints.auth.login, {
-      email,
-      password,
-    } satisfies AuthLoginRequest);
+  const signIn = useCallback(
+    async (email: string, password: string, rememberMe: boolean) => {
+      const response = await api.post<AuthTokenResponse>(endpoints.auth.login, {
+        email,
+        password,
+      } satisfies AuthLoginRequest);
 
-    setAuthTokens({
-      accessToken: response.access_token,
-      refreshToken: response.refresh_token,
-      rememberMe,
-    });
+      queryClient?.clear();
+      setAuthTokens({
+        accessToken: response.access_token,
+        refreshToken: response.refresh_token,
+        rememberMe,
+      });
 
-    const nextUser = mapAccountToAuthUser(response.account);
-    setUser(nextUser);
-    setIsLoading(false);
-    return nextUser;
-  }, []);
+      const nextUser = mapAccountToAuthUser(response.account);
+      setUser(nextUser);
+      setIsLoading(false);
+      return nextUser;
+    },
+    [queryClient],
+  );
 
   const signOut = useCallback(async () => {
     const refreshToken = getRefreshToken();
     clearAuthTokens();
+    queryClient?.clear();
     setUser(null);
 
     if (refreshToken) {
@@ -108,7 +117,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // Локальный выход должен завершаться успешно даже при недоступности сервера.
       }
     }
-  }, []);
+  }, [queryClient]);
 
   const value = useMemo<AuthContextValue>(
     () => ({ user, isLoading, signIn, signOut }),

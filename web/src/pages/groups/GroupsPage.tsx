@@ -6,18 +6,20 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/app/providers/useAuth";
 import { useToast } from "@/app/providers/useToast";
 import {
+  useAllControlGroupsQuery,
   useArchiveControlGroupMutation,
-  useControlGroupsQuery,
   useCreateControlGroupMutation,
   useUpdateControlGroupMutation,
 } from "@/entities/control-group";
-import { isApiError } from "@/shared/api/errors";
+import { applyFormApiError, isApiError } from "@/shared/api/errors";
 import type { ControlGroupListItemResponse, EntityStatusFilter } from "@/shared/api/types";
 import { cn } from "@/shared/lib/cn";
 import { pluralize } from "@/shared/lib/format";
+import { useDebouncedValue } from "@/shared/lib/useDebouncedValue";
 import {
   Button,
   Card,
+  ConfirmModal,
   EmptyState,
   Input,
   Modal,
@@ -56,13 +58,14 @@ export function GroupsPage() {
   const [nameError, setNameError] = useState<string>();
   const [descriptionError, setDescriptionError] = useState<string>();
   const [formError, setFormError] = useState<string>();
+  const [groupToArchive, setGroupToArchive] = useState<ControlGroupListItemResponse | null>(null);
 
-  const normalizedQuery = query.trim();
+  const debouncedQuery = useDebouncedValue(query, 300);
+  const normalizedQuery = debouncedQuery.trim();
 
-  const groupsQuery = useControlGroupsQuery({
+  const groupsQuery = useAllControlGroupsQuery({
     status: statusFilter,
     q: normalizedQuery || undefined,
-    limit: 200,
   });
 
   const createGroupMutation = useCreateControlGroupMutation();
@@ -140,43 +143,49 @@ export function GroupsPage() {
       });
       navigate(`/admin/groups/${created.id}`);
     } catch (error) {
-      if (isApiError(error)) {
-        if (error.isValidation) {
-          const serverFields = error.fieldErrors();
+      applyFormApiError(error, {
+        fallbackMessage: "Не удалось создать контрольную группу",
+        onFieldErrors: (serverFields) => {
           setNameError(serverFields.name);
           setDescriptionError(serverFields.description);
-          if (!serverFields.name && !serverFields.description) {
-            setFormError(error.message);
-          }
-          return;
-        }
-        setFormError(error.message);
-        return;
-      }
-      setFormError("Не удалось создать контрольную группу");
+          return Boolean(serverFields.name || serverFields.description);
+        },
+        onFormError: setFormError,
+      });
     }
   };
 
-  const handleToggleArchive = async (group: ControlGroupListItemResponse) => {
+  const handleConfirmArchive = async () => {
+    if (!groupToArchive) return;
+    const target = groupToArchive;
     try {
-      if (group.is_active) {
-        await archiveGroupMutation.mutateAsync(group.id);
-        notify({
-          title: "Группа перенесена в архив",
-          description: group.name,
-          tone: "success",
-        });
-      } else {
-        await updateGroupMutation.mutateAsync({
-          groupId: group.id,
-          payload: { is_active: true },
-        });
-        notify({
-          title: "Группа восстановлена",
-          description: group.name,
-          tone: "success",
-        });
-      }
+      await archiveGroupMutation.mutateAsync(target.id);
+      setGroupToArchive(null);
+      notify({
+        title: "Группа перенесена в архив",
+        description: target.name,
+        tone: "success",
+      });
+    } catch (error) {
+      notify({
+        title: "Не удалось изменить статус группы",
+        description: isApiError(error) ? error.message : "Попробуйте повторить позже",
+        tone: "error",
+      });
+    }
+  };
+
+  const handleRestore = async (group: ControlGroupListItemResponse) => {
+    try {
+      await updateGroupMutation.mutateAsync({
+        groupId: group.id,
+        payload: { is_active: true },
+      });
+      notify({
+        title: "Группа восстановлена",
+        description: group.name,
+        tone: "success",
+      });
     } catch (error) {
       notify({
         title: "Не удалось изменить статус группы",
@@ -348,7 +357,11 @@ export function GroupsPage() {
                                   : "Восстановить из архива",
                                 tone: group.is_active ? "danger" : "default",
                                 onClick: () => {
-                                  void handleToggleArchive(group);
+                                  if (group.is_active) {
+                                    setGroupToArchive(group);
+                                  } else {
+                                    void handleRestore(group);
+                                  }
                                 },
                               },
                             ]}
@@ -458,6 +471,20 @@ export function GroupsPage() {
           />
         </div>
       </Modal>
+
+      <ConfirmModal
+        open={groupToArchive !== null}
+        title="Архивировать группу?"
+        description={
+          groupToArchive
+            ? `Контрольная группа «${groupToArchive.name}» будет перенесена в архив и скрыта из активного планирования.`
+            : undefined
+        }
+        confirmLabel="Архивировать"
+        isLoading={archiveGroupMutation.isPending}
+        onConfirm={handleConfirmArchive}
+        onCancel={() => setGroupToArchive(null)}
+      />
     </div>
   );
 }

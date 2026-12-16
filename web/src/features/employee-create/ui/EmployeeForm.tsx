@@ -18,6 +18,9 @@ type EmployeeFormProps = {
   roles: SelectOption[];
   departments: string[];
   disabled?: boolean;
+  profileDisabled?: boolean;
+  pastDaysDisabled?: boolean;
+  membershipsDisabled?: boolean;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 };
 
@@ -35,6 +38,9 @@ export function EmployeeForm({
   roles,
   departments,
   disabled = false,
+  profileDisabled = disabled,
+  pastDaysDisabled = disabled,
+  membershipsDisabled = disabled,
   onSubmit,
 }: EmployeeFormProps) {
   const departmentsListId = useId();
@@ -63,7 +69,7 @@ export function EmployeeForm({
                 required
                 autoComplete="family-name"
                 placeholder="Иванов"
-                disabled={disabled}
+                disabled={profileDisabled}
                 error={errors.last_name?.message}
                 {...register("last_name")}
               />
@@ -74,7 +80,7 @@ export function EmployeeForm({
                 required
                 autoComplete="given-name"
                 placeholder="Алексей"
-                disabled={disabled}
+                disabled={profileDisabled}
                 error={errors.first_name?.message}
                 {...register("first_name")}
               />
@@ -84,7 +90,7 @@ export function EmployeeForm({
                 labelClassName={LABEL}
                 autoComplete="additional-name"
                 placeholder="Сергеевич"
-                disabled={disabled}
+                disabled={profileDisabled}
                 error={errors.middle_name?.message}
                 {...register("middle_name")}
               />
@@ -96,7 +102,7 @@ export function EmployeeForm({
                 labelClassName={LABEL}
                 inputMode="numeric"
                 placeholder="000000"
-                disabled={disabled}
+                disabled={profileDisabled}
                 error={errors.tab_number?.message}
                 {...register("tab_number")}
               />
@@ -106,7 +112,7 @@ export function EmployeeForm({
                 labelClassName={LABEL}
                 list={departmentsListId}
                 placeholder="Например, Разработка"
-                disabled={disabled}
+                disabled={profileDisabled}
                 error={errors.department?.message}
                 {...register("department")}
               />
@@ -115,7 +121,7 @@ export function EmployeeForm({
                 label="Должность"
                 labelClassName={LABEL}
                 placeholder="Например, ведущий аналитик"
-                disabled={disabled}
+                disabled={profileDisabled}
                 error={errors.position?.message}
                 {...register("position")}
               />
@@ -127,7 +133,7 @@ export function EmployeeForm({
                 type="email"
                 autoComplete="email"
                 placeholder="name@company.ru"
-                disabled={disabled}
+                disabled={profileDisabled}
                 icon={<Mail aria-hidden size={14} strokeWidth={1.5} />}
                 error={errors.email?.message}
                 {...register("email")}
@@ -154,7 +160,7 @@ export function EmployeeForm({
               inputMode="numeric"
               maxLength={3}
               placeholder="28"
-              disabled={disabled}
+              disabled={profileDisabled}
               error={errors.mainDays?.message}
               {...register("mainDays")}
               onChange={(event) => {
@@ -167,7 +173,7 @@ export function EmployeeForm({
             <Select
               label="Дополнительный, дней"
               labelClassName={LABEL}
-              disabled={disabled}
+              disabled={profileDisabled}
               error={errors.extraDays?.message}
               {...register("extraDays")}
             >
@@ -184,7 +190,7 @@ export function EmployeeForm({
               inputMode="numeric"
               maxLength={2}
               placeholder="0"
-              disabled={disabled}
+              disabled={profileDisabled}
               error={errors.nrdDays?.message}
               {...register("nrdDays")}
               onChange={(event) => {
@@ -200,7 +206,7 @@ export function EmployeeForm({
               inputMode="numeric"
               maxLength={4}
               placeholder="0"
-              disabled={disabled}
+              disabled={pastDaysDisabled}
               error={errors.pastDays?.message}
               {...register("pastDays")}
               onChange={(event) => {
@@ -220,7 +226,7 @@ export function EmployeeForm({
           memberships={employee.memberships}
           draft={employee.membershipDraft}
           canAdd={employee.canAddMembership}
-          disabled={disabled}
+          disabled={membershipsDisabled}
           onDraftChange={employee.setMembershipDraft}
           onAdd={employee.addMembership}
           onRemove={employee.removeMembership}

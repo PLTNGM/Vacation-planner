@@ -604,16 +604,17 @@ describe("EmployeeCreatePage", () => {
             jsonResponse({ detail: "Недостаточно прав или конфликт баланса" }, 409),
           );
         }
+        const payload = body as { days_delta: number; comment: string };
         return Promise.resolve(
           jsonResponse(
             {
               id: 2,
               employee_id: 99,
               entry_type: "manual_adjustment",
-              days_delta: 5,
+              days_delta: payload.days_delta,
               accrual_year: null,
               vacation_request_id: null,
-              comment: "Перенесённый остаток при создании сотрудника",
+              comment: payload.comment,
               created_by_employee_id: 10,
               created_by_employee_full_name: "Администратор Тестов",
               created_at: "2026-01-05T00:00:00Z",
@@ -666,6 +667,19 @@ describe("EmployeeCreatePage", () => {
     expect(alert).toHaveTextContent("Корректировка остатка прошлых лет");
     expect(alert).toHaveTextContent("Недостаточно прав или конфликт баланса");
 
+    // Профильные поля уже созданного сотрудника заблокированы,
+    // но незавершённые вторичные шаги (pastDays, контрольные группы, учётная запись) остаются редактируемыми
+    expect(screen.getByLabelText(/Фамилия/i)).toBeDisabled();
+    expect(screen.getByLabelText(/Рабочий e-mail/i)).toBeDisabled();
+    expect(screen.getByLabelText(/Основной, дней/i)).toBeDisabled();
+    expect(screen.getByLabelText(/Остаток прошлых лет/i)).not.toBeDisabled();
+    expect(screen.getByLabelText(/Контрольная группа/i)).not.toBeDisabled();
+    expect(screen.getByRole("switch", { name: "Создать учётную запись" })).not.toBeDisabled();
+
+    // Администратор корректирует остаток прошлых лет с 5 на 3 перед повтором
+    await userEvent.clear(pastInput);
+    await userEvent.type(pastInput, "3");
+
     // Повтор оставшихся шагов
     const retryButtons = screen.getAllByRole("button", { name: "Повторить оставшиеся шаги" });
     await userEvent.click(retryButtons[0]);
@@ -674,7 +688,8 @@ describe("EmployeeCreatePage", () => {
       expect(screen.getByText("Список сотрудников")).toBeInTheDocument();
     });
 
-    // POST /employees и accruals были вызваны ровно 1 раз (не дублировались при retry!)
+    // POST /employees и accruals были вызваны ровно 1 раз (не дублировались при retry!),
+    // а повторная корректировка ушла с исправленным значением days_delta: 3
     expect(requests.map((r) => `${r.method} ${r.path}`)).toEqual([
       "POST /api/v1/employees",
       "POST /api/v1/employees/99/vacation-balance/accruals",
@@ -682,5 +697,9 @@ describe("EmployeeCreatePage", () => {
       "POST /api/v1/employees/99/vacation-balance/adjustments",
       "PUT /api/v1/control-groups/20/members/99/roles",
     ]);
+    expect(requests[3]?.body).toEqual({
+      days_delta: 3,
+      comment: "Перенесённый остаток при создании сотрудника",
+    });
   });
 });

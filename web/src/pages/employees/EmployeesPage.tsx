@@ -1,27 +1,28 @@
 import { Plus, Users } from "lucide-react";
-import { useCallback, useId, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { useAuth } from "@/app/providers/useAuth";
 import { useToast } from "@/app/providers/useToast";
-import { useAccountsQuery } from "@/entities/account";
+import { useAllAccountsQuery } from "@/entities/account";
 import {
+  useAllEmployeesQuery,
   useArchiveEmployeeMutation,
-  useEmployeesQuery,
   useUpdateEmployeeMutation,
 } from "@/entities/employee";
+import { EmployeeEditModal } from "@/features/employees";
 import { isApiError } from "@/shared/api/errors";
 import type { AccountResponse, EmployeeResponse, EntityStatusFilter } from "@/shared/api/types";
 import { roleLabels } from "@/shared/config/permissions";
 import { cn } from "@/shared/lib/cn";
 import { pluralize } from "@/shared/lib/format";
+import { useDebouncedValue } from "@/shared/lib/useDebouncedValue";
 import {
   Button,
   buttonClassName,
   Card,
+  ConfirmModal,
   EmptyState,
-  Input,
-  Modal,
   RowActionsMenu,
   SearchInput,
   Select,
@@ -34,32 +35,6 @@ const ADMIN_GRID =
   "col-span-full grid grid-cols-[minmax(180px,1.4fr)_100px_minmax(120px,1fr)_minmax(120px,1fr)_88px_150px_110px_44px] items-center gap-x-4";
 const READONLY_GRID =
   "col-span-full grid grid-cols-[minmax(180px,1.4fr)_100px_minmax(120px,1fr)_minmax(120px,1fr)_88px_110px] items-center gap-x-4";
-
-type EditFormState = {
-  last_name: string;
-  first_name: string;
-  middle_name: string;
-  email: string;
-  tab_number: string;
-  department: string;
-  position: string;
-  annual_vacation_days: string;
-};
-
-type EditFieldErrors = Partial<Record<keyof EditFormState, string>>;
-
-function toEditFormState(employee: EmployeeResponse): EditFormState {
-  return {
-    last_name: employee.last_name,
-    first_name: employee.first_name,
-    middle_name: employee.middle_name ?? "",
-    email: employee.email,
-    tab_number: employee.tab_number ?? "",
-    department: employee.department ?? "",
-    position: employee.position ?? "",
-    annual_vacation_days: String(employee.annual_vacation_days),
-  };
-}
 
 function formatAccountStatus(account: AccountResponse | undefined): {
   label: string;
@@ -83,34 +58,21 @@ export function EmployeesPage() {
   const { user } = useAuth();
   const { notify } = useToast();
   const isAdmin = user?.systemRole === "admin";
-  const editDepartmentsListId = useId();
 
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<EntityStatusFilter>("all");
-
   const [editingEmployee, setEditingEmployee] = useState<EmployeeResponse | null>(null);
-  const [editValues, setEditValues] = useState<EditFormState>({
-    last_name: "",
-    first_name: "",
-    middle_name: "",
-    email: "",
-    tab_number: "",
-    department: "",
-    position: "",
-    annual_vacation_days: "28",
-  });
-  const [fieldErrors, setFieldErrors] = useState<EditFieldErrors>({});
-  const [formError, setFormError] = useState<string>();
+  const [employeeToArchive, setEmployeeToArchive] = useState<EmployeeResponse | null>(null);
 
-  const normalizedQuery = query.trim();
+  const debouncedQuery = useDebouncedValue(query, 300);
+  const normalizedQuery = debouncedQuery.trim();
 
-  const employeesQuery = useEmployeesQuery({
+  const employeesQuery = useAllEmployeesQuery({
     status: statusFilter,
     q: normalizedQuery || undefined,
-    limit: 200,
   });
 
-  const accountsQuery = useAccountsQuery({ limit: 200 }, { enabled: isAdmin });
+  const accountsQuery = useAllAccountsQuery({}, { enabled: isAdmin });
   const updateEmployeeMutation = useUpdateEmployeeMutation();
   const archiveEmployeeMutation = useArchiveEmployeeMutation();
 
@@ -151,132 +113,41 @@ export function EmployeesPage() {
     [employees, accountByEmployeeId],
   );
 
-  const openEditModal = (employee: EmployeeResponse) => {
-    setEditingEmployee(employee);
-    setEditValues(toEditFormState(employee));
-    setFieldErrors({});
-    setFormError(undefined);
-  };
-
   const closeEditModal = useCallback(() => {
     setEditingEmployee(null);
   }, []);
 
-  const updateEditField = (field: keyof EditFormState, value: string) => {
-    setEditValues((prev) => ({ ...prev, [field]: value }));
-    setFieldErrors((prev) => ({ ...prev, [field]: undefined }));
-    setFormError(undefined);
-  };
-
-  const submitEdit = async () => {
-    if (!editingEmployee) return;
-
-    const nextErrors: EditFieldErrors = {};
-    const lastName = editValues.last_name.trim();
-    const firstName = editValues.first_name.trim();
-    const middleName = editValues.middle_name.trim();
-    const email = editValues.email.trim();
-    const tabNumber = editValues.tab_number.trim();
-    const department = editValues.department.trim();
-    const position = editValues.position.trim();
-    const rawDays = editValues.annual_vacation_days.trim();
-    const annualDays = Number(rawDays);
-
-    if (!lastName) {
-      nextErrors.last_name = "Укажите фамилию";
-    }
-    if (!firstName) {
-      nextErrors.first_name = "Укажите имя";
-    }
-    if (!email) {
-      nextErrors.email = "Укажите рабочий e-mail";
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      nextErrors.email = "Неверный формат e-mail";
-    }
-    if (
-      rawDays === "" ||
-      !Number.isInteger(annualDays) ||
-      annualDays < 0 ||
-      annualDays > 366
-    ) {
-      nextErrors.annual_vacation_days = "Укажите целое число от 0 до 366";
-    }
-
-    if (Object.keys(nextErrors).length > 0) {
-      setFieldErrors(nextErrors);
-      return;
-    }
-
-    setFieldErrors({});
-    setFormError(undefined);
-
+  const handleConfirmArchive = async () => {
+    if (!employeeToArchive) return;
+    const target = employeeToArchive;
     try {
-      const updated = await updateEmployeeMutation.mutateAsync({
-        employeeId: editingEmployee.id,
-        payload: {
-          last_name: lastName,
-          first_name: firstName,
-          middle_name: middleName || null,
-          email,
-          tab_number: tabNumber || null,
-          department: department || null,
-          position: position || null,
-          annual_vacation_days: annualDays,
-        },
-      });
-      setEditingEmployee(null);
+      await archiveEmployeeMutation.mutateAsync(target.id);
+      setEmployeeToArchive(null);
       notify({
-        title: "Данные сотрудника обновлены",
-        description: updated.full_name,
+        title: "Сотрудник перенесён в архив",
+        description: target.full_name,
         tone: "success",
       });
     } catch (error) {
-      if (isApiError(error)) {
-        if (error.isValidation) {
-          const serverFields = error.fieldErrors();
-          const mapped: EditFieldErrors = {
-            last_name: serverFields.last_name,
-            first_name: serverFields.first_name,
-            middle_name: serverFields.middle_name,
-            email: serverFields.email,
-            tab_number: serverFields.tab_number,
-            department: serverFields.department,
-            position: serverFields.position,
-            annual_vacation_days: serverFields.annual_vacation_days,
-          };
-          setFieldErrors(mapped);
-          if (!Object.values(mapped).some(Boolean)) {
-            setFormError(error.message);
-          }
-          return;
-        }
-        setFormError(error.message);
-        return;
-      }
-      setFormError("Не удалось сохранить изменения");
+      notify({
+        title: "Не удалось изменить статус сотрудника",
+        description: isApiError(error) ? error.message : "Попробуйте повторить позже",
+        tone: "error",
+      });
     }
   };
 
-  const handleToggleArchive = async (employee: EmployeeResponse) => {
+  const handleRestore = async (employee: EmployeeResponse) => {
     try {
-      if (employee.is_active) {
-        await archiveEmployeeMutation.mutateAsync(employee.id);
-        notify({
-          title: "Сотрудник перенесён в архив",
-          description: employee.full_name,
-          tone: "success",
-        });
-      } else {
-        await updateEmployeeMutation.mutateAsync({
-          employeeId: employee.id,
-          payload: { is_active: true },
-        });
-        notify({
-          title: "Сотрудник восстановлен",
-          description: employee.full_name,
-          tone: "success",
-        });
-      }
+      await updateEmployeeMutation.mutateAsync({
+        employeeId: employee.id,
+        payload: { is_active: true },
+      });
+      notify({
+        title: "Сотрудник восстановлен",
+        description: employee.full_name,
+        tone: "success",
+      });
     } catch (error) {
       notify({
         title: "Не удалось изменить статус сотрудника",
@@ -291,7 +162,6 @@ export function EmployeesPage() {
     ? employeesQuery.error.message
     : undefined;
   const employeesWord = pluralize(totalEmployees, ["сотрудник", "сотрудника", "сотрудников"]);
-  const isSaving = updateEmployeeMutation.isPending;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
@@ -485,7 +355,7 @@ export function EmployeesPage() {
                               items={[
                                 {
                                   label: "Редактировать сотрудника",
-                                  onClick: () => openEditModal(employee),
+                                  onClick: () => setEditingEmployee(employee),
                                 },
                                 {
                                   label: employee.is_active
@@ -493,7 +363,11 @@ export function EmployeesPage() {
                                     : "Восстановить из архива",
                                   tone: employee.is_active ? "danger" : "default",
                                   onClick: () => {
-                                    void handleToggleArchive(employee);
+                                    if (employee.is_active) {
+                                      setEmployeeToArchive(employee);
+                                    } else {
+                                      void handleRestore(employee);
+                                    }
                                   },
                                 },
                               ]}
@@ -533,110 +407,28 @@ export function EmployeesPage() {
         </div>
       </Card>
 
-      <Modal
-        open={editingEmployee !== null}
-        title="Редактирование сотрудника"
-        description={editingEmployee?.full_name}
-        onClose={closeEditModal}
-        footer={
-          <>
-            <Button variant="secondary" onClick={closeEditModal} disabled={isSaving}>
-              Отмена
-            </Button>
-            <Button
-              onClick={() => {
-                void submitEdit();
-              }}
-              disabled={isSaving}
-            >
-              {isSaving ? "Сохранение..." : "Сохранить"}
-            </Button>
-          </>
+      {editingEmployee ? (
+        <EmployeeEditModal
+          key={editingEmployee.id}
+          employee={editingEmployee}
+          departments={uniqueDepartments}
+          onClose={closeEditModal}
+        />
+      ) : null}
+
+      <ConfirmModal
+        open={employeeToArchive !== null}
+        title="Архивировать сотрудника?"
+        description={
+          employeeToArchive
+            ? `Сотрудник ${employeeToArchive.full_name} будет перенесён в архив и скрыт из активных списков.`
+            : undefined
         }
-      >
-        <div className="flex flex-col gap-3.5 pb-2">
-          {formError ? (
-            <p
-              role="alert"
-              className="rounded-control border border-danger/30 bg-danger/5 px-3 py-2 text-caption text-danger"
-            >
-              {formError}
-            </p>
-          ) : null}
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Input
-              label="Фамилия"
-              required
-              value={editValues.last_name}
-              error={fieldErrors.last_name}
-              onChange={(event) => updateEditField("last_name", event.target.value)}
-            />
-            <Input
-              label="Имя"
-              required
-              value={editValues.first_name}
-              error={fieldErrors.first_name}
-              onChange={(event) => updateEditField("first_name", event.target.value)}
-            />
-          </div>
-
-          <Input
-            label="Отчество"
-            value={editValues.middle_name}
-            error={fieldErrors.middle_name}
-            onChange={(event) => updateEditField("middle_name", event.target.value)}
-          />
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Input
-              label="Рабочий e-mail"
-              required
-              type="email"
-              value={editValues.email}
-              error={fieldErrors.email}
-              onChange={(event) => updateEditField("email", event.target.value)}
-            />
-            <Input
-              label="Табельный номер"
-              value={editValues.tab_number}
-              error={fieldErrors.tab_number}
-              onChange={(event) => updateEditField("tab_number", event.target.value)}
-            />
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Input
-              label="Подразделение"
-              list={editDepartmentsListId}
-              value={editValues.department}
-              error={fieldErrors.department}
-              onChange={(event) => updateEditField("department", event.target.value)}
-            />
-            <Input
-              label="Должность"
-              value={editValues.position}
-              error={fieldErrors.position}
-              onChange={(event) => updateEditField("position", event.target.value)}
-            />
-          </div>
-
-          <datalist id={editDepartmentsListId}>
-            {uniqueDepartments.map((department) => (
-              <option key={department} value={department} />
-            ))}
-          </datalist>
-
-          <Input
-            label="Ежегодный отпуск, дней"
-            required
-            inputMode="numeric"
-            value={editValues.annual_vacation_days}
-            error={fieldErrors.annual_vacation_days}
-            onChange={(event) => updateEditField("annual_vacation_days", event.target.value)}
-          />
-        </div>
-      </Modal>
+        confirmLabel="Архивировать"
+        isLoading={archiveEmployeeMutation.isPending}
+        onConfirm={handleConfirmArchive}
+        onCancel={() => setEmployeeToArchive(null)}
+      />
     </div>
   );
 }

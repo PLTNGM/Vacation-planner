@@ -338,8 +338,12 @@ describe("GroupPage", () => {
     });
     expect(screen.getByText("Обновлённое описание")).toBeInTheDocument();
 
-    // Архивация (DELETE)
+    // Архивация (DELETE) с подтверждением в модалке
     await userEvent.click(screen.getByRole("button", { name: "Архивировать" }));
+    const archiveDialog = screen.getByRole("dialog");
+    expect(within(archiveDialog).getByText(/Архивировать группу/)).toBeInTheDocument();
+    await userEvent.click(within(archiveDialog).getByRole("button", { name: "Архивировать" }));
+
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Вернуть из архива" })).toBeInTheDocument();
     });
@@ -458,7 +462,7 @@ describe("GroupPage", () => {
       expect.objectContaining({
         method: "GET",
         path: "/api/v1/employees",
-        query: "?status=active&limit=200",
+        query: "?status=active&limit=200&offset=0",
       }),
     );
 
@@ -513,9 +517,13 @@ describe("GroupPage", () => {
       });
     });
 
-    // 3. Удаление участника
+    // 3. Удаление участника с подтверждением в модалке
     await userEvent.click(screen.getByRole("button", { name: "Действия: Соколов Дмитрий" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Убрать из группы" }));
+
+    const removeDialog = screen.getByRole("dialog");
+    expect(within(removeDialog).getByText(/Убрать участника из группы/)).toBeInTheDocument();
+    await userEvent.click(within(removeDialog).getByRole("button", { name: "Убрать" }));
 
     await waitFor(() => {
       expect(within(membersSection).queryByText("Соколов Дмитрий")).not.toBeInTheDocument();

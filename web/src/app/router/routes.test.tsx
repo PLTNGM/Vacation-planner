@@ -159,22 +159,23 @@ describe("RBAC-маршрутизация и домашние редиректы
     });
   });
 
-  it("показывает заглушку для отключённых разделов только admin и скрывает кнопку импорта в EmployeesPage", async () => {
-    const campaignsView = renderRoutes("/admin/campaigns", makeUser("admin"));
-    await waitFor(() => {
-      expect(
-        screen.getByText("Раздел отключён: серверное API ещё не реализовано"),
-      ).toBeInTheDocument();
-    });
-    campaignsView.unmount();
-
-    const importView = renderRoutes("/admin/employees/import", makeUser("admin"));
-    await waitFor(() => {
-      expect(
-        screen.getByText("Раздел отключён: серверное API ещё не реализовано"),
-      ).toBeInTheDocument();
-    });
-    importView.unmount();
+  it("показывает заглушку для отключённых разделов любому авторизованному пользователю и скрывает кнопку импорта в EmployeesPage", async () => {
+    for (const role of ["admin", "manager", "employee"] as const) {
+      for (const path of [
+        "/admin/campaigns",
+        "/admin/campaigns/new",
+        "/admin/campaigns/preview",
+        "/admin/employees/import",
+      ]) {
+        const view = renderRoutes(path, makeUser(role));
+        await waitFor(() => {
+          expect(
+            screen.getByText("Раздел отключён: серверное API ещё не реализовано"),
+          ).toBeInTheDocument();
+        });
+        view.unmount();
+      }
+    }
 
     renderRoutes("/admin/employees", makeUser("admin"));
     await waitFor(() => {

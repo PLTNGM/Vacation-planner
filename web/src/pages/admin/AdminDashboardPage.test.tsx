@@ -509,4 +509,74 @@ describe("AdminDashboardPage", () => {
       expect(screen.getByText("Отчёты и выгрузка")).toBeInTheDocument();
     });
   });
+
+  it("догружает все страницы при total > 200 и согласованно считает «Без заявок»", async () => {
+    const manyEmployees = Array.from({ length: 205 }, (_, idx) => ({
+      id: idx + 1,
+      last_name: `Сотрудник${idx + 1}`,
+      first_name: "Тест",
+      middle_name: null,
+      full_name: `Сотрудник${idx + 1} Тест`,
+      email: `emp${idx + 1}@company.ru`,
+      tab_number: null,
+      department: "ИТ",
+      position: "Инженер",
+      annual_vacation_days: 28,
+      is_active: true,
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    }));
+
+    fetchMock.mockImplementation((input) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/v1/employees") {
+        const offset = Number(url.searchParams.get("offset") ?? "0");
+        const limit = Number(url.searchParams.get("limit") ?? "200");
+        return Promise.resolve(
+          jsonResponse({
+            items: manyEmployees.slice(offset, offset + limit),
+            total: manyEmployees.length,
+            limit,
+            offset,
+          }),
+        );
+      }
+      if (url.pathname === "/api/v1/control-groups") {
+        return Promise.resolve(
+          jsonResponse({ items: sampleGroups, total: 2, limit: 200, offset: 0 }),
+        );
+      }
+      if (url.pathname === "/api/v1/vacation-requests") {
+        return Promise.resolve(
+          jsonResponse({
+            items: [
+              {
+                ...requests2026[0],
+                employee_id: 205,
+                employee_full_name: "Сотрудник205 Тест",
+                status: "approved",
+              },
+            ],
+            total: 1,
+            limit: 200,
+            offset: 0,
+          }),
+        );
+      }
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    });
+
+    renderDashboard(2026);
+
+    const kpiSection = screen.getByRole("region", { name: "Сводные показатели" });
+    await waitFor(() => {
+      const approvedTile = within(kpiSection).getByText("Согласовано").closest("div");
+      expect(approvedTile).toHaveTextContent("1");
+    });
+
+    const activeTile = within(kpiSection).getByText("Активные сотрудники").closest("div");
+    expect(activeTile).toHaveTextContent("205");
+    const withoutTile = within(kpiSection).getByText("Без заявок").closest("div");
+    expect(withoutTile).toHaveTextContent("204");
+  });
 });

@@ -161,9 +161,9 @@ describe("GroupsPage", () => {
 
     await userEvent.type(screen.getByPlaceholderText("Поиск группы"), "Платёж");
     await waitFor(() => {
+      expect(screen.getByText("Платёжный контур")).toBeInTheDocument();
       expect(screen.queryByText("Мобильный банк")).not.toBeInTheDocument();
     });
-    expect(screen.getByText("Платёжный контур")).toBeInTheDocument();
   });
 
   it("показывает ошибку загрузки и позволяет повторить запрос", async () => {
@@ -374,9 +374,13 @@ describe("GroupsPage", () => {
       expect(screen.getByText("Платёжный контур")).toBeInTheDocument();
     });
 
-    // Архивировать первую группу
+    // Архивировать первую группу (с подтверждением в модалке)
     await userEvent.click(screen.getByRole("button", { name: "Действия: Платёжный контур" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Архивировать" }));
+
+    const archiveDialog = screen.getByRole("dialog");
+    expect(within(archiveDialog).getByText(/Архивировать группу/)).toBeInTheDocument();
+    await userEvent.click(within(archiveDialog).getByRole("button", { name: "Архивировать" }));
 
     await waitFor(() => {
       expect(screen.getByText("Группа перенесена в архив")).toBeInTheDocument();
