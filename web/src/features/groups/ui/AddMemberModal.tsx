@@ -1,42 +1,57 @@
 import { Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
-import { mockGroupRoles, type GroupMember } from "@/mocks/groups";
-import { mockEmployees } from "@/mocks/employees";
+import { useToast } from "@/app/providers/useToast";
+import { useSetGroupMemberRolesMutation } from "@/entities/control-group";
+import { useEmployeesQuery } from "@/entities/employee";
+import { isApiError } from "@/shared/api/errors";
+import type { ControlGroupMemberResponse, RoleResponse } from "@/shared/api/types";
 import { cn } from "@/shared/lib/cn";
-import { Button, Input, Modal, Select } from "@/shared/ui";
+import { Button, Input, Modal } from "@/shared/ui";
 
 type AddMemberModalProps = {
-  /** Режим «Сменить роль»: сотрудник зафиксирован, меняется только роль. */
-  editing: GroupMember | null;
-  members: GroupMember[];
+  groupId: number;
+  /** Режим «Изменить роли»: сотрудник зафиксирован, редактируется набор ролей. */
+  editing: ControlGroupMemberResponse | null;
+  existingMemberIds: number[];
+  roles: RoleResponse[];
   onClose: () => void;
-  onAdd: (employeeId: string, roleId: string) => void;
-  onChangeRole: (memberId: string, roleId: string) => void;
 };
 
 /**
- * Модалка A5 «Добавить участника»: поиск сотрудника по ФИО или табельному номеру
- * (поле с выпадающим списком) и роль в команде. Один и тот же сотрудник не может
- * дважды занимать одну роль. Монтируется заново на каждое открытие (родитель задаёт `key`).
+ * Модалка A5 «Добавить участника» / «Изменить роли»:
+ * выбор активного сотрудника (из `/api/v1/employees?status=active&limit=200`)
+ * и мультивыбор ролей (`role_ids: number[]`, минимум 1 роль).
  */
 export function AddMemberModal({
+  groupId,
   editing,
-  members,
+  existingMemberIds,
+  roles,
   onClose,
-  onAdd,
-  onChangeRole,
 }: AddMemberModalProps) {
-  const candidates = useMemo(
-    () => mockEmployees.filter((employee) => employee.status === "active"),
-    [],
+  const { notify } = useToast();
+  const employeesQuery = useEmployeesQuery(
+    { status: "active", limit: 200 },
+    { enabled: editing === null },
   );
+  const setMemberRolesMutation = useSetGroupMemberRolesMutation();
+
+  const candidates = useMemo(() => {
+    const items = employeesQuery.data?.items ?? [];
+    const existingSet = new Set(existingMemberIds);
+    return items.filter((employee) => !existingSet.has(employee.id));
+  }, [employeesQuery.data?.items, existingMemberIds]);
 
   const [query, setQuery] = useState("");
-  const [employeeId, setEmployeeId] = useState(editing?.employeeId ?? "");
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState<number | null>(
+    editing?.employee_id ?? null,
+  );
   const [listOpen, setListOpen] = useState(false);
-  const [roleId, setRoleId] = useState(editing?.roleId ?? "");
-  const [error, setError] = useState<string>();
+  const [selectedRoleIds, setSelectedRoleIds] = useState<number[]>(() =>
+    editing ? editing.roles.map((role) => role.id) : [],
+  );
+  const [formError, setFormError] = useState<string>();
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -50,79 +65,107 @@ export function AddMemberModal({
   }, []);
 
   const normalizedQuery = query.trim().toLowerCase();
-  // После выбора сотрудника в поле лежит «ФИО · табельный» — при повторном фокусе
-  // показываем весь список, а не фильтруем по этой строке.
-  const filtered =
-    employeeId || !normalizedQuery
+  const filteredCandidates =
+    selectedEmployeeId !== null || !normalizedQuery
       ? candidates
       : candidates.filter(
           (employee) =>
-            employee.fullName.toLowerCase().includes(normalizedQuery) ||
-            employee.personnelNumber.includes(normalizedQuery),
+            employee.full_name.toLowerCase().includes(normalizedQuery) ||
+            employee.email.toLowerCase().includes(normalizedQuery) ||
+            (employee.tab_number ?? "").toLowerCase().includes(normalizedQuery),
         );
 
-  const selectedEmployee = candidates.find((employee) => employee.id === employeeId);
+  const selectedEmployee = candidates.find((employee) => employee.id === selectedEmployeeId);
 
-  const submit = () => {
-    if (!roleId || (!editing && !employeeId)) {
-      setError(!employeeId && !editing ? "Выберите сотрудника из списка" : "Выберите роль в команде");
-      return;
-    }
-
-    if (editing) {
-      const duplicate = members.some(
-        (member) =>
-          member.id !== editing.id &&
-          member.employeeId === editing.employeeId &&
-          member.roleId === roleId,
-      );
-      if (duplicate) {
-        setError("Сотрудник уже назначен на эту роль в группе");
-        return;
-      }
-      onChangeRole(editing.id, roleId);
-      onClose();
-      return;
-    }
-
-    const duplicate = members.some(
-      (member) => member.employeeId === employeeId && member.roleId === roleId,
+  const toggleRole = (roleId: number) => {
+    setFormError(undefined);
+    setSelectedRoleIds((current) =>
+      current.includes(roleId)
+        ? current.filter((id) => id !== roleId)
+        : [...current, roleId],
     );
-    if (duplicate) {
-      setError("Сотрудник уже назначен на эту роль в группе");
+  };
+
+  const submit = async () => {
+    const targetEmployeeId = editing ? editing.employee_id : selectedEmployeeId;
+    if (!targetEmployeeId) {
+      setFormError("Выберите сотрудника из списка");
+      return;
+    }
+    if (selectedRoleIds.length === 0) {
+      setFormError("Выберите хотя бы одну роль в группе");
       return;
     }
 
-    onAdd(employeeId, roleId);
-    onClose();
+    setFormError(undefined);
+
+    try {
+      const updated = await setMemberRolesMutation.mutateAsync({
+        groupId,
+        employeeId: targetEmployeeId,
+        payload: { role_ids: selectedRoleIds },
+      });
+
+      notify({
+        title: editing ? "Роли участника обновлены" : "Участник добавлен",
+        description: updated.full_name,
+        tone: "success",
+      });
+      onClose();
+    } catch (error) {
+      setFormError(
+        isApiError(error) ? error.message : "Не удалось сохранить роли участника",
+      );
+    }
   };
 
   return (
     <Modal
       open
-      title={editing ? "Сменить роль в группе" : "Добавить участника"}
+      title={editing ? "Изменить роли в группе" : "Добавить участника"}
       description={
         editing
-          ? `${editing.fullName} · выберите новую роль`
-          : "Сотрудник может входить в несколько контрольных групп"
+          ? `${editing.full_name} · отметьте одну или несколько ролей`
+          : "Сотрудник может входить в несколько контрольных групп и иметь несколько ролей"
       }
       onClose={onClose}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button variant="secondary" onClick={onClose} disabled={setMemberRolesMutation.isPending}>
             Отмена
           </Button>
-          <Button onClick={submit}>{editing ? "Сохранить" : "Добавить"}</Button>
+          <Button
+            onClick={() => {
+              void submit();
+            }}
+            disabled={setMemberRolesMutation.isPending}
+          >
+            {setMemberRolesMutation.isPending
+              ? "Сохранение..."
+              : editing
+                ? "Сохранить"
+                : "Добавить"}
+          </Button>
         </>
       }
     >
       <div className="flex flex-col gap-4 pb-2">
+        {formError ? (
+          <p
+            role="alert"
+            className="rounded-control border border-danger/30 bg-danger/5 px-3 py-2 text-caption text-danger"
+          >
+            {formError}
+          </p>
+        ) : null}
+
         {editing ? (
           <div>
             <p className="text-[11.5px] leading-[14px] font-medium text-ink-soft">Сотрудник</p>
             <p className="mt-1.5 text-[13px] leading-4 font-semibold text-ink">
-              {editing.fullName}
+              {editing.full_name}
             </p>
+            <p className="mt-0.5 text-[11px] leading-[14px] text-muted">{editing.email}</p>
           </div>
         ) : (
           <div ref={listRef}>
@@ -130,21 +173,31 @@ export function AddMemberModal({
               label="Сотрудник"
               required
               autoComplete="off"
-              placeholder="Начните вводить ФИО или табельный"
+              placeholder={
+                employeesQuery.isPending
+                  ? "Загрузка сотрудников..."
+                  : "Начните вводить ФИО, email или табельный"
+              }
               icon={<Search aria-hidden size={14} strokeWidth={1.5} />}
               value={query}
               onFocus={() => setListOpen(true)}
               onClick={() => setListOpen(true)}
               onChange={(event) => {
                 setQuery(event.target.value);
-                setEmployeeId("");
+                setSelectedEmployeeId(null);
                 setListOpen(true);
-                setError(undefined);
+                setFormError(undefined);
               }}
               onKeyDown={(event) => {
                 if (event.key === "Escape") setListOpen(false);
               }}
             />
+
+            {employeesQuery.isError ? (
+              <p className="mt-1.5 text-micro text-danger">
+                Не удалось загрузить список сотрудников
+              </p>
+            ) : null}
 
             <div
               aria-hidden={!listOpen}
@@ -160,34 +213,44 @@ export function AddMemberModal({
                     !listOpen && "pointer-events-none",
                   )}
                 >
-                  {filtered.length > 0 ? (
-                    filtered.map((employee) => (
+                  {employeesQuery.isPending ? (
+                    <p className="px-3.5 py-2.5 text-[12px] leading-4 text-muted">
+                      Загрузка сотрудников...
+                    </p>
+                  ) : filteredCandidates.length > 0 ? (
+                    filteredCandidates.map((employee) => (
                       <button
                         key={employee.id}
                         type="button"
                         tabIndex={listOpen ? 0 : -1}
                         onClick={() => {
-                          setEmployeeId(employee.id);
-                          setQuery(`${employee.fullName} · ${employee.personnelNumber}`);
+                          setSelectedEmployeeId(employee.id);
+                          setQuery(
+                            employee.tab_number
+                              ? `${employee.full_name} · ${employee.tab_number}`
+                              : employee.full_name,
+                          );
                           setListOpen(false);
-                          setError(undefined);
+                          setFormError(undefined);
                         }}
                         className={cn(
                           "flex h-9 w-full items-center justify-between gap-3 px-3.5 text-left hover:bg-surface-soft",
-                          employee.id === employeeId && "bg-surface-soft",
+                          employee.id === selectedEmployeeId && "bg-surface-soft",
                         )}
                       >
                         <span className="truncate text-[13px] leading-4 text-ink">
-                          {employee.fullName}
+                          {employee.full_name}
                         </span>
                         <span className="shrink-0 text-[11.5px] leading-[14px] text-faint">
-                          {employee.personnelNumber}
+                          {employee.tab_number ?? employee.email}
                         </span>
                       </button>
                     ))
                   ) : (
                     <p className="px-3.5 py-2.5 text-[12px] leading-4 text-muted">
-                      Сотрудник не найден
+                      {candidates.length === 0
+                        ? "Все активные сотрудники уже добавлены в группу"
+                        : "Сотрудник не найден"}
                     </p>
                   )}
                 </div>
@@ -196,29 +259,56 @@ export function AddMemberModal({
 
             {selectedEmployee ? (
               <p className="mt-1.5 text-micro text-muted">
-                Выбран: {selectedEmployee.fullName} · табельный {selectedEmployee.personnelNumber}
+                Выбран: {selectedEmployee.full_name}
+                {selectedEmployee.tab_number ? ` · табельный ${selectedEmployee.tab_number}` : ""}
               </p>
             ) : null}
           </div>
         )}
 
-        <Select
-          label="Роль в команде"
-          required
-          value={roleId}
-          error={error}
-          onChange={(event) => {
-            setRoleId(event.target.value);
-            setError(undefined);
-          }}
-        >
-          <option value="">Выберите роль</option>
-          {mockGroupRoles.map((role) => (
-            <option key={role.id} value={role.id}>
-              {role.name}
-            </option>
-          ))}
-        </Select>
+        <fieldset className="flex flex-col gap-2">
+          <legend className="text-caption font-medium text-ink-soft">
+            Роли в группе <span className="text-accent-deep">*</span>
+          </legend>
+
+          {roles.length === 0 ? (
+            <p className="text-[12px] leading-4 text-muted">
+              Нет доступных ролей. Сначала создайте роль в справочнике.
+            </p>
+          ) : (
+            <div className="flex max-h-[220px] flex-col gap-2 overflow-y-auto">
+              {roles.map((role) => {
+                const checked = selectedRoleIds.includes(role.id);
+                return (
+                  <label
+                    key={role.id}
+                    className={cn(
+                      "flex cursor-pointer items-center gap-2.5 rounded-control border px-3 py-2 transition-colors",
+                      checked
+                        ? "border-accent bg-accent-soft"
+                        : "border-line bg-surface hover:bg-surface-soft",
+                    )}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleRole(role.id)}
+                      className="h-4 w-4 rounded border-line accent-ink"
+                    />
+                    <span
+                      aria-hidden
+                      className="h-2.5 w-2.5 shrink-0 rounded-pill border border-line-soft"
+                      style={{ backgroundColor: role.color }}
+                    />
+                    <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-ink">
+                      {role.name}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </fieldset>
       </div>
     </Modal>
   );

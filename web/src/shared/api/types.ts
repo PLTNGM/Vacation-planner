@@ -176,3 +176,116 @@ export type NotificationReadAllResponse = {
   control_group_id: number | null;
   updated_count: number;
 };
+
+export type EntityStatusFilter = "active" | "archived" | "all";
+
+export type ControlGroupResponse = {
+  id: number;
+  name: string;
+  description: string | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ControlGroupListItemResponse = ControlGroupResponse & {
+  active_members_count: number;
+};
+
+export type ControlGroupListResponse = {
+  items: ControlGroupListItemResponse[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+export type ControlGroupListParams = {
+  status?: EntityStatusFilter;
+  q?: string;
+  limit?: number;
+  offset?: number;
+};
+
+export type ControlGroupDetailParams = {
+  include_archived?: boolean;
+};
+
+export type ControlGroupMemberResponse = {
+  employee_id: number;
+  last_name: string;
+  first_name: string;
+  middle_name: string | null;
+  full_name: string;
+  email: string;
+  is_active: boolean;
+  roles: RoleBriefResponse[];
+};
+
+export type RoleCoverageSummaryResponse = {
+  role: RoleBriefResponse;
+  active_employees_count: number;
+};
+
+export type ControlGroupDetailResponse = ControlGroupResponse & {
+  members: ControlGroupMemberResponse[];
+  role_summary: RoleCoverageSummaryResponse[];
+};
+
+export type ControlGroupCreate = {
+  name: string;
+  description?: string | null;
+};
+
+export type ControlGroupUpdate = {
+  name?: string | null;
+  description?: string | null;
+  is_active?: boolean | null;
+};
+
+export type MemberRolesUpdate = {
+  role_ids: number[];
+};
+
+export type EmployeeResponse = {
+  id: number;
+  last_name: string;
+  first_name: string;
+  middle_name: string | null;
+  full_name: string;
+  email: string;
+  tab_number: string | null;
+  department: string | null;
+  position: string | null;
+  annual_vacation_days: number;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type EmployeeGroupAssignmentResponse = {
+  control_group_id: number;
+  control_group_name: string;
+  control_group_is_active: boolean;
+  roles: RoleBriefResponse[];
+};
+
+export type EmployeeDetailResponse = EmployeeResponse & {
+  control_groups: EmployeeGroupAssignmentResponse[];
+};
+
+export type EmployeeListResponse = {
+  items: EmployeeResponse[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+export type EmployeeListParams = {
+  status?: EntityStatusFilter;
+  q?: string;
+  department?: string;
+  control_group_id?: number;
+  role_id?: number;
+  limit?: number;
+  offset?: number;
+};
