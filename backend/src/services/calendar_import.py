@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.models.calendar import MAX_YEAR, MIN_YEAR, CalendarDay, CalendarYear, DaySource, DayType, Holiday
 from src.schemas.calendar import CalendarImportResponse
 from src.schemas.errors import ValidationErrorItem, validation_error_item
+from src.services.notifications import reconcile_collision_notifications
 
 _XML_DATE_RE = re.compile(r"\d{4}(?:\.\d{2}\.\d{2}|-\d{2}-\d{2})")
 _YEAR_RE = re.compile(r"-?\d+")
@@ -471,6 +472,7 @@ async def _persist_calendar_import(
             existing.updated_at = datetime.now(UTC)
             updated += 1
 
+    await reconcile_collision_notifications(db)
     await db.commit()
 
     return CalendarImportResponse(

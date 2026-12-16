@@ -7,6 +7,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from src.auth import SystemRole, get_current_account, require_role
 from src.db import get_db
 from src.models.calendar import MAX_YEAR, MIN_YEAR, CalendarDay, CalendarYear, DaySource, DayType
 from src.schemas.calendar import (
@@ -17,6 +18,7 @@ from src.schemas.calendar import (
 )
 from src.schemas.errors import validation_error_item
 from src.services.calendar_import import CalendarXmlError, import_calendar_xml
+from src.services.notifications import reconcile_collision_notifications
 
 router = APIRouter(prefix="/api/v1/calendar", tags=["calendar"])
 
@@ -37,7 +39,11 @@ def _resolve_query_or_form[T](
     return query_value if query_value is not None else form_value
 
 
-@router.post("/import", response_model=CalendarImportResponse)
+@router.post(
+    "/import",
+    response_model=CalendarImportResponse,
+    dependencies=[Depends(require_role(SystemRole.ADMIN))],
+)
 async def import_calendar(
     file: Annotated[UploadFile, File(...)],
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -100,7 +106,11 @@ def _resolve_calendar_bounds(
     return date_from, date_to
 
 
-@router.get("", response_model=CalendarResponse)
+@router.get(
+    "",
+    response_model=CalendarResponse,
+    dependencies=[Depends(get_current_account)],
+)
 async def get_calendar(
     db: Annotated[AsyncSession, Depends(get_db)],
     year: Annotated[int | None, Query(ge=MIN_YEAR, le=MAX_YEAR)] = None,
@@ -134,7 +144,11 @@ async def get_calendar(
     return CalendarResponse(years=years, days=days)
 
 
-@router.delete("/years/{year}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/years/{year}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_role(SystemRole.ADMIN))],
+)
 async def delete_calendar_year(
     year: Annotated[int, Path(ge=MIN_YEAR, le=MAX_YEAR)],
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -162,4 +176,5 @@ async def delete_calendar_year(
             detail=f"Данные календаря за {year} год не найдены",
         )
 
+    await reconcile_collision_notifications(db)
     await db.commit()

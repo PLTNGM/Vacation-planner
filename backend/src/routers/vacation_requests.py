@@ -1,0 +1,154 @@
+from datetime import date
+from typing import Annotated
+
+from fastapi import APIRouter, Body, Depends, Path, Query, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from src.auth import get_current_account, require_role
+from src.db import get_db
+from src.models.account import Account, SystemRole
+from src.models.vacation_request import VacationRequestStatus
+from src.routers._helpers import (
+    ensure_employee_ownership,
+    optional_employee_owner_scope,
+    resolve_actor_field,
+    resolve_scoped_employee_filter,
+)
+from src.schemas.vacation_request import (
+    CollisionPreviewRequest,
+    CollisionPreviewResponse,
+    VacationRequestApproveDecision,
+    VacationRequestCancel,
+    VacationRequestCreate,
+    VacationRequestDecision,
+    VacationRequestListResponse,
+    VacationRequestResponse,
+    VacationRequestUpdate,
+)
+from src.services.vacation_requests import (
+    approve_vacation_request,
+    cancel_vacation_request,
+    create_vacation_request,
+    get_vacation_request,
+    list_vacation_requests,
+    preview_vacation_request_collisions,
+    reject_vacation_request,
+    update_vacation_request,
+)
+
+router = APIRouter(prefix="/api/v1/vacation-requests", tags=["vacation-requests"], dependencies=[Depends(get_current_account)])
+
+
+@router.get("", response_model=VacationRequestListResponse)
+async def list_vacation_requests_endpoint(
+    current_account: Annotated[Account, Depends(get_current_account)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    employee_id: Annotated[int | None, Query(ge=1)] = None,
+    status_filter: Annotated[VacationRequestStatus | None, Query(alias="status")] = None,
+    date_from: Annotated[date | None, Query()] = None,
+    date_to: Annotated[date | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> VacationRequestListResponse:
+    """Возвращает пагинированный список заявок на отпуск с фильтрацией."""
+    scoped_employee_id = resolve_scoped_employee_filter(current_account, employee_id)
+    return await list_vacation_requests(
+        db,
+        employee_id=scoped_employee_id,
+        status_filter=status_filter,
+        date_from=date_from,
+        date_to=date_to,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.post("", response_model=VacationRequestResponse, status_code=status.HTTP_201_CREATED)
+async def create_vacation_request_endpoint(
+    payload: VacationRequestCreate,
+    current_account: Annotated[Account, Depends(get_current_account)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> VacationRequestResponse:
+    """Создаёт заявку на отпуск в статусе pending с расчётом снэпшота."""
+    ensure_employee_ownership(current_account, payload.employee_id)
+    return await create_vacation_request(db, payload)
+
+
+@router.post("/preview-collisions", response_model=CollisionPreviewResponse)
+async def preview_vacation_request_collisions_endpoint(
+    payload: CollisionPreviewRequest,
+    current_account: Annotated[Account, Depends(get_current_account)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CollisionPreviewResponse:
+    """Выполняет dry-run проверку коллизий, риска блокировки approve и правил ТК РФ / ЛНД."""
+    ensure_employee_ownership(current_account, payload.employee_id)
+    return await preview_vacation_request_collisions(db, payload)
+
+
+@router.get("/{request_id}", response_model=VacationRequestResponse)
+async def get_vacation_request_endpoint(
+    request_id: Annotated[int, Path(ge=1)],
+    current_account: Annotated[Account, Depends(get_current_account)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> VacationRequestResponse:
+    """Возвращает детальную карточку заявки на отпуск по идентификатору."""
+    response = await get_vacation_request(db, request_id)
+    ensure_employee_ownership(current_account, response.employee_id)
+    return response
+
+
+@router.patch("/{request_id}", response_model=VacationRequestResponse)
+async def update_vacation_request_endpoint(
+    request_id: Annotated[int, Path(ge=1)],
+    payload: VacationRequestUpdate,
+    current_account: Annotated[Account, Depends(get_current_account)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> VacationRequestResponse:
+    """Частично обновляет даты и/или комментарий pending-заявки на отпуск."""
+    return await update_vacation_request(
+        db,
+        request_id,
+        payload,
+        owner_employee_id=optional_employee_owner_scope(current_account),
+    )
+
+
+@router.post("/{request_id}/approve", response_model=VacationRequestResponse)
+async def approve_vacation_request_endpoint(
+    request_id: Annotated[int, Path(ge=1)],
+    current_account: Annotated[Account, Depends(require_role(SystemRole.MANAGER))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    payload: Annotated[VacationRequestApproveDecision | None, Body()] = None,
+) -> VacationRequestResponse:
+    """Утверждает заявку на отпуск в статусе pending со списанием дней в журнал баланса."""
+    effective_payload = resolve_actor_field(payload or VacationRequestApproveDecision(), current_account, "reviewer_id")
+    return await approve_vacation_request(db, request_id, effective_payload)
+
+
+@router.post("/{request_id}/reject", response_model=VacationRequestResponse)
+async def reject_vacation_request_endpoint(
+    request_id: Annotated[int, Path(ge=1)],
+    current_account: Annotated[Account, Depends(require_role(SystemRole.MANAGER))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    payload: Annotated[VacationRequestDecision | None, Body()] = None,
+) -> VacationRequestResponse:
+    """Отклоняет заявку на отпуск в статусе pending с освобождением резерва."""
+    effective_payload = resolve_actor_field(payload or VacationRequestDecision(), current_account, "reviewer_id")
+    return await reject_vacation_request(db, request_id, effective_payload)
+
+
+@router.post("/{request_id}/cancel", response_model=VacationRequestResponse)
+async def cancel_vacation_request_endpoint(
+    request_id: Annotated[int, Path(ge=1)],
+    current_account: Annotated[Account, Depends(get_current_account)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    payload: Annotated[VacationRequestCancel | None, Body()] = None,
+) -> VacationRequestResponse:
+    """Отменяет pending- или approved-заявку; при отмене approved возвращает дни в баланс."""
+    effective_payload = resolve_actor_field(payload or VacationRequestCancel(), current_account, "actor_employee_id")
+    return await cancel_vacation_request(
+        db,
+        request_id,
+        effective_payload,
+        owner_employee_id=optional_employee_owner_scope(current_account),
+    )

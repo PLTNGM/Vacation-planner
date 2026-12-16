@@ -10,9 +10,13 @@ dependencies = [
     "alembic",
     "asyncpg",
     "defusedxml>=0.7.1",
+    "email-validator>=2.4.0",
     "fastapi",
     "greenlet",
+    "openpyxl>=3.1.5",
+    "pwdlib[argon2]>=0.4.2",
     "pydantic-settings",
+    "pyjwt>=2.15.1",
     "python-multipart>=0.0.34",
     "sqlalchemy",
     "uvicorn[standard]",
@@ -29,6 +33,7 @@ dev = [
     "pytest-asyncio",
     "ruff",
     "types-defusedxml>=0.7.0.20260504",
+    "types-openpyxl>=3.1.5.20261204",
 ]
 
 [tool.ruff]
