@@ -289,3 +289,113 @@ export type EmployeeListParams = {
   limit?: number;
   offset?: number;
 };
+
+export type EmployeeDetailParams = {
+  include_archived?: boolean;
+};
+
+export type EmployeeCreate = {
+  last_name: string;
+  first_name: string;
+  middle_name?: string | null;
+  email: string;
+  tab_number?: string | null;
+  department?: string | null;
+  position?: string | null;
+  annual_vacation_days?: number;
+};
+
+export type EmployeeUpdate = {
+  last_name?: string | null;
+  first_name?: string | null;
+  middle_name?: string | null;
+  email?: string | null;
+  tab_number?: string | null;
+  department?: string | null;
+  position?: string | null;
+  annual_vacation_days?: number | null;
+  is_active?: boolean | null;
+};
+
+export type AccountListParams = {
+  system_role?: SystemRole;
+  is_active?: boolean;
+  q?: string;
+  limit?: number;
+  offset?: number;
+};
+
+export type AccountListResponse = {
+  items: AccountResponse[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+export type AccountInviteStatus = "pending" | "used" | "revoked" | "expired";
+
+export type AccountInviteCreate = {
+  employee_id: number;
+  system_role?: SystemRole;
+};
+
+export type AccountInviteResponse = {
+  id: number;
+  employee_id: number;
+  employee_full_name: string;
+  employee_email: string;
+  system_role: SystemRole;
+  status: AccountInviteStatus;
+  created_by_account_id: number | null;
+  expires_at: string;
+  used_at: string | null;
+  revoked_at: string | null;
+  created_at: string;
+};
+
+export type AccountInviteCreatedResponse = AccountInviteResponse & {
+  invite_token: string;
+};
+
+export type VacationBalanceSummaryResponse = {
+  employee_id: number;
+  employee_full_name: string;
+  is_active: boolean;
+  annual_vacation_days: number;
+  total_balance: number;
+  reserved_days: number;
+  available_balance: number;
+  used_days: number;
+  accrued_years: number[];
+};
+
+export type VacationBalanceEntryType =
+  | "annual_accrual"
+  | "manual_adjustment"
+  | "vacation_deduction"
+  | "vacation_refund";
+
+export type VacationBalanceEntryResponse = {
+  id: number;
+  employee_id: number;
+  entry_type: VacationBalanceEntryType;
+  days_delta: number;
+  accrual_year: number | null;
+  vacation_request_id: number | null;
+  comment: string | null;
+  created_by_employee_id: number | null;
+  created_by_employee_full_name: string | null;
+  created_at: string;
+};
+
+export type VacationBalanceAccrualCreate = {
+  year: number;
+  comment?: string | null;
+  created_by_employee_id?: number | null;
+};
+
+export type VacationBalanceAdjustmentCreate = {
+  days_delta: number;
+  comment: string;
+  created_by_employee_id?: number | null;
+};

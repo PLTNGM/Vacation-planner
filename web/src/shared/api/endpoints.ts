@@ -41,4 +41,14 @@ export const endpoints = {
     list: "/employees",
     detail: (id: number | string) => `/employees/${id}`,
   },
+  accounts: {
+    list: "/accounts",
+    invites: "/accounts/invites",
+  },
+  vacationBalance: {
+    summary: (employeeId: number | string) => `/employees/${employeeId}/vacation-balance`,
+    accruals: (employeeId: number | string) => `/employees/${employeeId}/vacation-balance/accruals`,
+    adjustments: (employeeId: number | string) =>
+      `/employees/${employeeId}/vacation-balance/adjustments`,
+  },
 } as const;

@@ -1,23 +1,23 @@
-import { CalendarDays, Mail } from "lucide-react";
-import type { FormEvent } from "react";
+import { Mail } from "lucide-react";
+import { useId, type FormEvent } from "react";
 
 import { MembershipEditor } from "./MembershipEditor";
 
-import { maskDateInput } from "@/shared/lib/date-mask";
-import { maskDaysInput } from "../model/number-mask";
-import type { EmployeeFormController } from "../model/useEmployeeForm";
+import { maskDaysInput, maskSignedIntegerInput } from "../model/number-mask";
 import {
-  mockDepartments,
-  mockExtraDaysOptions,
-  mockManagers,
-  type DictionaryOption,
-} from "@/mocks/dictionaries";
+  EXTRA_DAYS_OPTIONS,
+  type EmployeeFormController,
+  type SelectOption,
+} from "../model/useEmployeeForm";
+
 import { Input, Select } from "@/shared/ui";
 
 type EmployeeFormProps = {
   employee: EmployeeFormController;
-  groups: DictionaryOption[];
-  roles: DictionaryOption[];
+  groups: SelectOption[];
+  roles: SelectOption[];
+  departments: string[];
+  disabled?: boolean;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 };
 
@@ -29,11 +29,18 @@ const LABEL = "text-[11.5px] leading-[14px]";
  * нормы отпуска и участие в контрольных группах. Кнопки сохранения живут
  * справа внизу и связаны с формой атрибутом `form`.
  */
-export function EmployeeForm({ employee, groups, roles, onSubmit }: EmployeeFormProps) {
+export function EmployeeForm({
+  employee,
+  groups,
+  roles,
+  departments,
+  disabled = false,
+  onSubmit,
+}: EmployeeFormProps) {
+  const departmentsListId = useId();
   const {
     register,
     setValue,
-    getValues,
     formState: { errors },
   } = employee.form;
 
@@ -49,58 +56,69 @@ export function EmployeeForm({ employee, groups, roles, onSubmit }: EmployeeForm
           <h2 className="text-[16px] leading-5 font-bold text-ink">Основные данные</h2>
 
           <div className="mt-2.5 flex flex-col gap-2.5">
-            <Input
-              label="ФИО"
-              labelClassName={LABEL}
-              required
-              autoComplete="name"
-              placeholder="Фамилия Имя Отчество"
-              error={errors.fullName?.message}
-              {...register("fullName")}
-            />
+            <div className="grid gap-x-4 gap-y-2.5 md:grid-cols-3">
+              <Input
+                label="Фамилия"
+                labelClassName={LABEL}
+                required
+                autoComplete="family-name"
+                placeholder="Иванов"
+                disabled={disabled}
+                error={errors.last_name?.message}
+                {...register("last_name")}
+              />
+
+              <Input
+                label="Имя"
+                labelClassName={LABEL}
+                required
+                autoComplete="given-name"
+                placeholder="Алексей"
+                disabled={disabled}
+                error={errors.first_name?.message}
+                {...register("first_name")}
+              />
+
+              <Input
+                label="Отчество"
+                labelClassName={LABEL}
+                autoComplete="additional-name"
+                placeholder="Сергеевич"
+                disabled={disabled}
+                error={errors.middle_name?.message}
+                {...register("middle_name")}
+              />
+            </div>
 
             <div className="grid gap-x-6 gap-y-2.5 md:grid-cols-2">
               <Input
                 label="Табельный номер"
                 labelClassName={LABEL}
-                required
                 inputMode="numeric"
                 placeholder="000000"
-                error={errors.personnelNumber?.message}
-                {...register("personnelNumber")}
+                disabled={disabled}
+                error={errors.tab_number?.message}
+                {...register("tab_number")}
               />
 
-              <Select
+              <Input
                 label="Подразделение"
                 labelClassName={LABEL}
-                required
-                error={errors.departmentId?.message}
-                {...register("departmentId")}
-              >
-                <option value="">Выберите подразделение</option>
-                {mockDepartments.map((department) => (
-                  <option key={department.id} value={department.id}>
-                    {department.name}
-                  </option>
-                ))}
-              </Select>
+                list={departmentsListId}
+                placeholder="Например, Разработка"
+                disabled={disabled}
+                error={errors.department?.message}
+                {...register("department")}
+              />
 
               <Input
                 label="Должность"
                 labelClassName={LABEL}
                 placeholder="Например, ведущий аналитик"
+                disabled={disabled}
                 error={errors.position?.message}
                 {...register("position")}
               />
-
-              <Select label="Руководитель" labelClassName={LABEL} {...register("managerId")}>
-                <option value="">Не назначен</option>
-                {mockManagers.map((manager) => (
-                  <option key={manager.id} value={manager.id}>
-                    {manager.name}
-                  </option>
-                ))}
-              </Select>
 
               <Input
                 label="Рабочий e-mail"
@@ -109,30 +127,18 @@ export function EmployeeForm({ employee, groups, roles, onSubmit }: EmployeeForm
                 type="email"
                 autoComplete="email"
                 placeholder="name@company.ru"
+                disabled={disabled}
                 icon={<Mail aria-hidden size={14} strokeWidth={1.5} />}
                 error={errors.email?.message}
                 {...register("email")}
               />
-
-              <Input
-                label="Дата приёма"
-                labelClassName={LABEL}
-                inputMode="numeric"
-                maxLength={10}
-                placeholder="ДД.ММ.ГГГГ"
-                icon={<CalendarDays aria-hidden size={14} strokeWidth={1.5} />}
-                error={errors.hireDate?.message}
-                {...register("hireDate")}
-                onChange={(event) => {
-                  const next = maskDateInput(
-                    event.target.value,
-                    getValues("hireDate") ?? "",
-                  );
-                  event.target.value = next;
-                  setValue("hireDate", next, { shouldDirty: true });
-                }}
-              />
             </div>
+
+            <datalist id={departmentsListId}>
+              {departments.map((department) => (
+                <option key={department} value={department} />
+              ))}
+            </datalist>
           </div>
         </section>
 
@@ -146,12 +152,13 @@ export function EmployeeForm({ employee, groups, roles, onSubmit }: EmployeeForm
               label="Основной, дней"
               labelClassName={LABEL}
               inputMode="numeric"
-              maxLength={2}
+              maxLength={3}
               placeholder="28"
+              disabled={disabled}
               error={errors.mainDays?.message}
               {...register("mainDays")}
               onChange={(event) => {
-                const next = maskDaysInput(event.target.value, { maxIntegerDigits: 2 });
+                const next = maskDaysInput(event.target.value, { maxIntegerDigits: 3 });
                 event.target.value = next;
                 setValue("mainDays", next, { shouldDirty: true });
               }}
@@ -160,11 +167,11 @@ export function EmployeeForm({ employee, groups, roles, onSubmit }: EmployeeForm
             <Select
               label="Дополнительный, дней"
               labelClassName={LABEL}
+              disabled={disabled}
               error={errors.extraDays?.message}
               {...register("extraDays")}
             >
-              <option value="">Не выбрано</option>
-              {mockExtraDaysOptions.map((days) => (
+              {EXTRA_DAYS_OPTIONS.map((days) => (
                 <option key={days} value={days}>
                   {days}
                 </option>
@@ -177,6 +184,7 @@ export function EmployeeForm({ employee, groups, roles, onSubmit }: EmployeeForm
               inputMode="numeric"
               maxLength={2}
               placeholder="0"
+              disabled={disabled}
               error={errors.nrdDays?.message}
               {...register("nrdDays")}
               onChange={(event) => {
@@ -189,16 +197,14 @@ export function EmployeeForm({ employee, groups, roles, onSubmit }: EmployeeForm
             <Input
               label="Остаток прошлых лет"
               labelClassName={LABEL}
-              inputMode="decimal"
+              inputMode="numeric"
               maxLength={4}
               placeholder="0"
+              disabled={disabled}
               error={errors.pastDays?.message}
               {...register("pastDays")}
               onChange={(event) => {
-                const next = maskDaysInput(event.target.value, {
-                  maxIntegerDigits: 2,
-                  allowFraction: true,
-                });
+                const next = maskSignedIntegerInput(event.target.value, 3);
                 event.target.value = next;
                 setValue("pastDays", next, { shouldDirty: true });
               }}
@@ -214,6 +220,7 @@ export function EmployeeForm({ employee, groups, roles, onSubmit }: EmployeeForm
           memberships={employee.memberships}
           draft={employee.membershipDraft}
           canAdd={employee.canAddMembership}
+          disabled={disabled}
           onDraftChange={employee.setMembershipDraft}
           onAdd={employee.addMembership}
           onRemove={employee.removeMembership}
