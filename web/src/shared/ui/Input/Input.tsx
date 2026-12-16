@@ -7,10 +7,12 @@ export type InputProps = InputHTMLAttributes<HTMLInputElement> & {
   hint?: string;
   error?: string;
   icon?: ReactNode;
+  /** Переопределение стиля подписи для плотных экранов (A2). */
+  labelClassName?: string;
 };
 
 export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
-  { label, hint, error, icon, className, id, required, ...props },
+  { label, hint, error, icon, className, labelClassName, id, required, ...props },
   ref,
 ) {
   const generatedId = useId();
@@ -20,7 +22,10 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
   return (
     <div className="flex flex-col gap-1.5">
       {label ? (
-        <label htmlFor={inputId} className="text-caption font-medium text-ink-soft">
+        <label
+          htmlFor={inputId}
+          className={cn("text-caption font-medium text-ink-soft", labelClassName)}
+        >
           {label}
           {required ? <span className="text-accent-deep"> *</span> : null}
         </label>

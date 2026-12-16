@@ -1,28 +1,33 @@
 import { useMemo, useState } from "react";
 
-import { Download, MoreHorizontal, Users } from "lucide-react";
+import { Download, Users } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
-import { useToast } from "@/app/providers/useToast";
 import { mockCampaign, mockGroups } from "@/mocks/dashboard";
 import {
   Button,
   Card,
   EmptyState,
-  KpiTile,
+  RowActionsMenu,
   SearchInput,
+  StatTile,
   StatusChip,
-  TBody,
-  TD,
-  TH,
-  THead,
-  TR,
-  Table,
 } from "@/shared/ui";
 
+/**
+ * Колонки таблицы: ширина колонок определяется их содержимым (самое длинное
+ * название группы, имя руководителя), а свободное место равномерно делится
+ * между колонками через `justify-between`.
+ */
+const GRID = "col-span-full grid grid-cols-subgrid items-center gap-x-4";
+
+/**
+ * A9 · Дашборд администратора (`/admin`). Раскладка и типографика те же,
+ * что на списке сотрудников: плитки `StatTile` 84 px, карточка с поиском,
+ * строки таблицы 50 px (имя 12.5, значения 12), меню «⋯» в последней колонке.
+ */
 export function AdminDashboardPage() {
   const navigate = useNavigate();
-  const { notify } = useToast();
   const [query, setQuery] = useState("");
 
   const groups = useMemo(() => {
@@ -37,11 +42,12 @@ export function AdminDashboardPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
-      <header className="flex shrink-0 flex-wrap items-end justify-between gap-4 pt-0">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-h1 font-bold text-ink">Мониторинг кампании</h1>
           <p className="mt-2 text-body text-muted">
-            Кампания {mockCampaign.year} · приём пожеланий до {mockCampaign.intakeUntil.toLowerCase()}
+            Кампания {mockCampaign.year} · приём пожеланий до{" "}
+            {mockCampaign.intakeUntil.toLowerCase()}
           </p>
         </div>
 
@@ -52,23 +58,21 @@ export function AdminDashboardPage() {
       </header>
 
       <div className="grid shrink-0 grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <KpiTile
+        <StatTile
           label="Сотрудников в кампании"
           value={mockCampaign.total}
           hint="3 контрольные группы"
-          icon={<Users size={16} strokeWidth={1.5} />}
         />
-        <KpiTile
+        <StatTile
           label="Заполнили пожелания"
           value={mockCampaign.filled}
           hint={`${mockCampaign.percent.toLocaleString("ru-RU")}% от штата`}
         />
-        <KpiTile label="На проверке" value={0} hint="с 1 ноября" />
-        <KpiTile
+        <StatTile label="На проверке" value={0} hint="с 1 ноября" />
+        <StatTile
           label="Не заполнили"
           value={mockCampaign.total - mockCampaign.filled}
           hint={`дедлайн через ${mockCampaign.deadlineInDays} дней`}
-          tone="dark"
         />
       </div>
 
@@ -85,6 +89,7 @@ export function AdminDashboardPage() {
             onChange={(event) => setQuery(event.target.value)}
           />
         }
+        bodyClassName="pt-[18px]"
         footer={
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span>
@@ -96,61 +101,72 @@ export function AdminDashboardPage() {
           </div>
         }
       >
-        <Table>
-          <THead>
-            <TR className="hover:bg-transparent">
-              <TH className="pr-4">Группа</TH>
-              <TH className="px-4">Участников</TH>
-              <TH className="px-4">Ролей</TH>
-              <TH className="px-4">Руководитель</TH>
-              <TH className="px-4">В кампании</TH>
-              <TH className="px-4">Статус</TH>
-              <TH className="w-10 pl-4 text-right">
+        <div className="scrollbar-subtle overflow-x-auto">
+          <div className="grid grid-cols-[max-content_max-content_max-content_max-content_max-content_max-content_auto] justify-between">
+            <div
+              className={`${GRID} border-b border-line-soft pb-2 text-table-head font-bold whitespace-nowrap text-faint uppercase`}
+            >
+              <span>Группа</span>
+              <span>Участников</span>
+              <span>Ролей</span>
+              <span>Руководитель</span>
+              <span>В кампании</span>
+              <span>Статус</span>
+              <span className="text-right">
                 <span className="sr-only">Действия</span>
-              </TH>
-            </TR>
-          </THead>
-          <TBody>
-            {groups.map((group) => (
-              <TR key={group.id}>
-                <TD className="pr-4 text-table-name font-semibold text-ink">{group.name}</TD>
-                <TD className="px-4">{group.members}</TD>
-                <TD className="px-4">{group.roles}</TD>
-                <TD className="px-4">{group.manager ?? "—"}</TD>
-                <TD className="px-4">{group.inCampaign ? "Участвует" : "Не участвует"}</TD>
-                <TD className="px-4">
-                  <StatusChip tone={group.status === "active" ? "dark" : "muted"}>
-                    {group.status === "active" ? "Активна" : "Архив"}
-                  </StatusChip>
-                </TD>
-                <TD className="pl-4 text-right">
-                  <button
-                    type="button"
-                    aria-label={`Действия: ${group.name}`}
-                    className="inline-flex h-7 w-7 items-center justify-center rounded-badge text-muted hover:bg-surface-muted hover:text-ink"
-                    onClick={() =>
-                      notify({
-                        title: "Меню действий",
-                        description: "Операции со строкой появятся вместе с CRUD-экраном.",
-                        tone: "info",
-                      })
-                    }
-                  >
-                    <MoreHorizontal aria-hidden size={16} strokeWidth={1.6} />
-                  </button>
-                </TD>
-              </TR>
-            ))}
-          </TBody>
-        </Table>
+              </span>
+            </div>
 
-        {groups.length === 0 ? (
-          <EmptyState
-            icon={<Users size={32} strokeWidth={1.5} />}
-            title="Группы не найдены"
-            description="Измените поисковый запрос или создайте новую контрольную группу."
-          />
-        ) : null}
+            <ul className="contents [&>li+li]:border-t [&>li+li]:border-line-soft">
+              {groups.map((group) => (
+                <li key={group.id} className={`${GRID} h-[50px]`}>
+                  <span className="whitespace-nowrap text-[12.5px] leading-[15px] font-semibold text-ink">
+                    {group.name}
+                  </span>
+                  <span className="text-[12px] leading-[15px] text-ink-soft">
+                    {group.members}
+                  </span>
+                  <span className="text-[12px] leading-[15px] text-ink-soft">{group.roles}</span>
+                  <span className="whitespace-nowrap text-[12px] leading-[15px] text-ink-soft">
+                    {group.manager ?? "—"}
+                  </span>
+                  <span className="whitespace-nowrap text-[12px] leading-[15px] text-ink-soft">
+                    {group.inCampaign ? "Участвует" : "Не участвует"}
+                  </span>
+                  <span>
+                    <StatusChip tone={group.status === "active" ? "dark" : "muted"}>
+                      {group.status === "active" ? "Активна" : "Архив"}
+                    </StatusChip>
+                  </span>
+                  <span className="flex justify-end">
+                    <RowActionsMenu
+                      ariaLabel={`Действия: ${group.name}`}
+                      items={[
+                        {
+                          label: "Открыть карточку",
+                          onClick: () => navigate(`/admin/groups/${group.id}`),
+                        },
+                        {
+                          label: "Участники и роли",
+                          onClick: () => navigate(`/admin/groups/${group.id}`),
+                        },
+                      ]}
+                    />
+                  </span>
+                </li>
+              ))}
+            </ul>
+
+            {groups.length === 0 ? (
+              <EmptyState
+                className="col-span-full"
+                icon={<Users size={32} strokeWidth={1.5} />}
+                title="Группы не найдены"
+                description="Измените поисковый запрос или создайте новую контрольную группу."
+              />
+            ) : null}
+          </div>
+        </div>
       </Card>
     </div>
   );

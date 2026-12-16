@@ -8,10 +8,12 @@ export type SelectProps = SelectHTMLAttributes<HTMLSelectElement> & {
   hint?: string;
   error?: string;
   children: ReactNode;
+  /** Переопределение стиля подписи для плотных экранов (A2). */
+  labelClassName?: string;
 };
 
 export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select(
-  { label, hint, error, className, id, children, required, ...props },
+  { label, hint, error, className, labelClassName, id, children, required, ...props },
   ref,
 ) {
   const generatedId = useId();
@@ -21,7 +23,10 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
   return (
     <div className="flex flex-col gap-1.5">
       {label ? (
-        <label htmlFor={selectId} className="text-caption font-medium text-ink-soft">
+        <label
+          htmlFor={selectId}
+          className={cn("text-caption font-medium text-ink-soft", labelClassName)}
+        >
           {label}
           {required ? <span className="text-accent-deep"> *</span> : null}
         </label>

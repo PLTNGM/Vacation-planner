@@ -8,9 +8,9 @@ export function AppShell() {
     <div className="flex h-screen flex-col overflow-hidden bg-page">
       <AppHeader />
 
-      <div className="mx-auto flex min-h-0 w-full max-w-[1920px] flex-1 items-stretch gap-9 px-8 pt-6 pb-6">
+      <div className="mx-auto flex min-h-0 w-full max-w-[1920px] flex-1 items-stretch gap-9 pt-6 pb-6 pl-8 pr-[5px]">
         <AdminSidebar />
-        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <main className="scrollbar-subtle flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto pr-[27px]">
           <Outlet />
         </main>
       </div>
