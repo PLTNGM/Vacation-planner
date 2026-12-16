@@ -6,6 +6,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from src.config import settings
 from src.db import engine
+from src.routers.accounts import router as accounts_router
+from src.routers.auth import router as auth_router
 from src.routers.calendar import router as calendar_router
 from src.routers.calendar_days import router as calendar_days_router
 from src.routers.calendar_holidays import router as calendar_holidays_router
@@ -44,6 +46,8 @@ app.add_middleware(
 )
 
 app.include_router(health_router)
+app.include_router(auth_router)
+app.include_router(accounts_router)
 app.include_router(calendar_router)
 app.include_router(calendar_days_router)
 app.include_router(calendar_holidays_router)

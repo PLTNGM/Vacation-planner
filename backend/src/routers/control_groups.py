@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from sqlalchemy import ColumnElement, case, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from src.auth import SystemRole, get_current_account, require_role
 from src.db import get_db
 from src.models.calendar import MAX_YEAR, MIN_YEAR
 from src.models.control_group import ControlGroup
@@ -80,7 +81,11 @@ async def _commit_control_group_or_conflict(
     return ControlGroupResponse.model_validate(saved)
 
 
-@router.get("", response_model=ControlGroupListResponse)
+@router.get(
+    "",
+    response_model=ControlGroupListResponse,
+    dependencies=[Depends(get_current_account)],
+)
 async def list_control_groups(
     db: Annotated[AsyncSession, Depends(get_db)],
     group_status: Annotated[EntityStatusFilter, Query(alias="status")] = "active",
@@ -143,7 +148,11 @@ async def list_control_groups(
     return ControlGroupListResponse(items=items, total=total, limit=limit, offset=offset)
 
 
-@router.get("/{group_id}", response_model=ControlGroupDetailResponse)
+@router.get(
+    "/{group_id}",
+    response_model=ControlGroupDetailResponse,
+    dependencies=[Depends(get_current_account)],
+)
 async def get_control_group(
     group_id: Annotated[int, Path(ge=1)],
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -217,7 +226,11 @@ async def get_control_group(
     )
 
 
-@router.get("/{group_id}/gantt", response_model=ControlGroupGanttResponse)
+@router.get(
+    "/{group_id}/gantt",
+    response_model=ControlGroupGanttResponse,
+    dependencies=[Depends(get_current_account)],
+)
 async def get_control_group_gantt_endpoint(
     group_id: Annotated[int, Path(ge=1)],
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -233,7 +246,12 @@ async def get_control_group_gantt_endpoint(
     )
 
 
-@router.post("", response_model=ControlGroupResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=ControlGroupResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_role(SystemRole.ADMIN))],
+)
 async def create_control_group(
     payload: ControlGroupCreate,
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -244,7 +262,11 @@ async def create_control_group(
     return await _commit_control_group_or_conflict(db, group)
 
 
-@router.patch("/{group_id}", response_model=ControlGroupResponse)
+@router.patch(
+    "/{group_id}",
+    response_model=ControlGroupResponse,
+    dependencies=[Depends(require_role(SystemRole.ADMIN))],
+)
 async def update_control_group(
     group_id: Annotated[int, Path(ge=1)],
     payload: ControlGroupUpdate,
@@ -268,7 +290,11 @@ async def update_control_group(
     return await _commit_control_group_or_conflict(db, group, before_commit=before_commit)
 
 
-@router.delete("/{group_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{group_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_role(SystemRole.ADMIN))],
+)
 async def archive_control_group(
     group_id: Annotated[int, Path(ge=1)],
     db: Annotated[AsyncSession, Depends(get_db)],
@@ -281,7 +307,11 @@ async def archive_control_group(
         await db.commit()
 
 
-@router.put("/{group_id}/members/{employee_id}/roles", response_model=ControlGroupMemberResponse)
+@router.put(
+    "/{group_id}/members/{employee_id}/roles",
+    response_model=ControlGroupMemberResponse,
+    dependencies=[Depends(require_role(SystemRole.ADMIN))],
+)
 async def set_member_roles(
     group_id: Annotated[int, Path(ge=1)],
     employee_id: Annotated[int, Path(ge=1)],
@@ -356,7 +386,11 @@ async def set_member_roles(
     )
 
 
-@router.delete("/{group_id}/members/{employee_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{group_id}/members/{employee_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_role(SystemRole.ADMIN))],
+)
 async def remove_group_member(
     group_id: Annotated[int, Path(ge=1)],
     employee_id: Annotated[int, Path(ge=1)],

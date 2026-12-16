@@ -291,13 +291,31 @@ def _validate_resolved_period(
         ) from exc
 
 
+async def _get_owned_request_employee_id_or_404(
+    db: AsyncSession,
+    request_id: int,
+    *,
+    owner_employee_id: int | None = None,
+) -> int:
+    """Возвращает автора заявки (404 при отсутствии) и проверяет ownership при заданном owner_employee_id (403)."""
+    employee_id = await _get_request_employee_id_or_404(db, request_id)
+    if owner_employee_id is not None and employee_id != owner_employee_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Недостаточно прав для доступа к заявке другого сотрудника",
+        )
+    return employee_id
+
+
 async def update_vacation_request(
     db: AsyncSession,
     request_id: int,
     payload: VacationRequestUpdate,
+    *,
+    owner_employee_id: int | None = None,
 ) -> VacationRequestResponse:
     """Частично обновляет pending-заявку; при передаче дат пересчитывает снэпшот и резерв."""
-    employee_id = await _get_request_employee_id_or_404(db, request_id)
+    employee_id = await _get_owned_request_employee_id_or_404(db, request_id, owner_employee_id=owner_employee_id)
     ensure_patch_fields_not_null(payload, ("start_date", "end_date"))
     employee, request = await _lock_employee_and_load_request(db, request_id=request_id, employee_id=employee_id)
 
@@ -577,9 +595,11 @@ async def cancel_vacation_request(
     db: AsyncSession,
     request_id: int,
     payload: VacationRequestCancel,
+    *,
+    owner_employee_id: int | None = None,
 ) -> VacationRequestResponse:
     """Отменяет pending- или approved-заявку; для approved создаёт запись возврата vacation_refund."""
-    employee_id = await _get_request_employee_id_or_404(db, request_id)
+    employee_id = await _get_owned_request_employee_id_or_404(db, request_id, owner_employee_id=owner_employee_id)
     await resolve_employee_or_404(
         db,
         payload.actor_employee_id,
