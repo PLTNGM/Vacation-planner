@@ -1,6 +1,13 @@
 /** Пути API v1. Строки не собираются в компонентах — только здесь. */
 export const endpoints = {
   health: "/health",
+  auth: {
+    login: "/auth/login",
+    refresh: "/auth/refresh",
+    logout: "/auth/logout",
+    me: "/auth/me",
+    register: "/auth/register",
+  },
   calendar: {
     list: "/calendar",
     day: (date: string) => `/calendar/days/${date}`,

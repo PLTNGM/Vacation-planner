@@ -1,11 +1,45 @@
 import { env } from "@/shared/config/env";
 
+import {
+  clearAuthTokens,
+  getAccessToken,
+  getAuthSessionGeneration,
+  getRefreshToken,
+  getRememberMe,
+  notifyUnauthorized,
+  setAuthTokens,
+} from "./auth-storage";
+import { endpoints } from "./endpoints";
 import { ApiError, type ApiErrorDetail, type ValidationIssue } from "./errors";
+import type { AuthRefreshRequest, AuthTokenResponse } from "./types";
 
 type RequestOptions = Omit<RequestInit, "body" | "method"> & {
   body?: unknown;
   signal?: AbortSignal;
 };
+
+const PUBLIC_AUTH_PATHS = new Set<string>([
+  endpoints.auth.login,
+  endpoints.auth.refresh,
+  endpoints.auth.logout,
+  endpoints.auth.register,
+]);
+
+let inFlightRefresh: Promise<AuthTokenResponse> | null = null;
+
+function isPublicAuthPath(path: string): boolean {
+  const cleanPath = path.split("?")[0] ?? path;
+  return PUBLIC_AUTH_PATHS.has(cleanPath);
+}
+
+function mergeHeaders(base: Record<string, string>, extra?: HeadersInit): Record<string, string> {
+  if (!extra) return base;
+  const merged = new Headers(base);
+  new Headers(extra).forEach((value, key) => {
+    merged.set(key, value);
+  });
+  return Object.fromEntries(merged.entries());
+}
 
 async function toApiError(response: Response): Promise<ApiError> {
   let payload: unknown;
@@ -28,20 +62,118 @@ async function toApiError(response: Response): Promise<ApiError> {
   return new ApiError(response.status, message, issues, payload);
 }
 
-async function request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
+async function performFetch(
+  method: string,
+  path: string,
+  options: RequestOptions,
+  attachBearer: boolean,
+): Promise<Response> {
   const { body, headers, ...rest } = options;
   const isFormData = typeof FormData !== "undefined" && body instanceof FormData;
+  const accessToken = attachBearer ? getAccessToken() : null;
 
-  const response = await fetch(`${env.apiBaseUrl}${path}`, {
+  const baseHeaders: Record<string, string> = {
+    Accept: "application/json",
+    ...(body !== undefined && !isFormData ? { "Content-Type": "application/json" } : {}),
+    ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+  };
+
+  return fetch(`${env.apiBaseUrl}${path}`, {
     ...rest,
     method,
-    headers: {
-      Accept: "application/json",
-      ...(body !== undefined && !isFormData ? { "Content-Type": "application/json" } : {}),
-      ...headers,
-    },
+    headers: mergeHeaders(baseHeaders, headers),
     body: isFormData ? body : body !== undefined ? JSON.stringify(body) : undefined,
   });
+}
+
+async function executeRefresh(
+  refreshToken: string,
+  rememberMe: boolean,
+  generation: number,
+): Promise<AuthTokenResponse> {
+  try {
+    const response = await performFetch(
+      "POST",
+      endpoints.auth.refresh,
+      {
+        body: { refresh_token: refreshToken } satisfies AuthRefreshRequest,
+      },
+      false,
+    );
+
+    if (!response.ok) {
+      throw await toApiError(response);
+    }
+
+    const data = (await response.json()) as AuthTokenResponse;
+    if (getAuthSessionGeneration() === generation) {
+      setAuthTokens({
+        accessToken: data.access_token,
+        refreshToken: data.refresh_token,
+        rememberMe,
+      });
+    }
+    return data;
+  } catch (error) {
+    if (getAuthSessionGeneration() === generation) {
+      clearAuthTokens();
+      notifyUnauthorized();
+    }
+    throw error;
+  }
+}
+
+/**
+ * Single-flight обновление пары токенов по refresh_token.
+ * Параллельные 401 разделяют один общий запрос, чтобы не сработала reuse-detection на сервере.
+ */
+export async function refreshAuthSession(): Promise<AuthTokenResponse> {
+  if (inFlightRefresh) {
+    return inFlightRefresh;
+  }
+
+  const refreshToken = getRefreshToken();
+  if (!refreshToken) {
+    clearAuthTokens();
+    notifyUnauthorized();
+    throw new ApiError(401, "Сессия истекла");
+  }
+
+  const generation = getAuthSessionGeneration();
+  const rememberMe = getRememberMe();
+
+  const refreshPromise = executeRefresh(refreshToken, rememberMe, generation).finally(() => {
+    if (inFlightRefresh === refreshPromise) {
+      inFlightRefresh = null;
+    }
+  });
+
+  inFlightRefresh = refreshPromise;
+  return refreshPromise;
+}
+
+async function request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
+  const isPublic = isPublicAuthPath(path);
+  const usedAccessToken = isPublic ? null : getAccessToken();
+
+  let response = await performFetch(method, path, options, !isPublic);
+
+  if (response.status === 401 && !isPublic) {
+    const refreshToken = getRefreshToken();
+    if (!refreshToken) {
+      clearAuthTokens();
+      notifyUnauthorized();
+      throw await toApiError(response);
+    }
+
+    const currentAccessToken = getAccessToken();
+    if (currentAccessToken && currentAccessToken !== usedAccessToken) {
+      response = await performFetch(method, path, options, true);
+    } else {
+      await refreshAuthSession();
+      response = await performFetch(method, path, options, true);
+    }
+  }
 
   if (!response.ok) {
     throw await toApiError(response);

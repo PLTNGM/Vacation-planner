@@ -138,7 +138,7 @@ export function AppHeader() {
             <div className="hidden sm:block">
               <p className="text-cell font-bold text-onDark">{userName}</p>
               <p className="mt-0.5 text-micro text-onDark-muted">
-                {user ? roleLabels[user.role] : "Не авторизован"}
+                {user ? roleLabels[user.systemRole] : "Не авторизован"}
               </p>
             </div>
           </div>
@@ -146,7 +146,7 @@ export function AppHeader() {
           {user ? (
             <button
               type="button"
-              onClick={signOut}
+              onClick={() => void signOut()}
               className="flex h-10 w-10 items-center justify-center rounded-pill text-onDark-muted transition-colors hover:bg-dark-elevated hover:text-onDark"
               aria-label="Выйти"
               title="Выйти"
