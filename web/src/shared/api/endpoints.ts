@@ -28,4 +28,17 @@ export const endpoints = {
     list: "/roles",
     detail: (id: number | string) => `/roles/${id}`,
   },
+  controlGroups: {
+    list: "/control-groups",
+    detail: (id: number | string) => `/control-groups/${id}`,
+    gantt: (id: number | string) => `/control-groups/${id}/gantt`,
+    memberRoles: (groupId: number | string, employeeId: number | string) =>
+      `/control-groups/${groupId}/members/${employeeId}/roles`,
+    member: (groupId: number | string, employeeId: number | string) =>
+      `/control-groups/${groupId}/members/${employeeId}`,
+  },
+  employees: {
+    list: "/employees",
+    detail: (id: number | string) => `/employees/${id}`,
+  },
 } as const;
