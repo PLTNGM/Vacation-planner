@@ -1,22 +1,22 @@
 import { Plus, X } from "lucide-react";
 
-import type { Membership } from "../model/useEmployeeForm";
+import type { Membership, SelectOption } from "../model/useEmployeeForm";
 
-import type { DictionaryOption } from "@/mocks/dictionaries";
 import { Button, Select } from "@/shared/ui";
 
 type MembershipEditorProps = {
-  groups: DictionaryOption[];
-  roles: DictionaryOption[];
+  groups: SelectOption[];
+  roles: SelectOption[];
   memberships: Membership[];
   draft: Membership;
   canAdd: boolean;
+  disabled?: boolean;
   onDraftChange: (membership: Membership) => void;
   onAdd: () => void;
   onRemove: (membership: Membership) => void;
 };
 
-function optionName(options: DictionaryOption[], id: string): string {
+function optionName(options: SelectOption[], id: string): string {
   return options.find((option) => option.id === id)?.name ?? "";
 }
 
@@ -35,6 +35,7 @@ export function MembershipEditor({
   memberships,
   draft,
   canAdd,
+  disabled = false,
   onDraftChange,
   onAdd,
   onRemove,
@@ -55,6 +56,7 @@ export function MembershipEditor({
           label="Контрольная группа"
           labelClassName={LABEL}
           value={draft.groupId}
+          disabled={disabled}
           onChange={(event) => onDraftChange({ ...draft, groupId: event.target.value })}
         >
           <option value="">Выберите группу</option>
@@ -69,6 +71,7 @@ export function MembershipEditor({
           label="Роль в команде"
           labelClassName={LABEL}
           value={draft.roleId}
+          disabled={disabled}
           onChange={(event) => onDraftChange({ ...draft, roleId: event.target.value })}
         >
           <option value="">Выберите роль</option>
@@ -84,7 +87,7 @@ export function MembershipEditor({
           aria-label="Добавить участие в контрольной группе"
           title="Добавить участие в контрольной группе"
           onClick={onAdd}
-          disabled={!canAdd}
+          disabled={disabled || !canAdd}
           className="h-11 w-11 px-0"
         >
           <Plus aria-hidden size={16} strokeWidth={2} />
@@ -111,8 +114,9 @@ export function MembershipEditor({
                   <button
                     type="button"
                     aria-label={`Убрать участие: ${label}`}
+                    disabled={disabled}
                     onClick={() => onRemove(membership)}
-                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-badge text-ink-soft hover:bg-surface hover:text-ink"
+                    className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-badge text-ink-soft hover:bg-surface hover:text-ink disabled:opacity-50"
                   >
                     <X aria-hidden size={14} strokeWidth={2} />
                   </button>

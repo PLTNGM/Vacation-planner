@@ -5,6 +5,8 @@ import { RadioGroup, Switch } from "@/shared/ui";
 type EmployeeAccountCardProps = {
   enabled: boolean;
   role: SystemRole | "";
+  error?: string;
+  disabled?: boolean;
   onEnabledChange: (enabled: boolean) => void;
   onRoleChange: (role: SystemRole) => void;
 };
@@ -16,6 +18,8 @@ type EmployeeAccountCardProps = {
 export function EmployeeAccountCard({
   enabled,
   role,
+  error,
+  disabled = false,
   onEnabledChange,
   onRoleChange,
 }: EmployeeAccountCardProps) {
@@ -35,6 +39,7 @@ export function EmployeeAccountCard({
         </div>
         <Switch
           checked={enabled}
+          disabled={disabled}
           onCheckedChange={onEnabledChange}
           aria-label="Создать учётную запись"
         />
@@ -47,10 +52,16 @@ export function EmployeeAccountCard({
         name="systemRole"
         value={role}
         options={systemRoleOptions}
-        disabled={!enabled}
+        disabled={disabled || !enabled}
         onValueChange={(next) => onRoleChange(next as SystemRole)}
         className="mt-3 min-h-0 flex-1"
       />
+
+      {error ? (
+        <p role="alert" className="mt-2 text-micro text-danger">
+          {error}
+        </p>
+      ) : null}
     </section>
   );
 }
