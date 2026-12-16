@@ -14,6 +14,7 @@ from src.config import settings
 from src.models.account import Account, SystemRole
 from src.models.employee import Employee
 from src.schemas.auth import normalize_email_input
+from src.seed import seed_database
 from src.services.security import hash_password, validate_password_policy
 
 _EMAIL_ADAPTER: TypeAdapter[EmailStr] = TypeAdapter(EmailStr)
@@ -42,6 +43,20 @@ def _build_parser() -> argparse.ArgumentParser:
         required=False,
         default=None,
         help="Опциональный ID активного сотрудника для привязки учётной записи",
+    )
+
+    seed_cmd = subparsers.add_parser("seed", help="Заполнить БД демонстрационными данными для разработки и тестирования")
+    seed_cmd.add_argument(
+        "--reset",
+        action="store_true",
+        help="Очистить таблицы (TRUNCATE CASCADE) перед заполнением",
+    )
+    seed_cmd.add_argument(
+        "--year",
+        type=int,
+        required=False,
+        default=None,
+        help="Базовый год для календаря, начислений и заявок (по умолчанию текущий)",
     )
     return parser
 
@@ -152,6 +167,20 @@ async def async_main(argv: Sequence[str] | None = None) -> int:
             f"Создана учётная запись администратора: id={account.id}, email={account.email}, "
             f"system_role={account.system_role.value}{emp_info}"
         )
+        return 0
+
+    if args.command == "seed":
+        summary = await seed_database(reset=args.reset, year=args.year)
+        print(
+            f"БД заполнена (год {summary.year}): "
+            f"ролей={summary.roles_count}, сотрудников={summary.employees_count}, "
+            f"групп={summary.control_groups_count}, назначений={summary.assignments_count}, "
+            f"заявок={summary.vacation_requests_count}, уведомлений={summary.notifications_count}"
+        )
+        print("Учётные записи для входа:")
+        for acc in summary.accounts:
+            emp_note = f"employee_id={acc.employee_id}" if acc.employee_id is not None else "без сотрудника"
+            print(f"  - {acc.system_role}: {acc.email} / {acc.password} ({emp_note})")
         return 0
 
     return 1

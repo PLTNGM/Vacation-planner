@@ -1,4 +1,4 @@
-.PHONY: check backend-lint backend-test backend-check backend-dev up down migrate web-check web-install web-dev
+.PHONY: check backend-lint backend-test backend-check backend-dev up down migrate seed seed-reset web-check web-install web-dev
 
 check: backend-check
 	@if [ -f web/package.json ]; then \
@@ -39,3 +39,9 @@ down:
 
 migrate:
 	cd backend && uv run alembic upgrade head
+
+seed:
+	cd backend && uv run python -m src.cli seed
+
+seed-reset:
+	cd backend && uv run python -m src.cli seed --reset
