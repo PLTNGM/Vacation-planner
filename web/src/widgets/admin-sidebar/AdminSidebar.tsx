@@ -51,7 +51,7 @@ function CampaignCard() {
 
 export function AdminSidebar() {
   const { user } = useAuth();
-  const items = adminNavigation.filter((item) => hasRole(user?.role, item.role));
+  const items = adminNavigation.filter((item) => hasRole(user?.systemRole, item.role));
 
   return (
     <aside className="hidden h-full w-[284px] shrink-0 flex-col overflow-y-auto rounded-card border border-line bg-surface p-3.5 pb-4 lg:flex">

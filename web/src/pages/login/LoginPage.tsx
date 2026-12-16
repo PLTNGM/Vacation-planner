@@ -1,17 +1,21 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Check, KeyRound, Lock, Mail } from "lucide-react";
+import { useState } from "react";
 import { useForm } from "react-hook-form";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { z } from "zod";
 
 import { useAuth } from "@/app/providers/useAuth";
 import { useToast } from "@/app/providers/useToast";
+import { AuthLoadingScreen } from "@/app/router/guards/AuthLoadingScreen";
 import { mockCampaign } from "@/mocks/dashboard";
+import { isApiError } from "@/shared/api/errors";
 import { Button, Input, Logo } from "@/shared/ui";
 
 const loginSchema = z.object({
-  email: z.string().min(1, "Укажите рабочий e-mail").email("Неверный формат e-mail"),
+  email: z.string().trim().min(1, "Укажите рабочий e-mail").email("Неверный формат e-mail"),
   password: z.string().min(1, "Введите пароль"),
+  rememberMe: z.boolean(),
 });
 
 type LoginValues = z.infer<typeof loginSchema>;
@@ -23,26 +27,72 @@ const features = [
 ] as const;
 
 export function LoginPage() {
-  const { signIn } = useAuth();
+  const { user, isLoading, signIn } = useAuth();
   const { notify } = useToast();
   const navigate = useNavigate();
   const location = useLocation();
   const from = (location.state as { from?: string } | null)?.from ?? "/admin";
+  const [serverError, setServerError] = useState<string | null>(null);
 
   const {
     register,
     handleSubmit,
+    setError,
     formState: { errors, isSubmitting },
   } = useForm<LoginValues>({
     resolver: zodResolver(loginSchema),
-    defaultValues: { email: "y.votinov@company.ru", password: "" },
+    defaultValues: { email: "", password: "", rememberMe: false },
   });
 
-  const onSubmit = (_values: LoginValues) => {
-    // Backend авторизации пока нет: вход выполняется демонстрационной учётной записью.
-    signIn({ id: "u-1", name: "Ярослав Вотинов", role: "admin" });
-    notify({ title: "Вы вошли как администратор", tone: "success" });
-    navigate(from, { replace: true });
+  if (isLoading) {
+    return <AuthLoadingScreen />;
+  }
+
+  if (user) {
+    return <Navigate to={from} replace />;
+  }
+
+  const onSubmit = async (values: LoginValues) => {
+    setServerError(null);
+    try {
+      await signIn(values.email, values.password, values.rememberMe);
+      notify({ title: "Вы вошли в систему", tone: "success" });
+      navigate(from, { replace: true });
+    } catch (error) {
+      if (isApiError(error)) {
+        if (error.isValidation) {
+          const fieldErrors = error.fieldErrors();
+          let hasMappedField = false;
+          if (fieldErrors.email) {
+            setError("email", { message: fieldErrors.email });
+            hasMappedField = true;
+          }
+          if (fieldErrors.password) {
+            setError("password", { message: fieldErrors.password });
+            hasMappedField = true;
+          }
+          if (!hasMappedField) {
+            setServerError(error.message);
+          }
+          return;
+        }
+        setServerError(error.message);
+        return;
+      }
+      setServerError("Не удалось выполнить вход. Попробуйте ещё раз.");
+    }
+  };
+
+  const handleSsoClick = () => {
+    notify({ title: "Корпоративный SSO пока не подключён", tone: "info" });
+  };
+
+  const handleForgotPassword = () => {
+    notify({
+      title: "Сброс пароля",
+      description: "Обратитесь к администратору для сброса пароля.",
+      tone: "info",
+    });
   };
 
   return (
@@ -99,6 +149,15 @@ export function LoginPage() {
             <p className="mt-2 text-caption text-muted">Корпоративная учётная запись</p>
 
             <form className="mt-8 flex flex-col gap-5" onSubmit={handleSubmit(onSubmit)} noValidate>
+              {serverError ? (
+                <div
+                  role="alert"
+                  className="rounded-control border border-danger/30 bg-danger/10 px-3.5 py-2.5 text-caption text-danger"
+                >
+                  {serverError}
+                </div>
+              ) : null}
+
               <Input
                 label="Рабочий e-mail"
                 type="email"
@@ -124,12 +183,17 @@ export function LoginPage() {
                   <input
                     type="checkbox"
                     className="h-4 w-4 rounded-[4px] border border-disabled [accent-color:var(--color-accent)]"
+                    {...register("rememberMe")}
                   />
                   Запомнить меня
                 </label>
-                <a href="#" className="text-cell font-semibold text-ink hover:underline">
+                <button
+                  type="button"
+                  onClick={handleForgotPassword}
+                  className="text-cell font-semibold text-ink hover:underline"
+                >
                   Забыли пароль?
-                </a>
+                </button>
               </div>
 
               <Button
@@ -148,7 +212,7 @@ export function LoginPage() {
               <span className="h-px flex-1 bg-line" />
             </div>
 
-            <Button variant="secondary" fullWidth className="h-12">
+            <Button variant="secondary" fullWidth className="h-12" onClick={handleSsoClick}>
               <KeyRound aria-hidden size={16} strokeWidth={1.5} className="text-ink" />
               Войти через корпоративный SSO
             </Button>

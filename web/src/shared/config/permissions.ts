@@ -5,6 +5,7 @@
 export const roles = ["employee", "manager", "admin"] as const;
 
 export type Role = (typeof roles)[number];
+export type SystemRole = Role;
 
 export const roleLabels: Record<Role, string> = {
   employee: "Сотрудник",
