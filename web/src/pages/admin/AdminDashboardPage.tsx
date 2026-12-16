@@ -1,53 +1,30 @@
-import { useMemo, useState } from "react";
-
-import { Download, Users } from "lucide-react";
+import { AlertCircle, CheckCircle2, Clock, Download, FilePen, Users } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
-import { mockCampaign, mockGroups } from "@/mocks/dashboard";
-import {
-  Button,
-  Card,
-  EmptyState,
-  RowActionsMenu,
-  SearchInput,
-  StatTile,
-  StatusChip,
-} from "@/shared/ui";
+import { useToast } from "@/app/providers/useToast";
+import { CampaignsSideCard, MonitoringCard, MonitorKpiTile } from "@/features/dashboard";
+import { mockMonitoringSummary } from "@/mocks/dashboard-monitoring";
+import { Button } from "@/shared/ui";
 
 /**
- * Колонки таблицы: ширина колонок определяется их содержимым (самое длинное
- * название группы, имя руководителя), а свободное место равномерно делится
- * между колонками через `justify-between`.
- */
-const GRID = "col-span-full grid grid-cols-subgrid items-center gap-x-4";
-
-/**
- * A9 · Дашборд администратора (`/admin`). Раскладка и типографика те же,
- * что на списке сотрудников: плитки `StatTile` 84 px, карточка с поиском,
- * строки таблицы 50 px (имя 12.5, значения 12), меню «⋯» в последней колонке.
+ * A9 · Мониторинг кампании (`/admin`, фрейм 7583).
+ * Пять KPI-плиток с иконками, слева карточка «Кампании» с текущим сбором пожеланий,
+ * справа «Мониторинг заполнения» с поиском, фильтром подразделений, чипами и таблицей.
  */
 export function AdminDashboardPage() {
   const navigate = useNavigate();
-  const [query, setQuery] = useState("");
-
-  const groups = useMemo(() => {
-    const normalized = query.trim().toLowerCase();
-    if (!normalized) return mockGroups;
-    return mockGroups.filter(
-      (group) =>
-        group.name.toLowerCase().includes(normalized) ||
-        (group.manager ?? "").toLowerCase().includes(normalized),
-    );
-  }, [query]);
+  const { notify } = useToast();
+  const summary = mockMonitoringSummary;
+  const percentLabel = summary.percent.toLocaleString("ru-RU");
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
+    <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-4">
-        <div>
+        <div className="min-w-0">
           <h1 className="text-h1 font-bold text-ink">Мониторинг кампании</h1>
           <p className="mt-2 text-body text-muted">
-            Кампания {mockCampaign.year} · приём пожеланий до{" "}
-            {mockCampaign.intakeUntil.toLowerCase()}
+            Кампания {summary.year} · приём пожеланий до {summary.intakeUntil} · согласование до{" "}
+            {summary.approvalUntil}
           </p>
         </div>
 
@@ -57,117 +34,69 @@ export function AdminDashboardPage() {
         </Button>
       </header>
 
-      <div className="grid shrink-0 grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatTile
+      <div className="mt-4 grid shrink-0 grid-cols-2 gap-[14px] lg:grid-cols-3 xl:grid-cols-5">
+        <MonitorKpiTile
           label="Сотрудников в кампании"
-          value={mockCampaign.total}
-          hint="3 контрольные группы"
+          value={summary.total}
+          caption={`${summary.groups} контрольные группы`}
+          icon={<Users aria-hidden size={17} strokeWidth={1.5} />}
         />
-        <StatTile
+        <MonitorKpiTile
           label="Заполнили пожелания"
-          value={mockCampaign.filled}
-          hint={`${mockCampaign.percent.toLocaleString("ru-RU")}% от штата`}
+          value={summary.filled}
+          caption={`${percentLabel} % от штата`}
+          icon={<FilePen aria-hidden size={17} strokeWidth={1.5} />}
         />
-        <StatTile label="На проверке" value={0} hint="с 1 ноября" />
-        <StatTile
+        <MonitorKpiTile
+          label="На проверке"
+          value={summary.review}
+          caption="проверка с 1 ноября"
+          icon={<Clock aria-hidden size={17} strokeWidth={1.5} />}
+        />
+        <MonitorKpiTile
+          label="Согласовано"
+          value={summary.approved}
+          caption="согласование с 1 ноября"
+          icon={<CheckCircle2 aria-hidden size={17} strokeWidth={1.5} />}
+        />
+        <MonitorKpiTile
+          tone="dark"
           label="Не заполнили"
-          value={mockCampaign.total - mockCampaign.filled}
-          hint={`дедлайн через ${mockCampaign.deadlineInDays} дней`}
+          value={summary.missing}
+          caption={`дедлайн через ${summary.deadlineInDays} дней`}
+          icon={<AlertCircle aria-hidden size={17} strokeWidth={1.5} />}
         />
       </div>
 
-      <Card
-        className="min-h-0 flex-1"
-        title="Все группы"
-        count={groups.length}
-        subtitle={`Участники, роли и участие в кампании ${mockCampaign.year}`}
-        actions={
-          <SearchInput
-            className="w-[300px]"
-            placeholder="Поиск группы"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        }
-        bodyClassName="pt-[18px]"
-        footer={
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span>
-              Показано {groups.length} из {mockGroups.length} групп
-            </span>
-            <span className="text-faint">
-              Сотрудник может входить в несколько контрольных групп
-            </span>
-          </div>
-        }
-      >
-        <div className="scrollbar-subtle overflow-x-auto">
-          <div className="grid grid-cols-[max-content_max-content_max-content_max-content_max-content_max-content_auto] justify-between">
-            <div
-              className={`${GRID} border-b border-line-soft pb-2 text-table-head font-bold whitespace-nowrap text-faint uppercase`}
-            >
-              <span>Группа</span>
-              <span>Участников</span>
-              <span>Ролей</span>
-              <span>Руководитель</span>
-              <span>В кампании</span>
-              <span>Статус</span>
-              <span className="text-right">
-                <span className="sr-only">Действия</span>
-              </span>
-            </div>
+      <div className="mt-4 flex min-h-0 flex-1 gap-4">
+        <CampaignsSideCard
+          onCreate={() => navigate("/admin/campaigns/new")}
+          onSelect={(year) => {
+            if (year === summary.year) {
+              navigate("/admin/campaigns/preview");
+            } else {
+              navigate("/admin/campaigns");
+            }
+          }}
+          onRemind={() =>
+            notify({
+              title: "Напоминания отправлены",
+              description: `${summary.missing} сотрудникам без заполненных пожеланий`,
+              tone: "success",
+            })
+          }
+        />
 
-            <ul className="contents [&>li+li]:border-t [&>li+li]:border-line-soft">
-              {groups.map((group) => (
-                <li key={group.id} className={`${GRID} h-[50px]`}>
-                  <span className="whitespace-nowrap text-[12.5px] leading-[15px] font-semibold text-ink">
-                    {group.name}
-                  </span>
-                  <span className="text-[12px] leading-[15px] text-ink-soft">
-                    {group.members}
-                  </span>
-                  <span className="text-[12px] leading-[15px] text-ink-soft">{group.roles}</span>
-                  <span className="whitespace-nowrap text-[12px] leading-[15px] text-ink-soft">
-                    {group.manager ?? "—"}
-                  </span>
-                  <span className="whitespace-nowrap text-[12px] leading-[15px] text-ink-soft">
-                    {group.inCampaign ? "Участвует" : "Не участвует"}
-                  </span>
-                  <span>
-                    <StatusChip tone={group.status === "active" ? "dark" : "muted"}>
-                      {group.status === "active" ? "Активна" : "Архив"}
-                    </StatusChip>
-                  </span>
-                  <span className="flex justify-end">
-                    <RowActionsMenu
-                      ariaLabel={`Действия: ${group.name}`}
-                      items={[
-                        {
-                          label: "Открыть карточку",
-                          onClick: () => navigate(`/admin/groups/${group.id}`),
-                        },
-                        {
-                          label: "Участники и роли",
-                          onClick: () => navigate(`/admin/groups/${group.id}`),
-                        },
-                      ]}
-                    />
-                  </span>
-                </li>
-              ))}
-            </ul>
-
-            {groups.length === 0 ? (
-              <EmptyState
-                className="col-span-full"
-                icon={<Users size={32} strokeWidth={1.5} />}
-                title="Группы не найдены"
-                description="Измените поисковый запрос или создайте новую контрольную группу."
-              />
-            ) : null}
-          </div>
-        </div>
-      </Card>
+        <MonitoringCard
+          onExport={() =>
+            notify({
+              title: "Файл Excel сформирован",
+              description: `Мониторинг кампании ${summary.year} · ${summary.total} сотрудников`,
+              tone: "success",
+            })
+          }
+        />
+      </div>
     </div>
   );
 }
