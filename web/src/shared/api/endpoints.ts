@@ -24,4 +24,8 @@ export const endpoints = {
     read: (id: number | string) => `/notifications/${id}/read`,
     readAll: "/notifications/read-all",
   },
+  roles: {
+    list: "/roles",
+    detail: (id: number | string) => `/roles/${id}`,
+  },
 } as const;

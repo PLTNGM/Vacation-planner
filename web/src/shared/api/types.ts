@@ -51,6 +51,33 @@ export type AuthLogoutRequest = {
   refresh_token: string;
 };
 
+export type RoleResponse = {
+  id: number;
+  name: string;
+  description: string | null;
+  color: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type RoleBriefResponse = {
+  id: number;
+  name: string;
+  color: string;
+};
+
+export type RoleCreate = {
+  name: string;
+  description?: string | null;
+  color: string;
+};
+
+export type RoleUpdate = {
+  name?: string | null;
+  description?: string | null;
+  color?: string | null;
+};
+
 export type CalendarDayType = "holiday" | "day_off" | "shortened" | "working_day";
 export type CalendarDaySource = "xml_import" | "manual";
 
