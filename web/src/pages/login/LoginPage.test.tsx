@@ -47,6 +47,7 @@ function renderLoginPage(initialEntries: Array<string | { pathname: string; stat
           <Routes>
             <Route path="/login" element={<LoginPage />} />
             <Route path="/admin" element={<div>Кабинет администратора — главная</div>} />
+            <Route path="/admin/reports" element={<div>Отчёты руководителя</div>} />
             <Route path="/admin/groups" element={<div>Контрольные группы</div>} />
           </Routes>
         </ToastProvider>
@@ -181,6 +182,52 @@ describe("LoginPage", () => {
 
     await waitFor(() => {
       expect(screen.getByText("Кабинет администратора — главная")).toBeInTheDocument();
+    });
+  });
+
+  it("после входа без state.from перенаправляет manager в /admin/reports и employee в /admin/groups", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(
+        makeTokenResponse({
+          account: {
+            ...makeTokenResponse().account,
+            system_role: "manager",
+          },
+        }),
+      ),
+    );
+
+    const managerView = renderLoginPage();
+
+    await userEvent.type(screen.getByLabelText("Рабочий e-mail"), "manager@company.ru");
+    await userEvent.type(screen.getByLabelText("Пароль"), "password123");
+    await userEvent.click(screen.getByRole("button", { name: "Войти" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Отчёты руководителя")).toBeInTheDocument();
+    });
+    managerView.unmount();
+
+    resetAuthClientState();
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(
+        makeTokenResponse({
+          account: {
+            ...makeTokenResponse().account,
+            system_role: "employee",
+          },
+        }),
+      ),
+    );
+
+    renderLoginPage();
+
+    await userEvent.type(screen.getByLabelText("Рабочий e-mail"), "employee@company.ru");
+    await userEvent.type(screen.getByLabelText("Пароль"), "password123");
+    await userEvent.click(screen.getByRole("button", { name: "Войти" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Контрольные группы")).toBeInTheDocument();
     });
   });
 });
