@@ -1,0 +1,512 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { ToastProvider } from "@/app/providers/ToastProvider";
+import { useSelectedYear } from "@/app/providers/useSelectedYear";
+import { YearProvider } from "@/app/providers/YearProvider";
+
+import { AdminDashboardPage } from "./AdminDashboardPage";
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function YearSwitcherHarness() {
+  const { selectedYear, setSelectedYear } = useSelectedYear();
+  return (
+    <div>
+      <span data-testid="selected-year">{selectedYear}</span>
+      <button type="button" onClick={() => setSelectedYear(2027)}>
+        Переключить на 2027
+      </button>
+    </div>
+  );
+}
+
+function renderDashboard(defaultYear = 2026) {
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+    },
+  });
+
+  return render(
+    <MemoryRouter initialEntries={["/admin"]}>
+      <QueryClientProvider client={client}>
+        <YearProvider defaultYear={defaultYear} enabled={false}>
+          <ToastProvider>
+            <YearSwitcherHarness />
+            <Routes>
+              <Route path="/admin" element={<AdminDashboardPage />} />
+              <Route path="/admin/reports" element={<div>Отчёты и выгрузка</div>} />
+            </Routes>
+          </ToastProvider>
+        </YearProvider>
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+}
+
+const sampleEmployees = [
+  {
+    id: 1,
+    last_name: "Кузнецова",
+    first_name: "Анна",
+    middle_name: "Ивановна",
+    full_name: "Кузнецова Анна Ивановна",
+    email: "kuznetsova@company.ru",
+    tab_number: "00101",
+    department: "Финансы",
+    position: "Ведущий аналитик",
+    annual_vacation_days: 28,
+    is_active: true,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  },
+  {
+    id: 2,
+    last_name: "Соколов",
+    first_name: "Дмитрий",
+    middle_name: null,
+    full_name: "Соколов Дмитрий",
+    email: "sokolov@company.ru",
+    tab_number: "00102",
+    department: "ИТ",
+    position: "Системный аналитик",
+    annual_vacation_days: 28,
+    is_active: true,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  },
+  {
+    id: 3,
+    last_name: "Морозова",
+    first_name: "Елена",
+    middle_name: null,
+    full_name: "Морозова Елена",
+    email: "morozova@company.ru",
+    tab_number: "00103",
+    department: "HR",
+    position: "HR-специалист",
+    annual_vacation_days: 28,
+    is_active: true,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  },
+  {
+    id: 4,
+    last_name: "Волков",
+    first_name: "Павел",
+    middle_name: null,
+    full_name: "Волков Павел",
+    email: "volkov@company.ru",
+    tab_number: "00104",
+    department: "Разработка",
+    position: "Разработчик",
+    annual_vacation_days: 31,
+    is_active: true,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  },
+];
+
+const sampleGroups = [
+  {
+    id: 10,
+    name: "Платёжный контур",
+    description: null,
+    is_active: true,
+    active_members_count: 2,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  },
+  {
+    id: 11,
+    name: "Финансовый учёт",
+    description: null,
+    is_active: true,
+    active_members_count: 2,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  },
+];
+
+const requests2026 = [
+  {
+    id: 101,
+    employee_id: 1,
+    employee_full_name: "Кузнецова Анна Ивановна",
+    start_date: "2026-06-01",
+    end_date: "2026-06-14",
+    status: "approved",
+    calendar_days: 14,
+    vacation_days: 14,
+    excluded_holidays: 0,
+    unverified_years: [],
+    comment: null,
+    reviewer_id: 99,
+    reviewer_full_name: "Админ",
+    reviewed_at: "2026-02-01T10:00:00Z",
+    decision_comment: null,
+    created_at: "2026-01-15T10:00:00Z",
+    updated_at: "2026-02-01T10:00:00Z",
+  },
+  {
+    id: 102,
+    employee_id: 1,
+    employee_full_name: "Кузнецова Анна Ивановна",
+    start_date: "2026-09-01",
+    end_date: "2026-09-07",
+    status: "approved",
+    calendar_days: 7,
+    vacation_days: 7,
+    excluded_holidays: 0,
+    unverified_years: [],
+    comment: null,
+    reviewer_id: 99,
+    reviewer_full_name: "Админ",
+    reviewed_at: "2026-02-02T10:00:00Z",
+    decision_comment: null,
+    created_at: "2026-01-16T10:00:00Z",
+    updated_at: "2026-02-02T10:00:00Z",
+  },
+  {
+    id: 103,
+    employee_id: 2,
+    employee_full_name: "Соколов Дмитрий",
+    start_date: "2026-07-06",
+    end_date: "2026-07-19",
+    status: "pending",
+    calendar_days: 14,
+    vacation_days: 14,
+    excluded_holidays: 0,
+    unverified_years: [],
+    comment: null,
+    reviewer_id: null,
+    reviewer_full_name: null,
+    reviewed_at: null,
+    decision_comment: null,
+    created_at: "2026-01-20T10:00:00Z",
+    updated_at: "2026-01-20T10:00:00Z",
+  },
+  {
+    id: 104,
+    employee_id: 3,
+    employee_full_name: "Морозова Елена",
+    start_date: "2026-08-03",
+    end_date: "2026-08-16",
+    status: "rejected",
+    calendar_days: 14,
+    vacation_days: 14,
+    excluded_holidays: 0,
+    unverified_years: [],
+    comment: null,
+    reviewer_id: 99,
+    reviewer_full_name: "Админ",
+    reviewed_at: "2026-02-05T10:00:00Z",
+    decision_comment: "Пересечение",
+    created_at: "2026-01-25T10:00:00Z",
+    updated_at: "2026-02-05T10:00:00Z",
+  },
+  {
+    id: 105,
+    employee_id: 4,
+    employee_full_name: "Волков Павел",
+    start_date: "2026-10-05",
+    end_date: "2026-10-14",
+    status: "cancelled",
+    calendar_days: 10,
+    vacation_days: 10,
+    excluded_holidays: 0,
+    unverified_years: [],
+    comment: null,
+    reviewer_id: null,
+    reviewer_full_name: null,
+    reviewed_at: null,
+    decision_comment: null,
+    created_at: "2026-01-26T10:00:00Z",
+    updated_at: "2026-02-06T10:00:00Z",
+  },
+];
+
+const requests2027 = [
+  {
+    id: 201,
+    employee_id: 4,
+    employee_full_name: "Волков Павел",
+    start_date: "2027-05-10",
+    end_date: "2027-05-23",
+    status: "pending",
+    calendar_days: 14,
+    vacation_days: 14,
+    excluded_holidays: 0,
+    unverified_years: [],
+    comment: null,
+    reviewer_id: null,
+    reviewer_full_name: null,
+    reviewed_at: null,
+    decision_comment: null,
+    created_at: "2026-10-01T10:00:00Z",
+    updated_at: "2026-10-01T10:00:00Z",
+  },
+];
+
+describe("AdminDashboardPage", () => {
+  const fetchMock = vi.fn<typeof fetch>();
+
+  beforeEach(() => {
+    vi.stubGlobal("fetch", fetchMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    fetchMock.mockReset();
+  });
+
+  it("загружает реальные агрегаты за выбранный год, считает KPI, убирает CampaignsSideCard и перезапрашивает заявки при смене года", async () => {
+    const requestedUrls: string[] = [];
+
+    fetchMock.mockImplementation((input) => {
+      const url = new URL(String(input), "http://localhost");
+      requestedUrls.push(`${url.pathname}${url.search}`);
+
+      if (url.pathname === "/api/v1/employees") {
+        expect(url.searchParams.get("status")).toBe("active");
+        expect(url.searchParams.get("limit")).toBe("200");
+        return Promise.resolve(
+          jsonResponse({ items: sampleEmployees, total: 4, limit: 200, offset: 0 }),
+        );
+      }
+
+      if (url.pathname === "/api/v1/control-groups") {
+        expect(url.searchParams.get("status")).toBe("active");
+        expect(url.searchParams.get("limit")).toBe("200");
+        return Promise.resolve(
+          jsonResponse({ items: sampleGroups, total: 2, limit: 200, offset: 0 }),
+        );
+      }
+
+      if (url.pathname === "/api/v1/vacation-requests") {
+        const dateFrom = url.searchParams.get("date_from");
+        const dateTo = url.searchParams.get("date_to");
+        expect(url.searchParams.get("limit")).toBe("200");
+
+        if (dateFrom === "2026-01-01" && dateTo === "2026-12-31") {
+          return Promise.resolve(
+            jsonResponse({ items: requests2026, total: requests2026.length, limit: 200, offset: 0 }),
+          );
+        }
+        if (dateFrom === "2027-01-01" && dateTo === "2027-12-31") {
+          return Promise.resolve(
+            jsonResponse({ items: requests2027, total: requests2027.length, limit: 200, offset: 0 }),
+          );
+        }
+      }
+
+      throw new Error(`Unexpected request: ${url.pathname}${url.search}`);
+    });
+
+    renderDashboard(2026);
+
+    await waitFor(() => {
+      expect(screen.getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
+    });
+
+    // Моковая карточка кампаний и напоминание удалены
+    expect(screen.queryByText(/Напомнить/)).not.toBeInTheDocument();
+    expect(screen.queryByText("Текущая кампания")).not.toBeInTheDocument();
+    expect(screen.queryByText("Сроки кампании")).not.toBeInTheDocument();
+
+    // Проверка KPI-плиток за 2026 год
+    const kpiSection = screen.getByRole("region", { name: "Сводные показатели" });
+
+    const activeEmployeesTile = within(kpiSection).getByText("Активные сотрудники").closest("div");
+    expect(activeEmployeesTile).toHaveTextContent("4");
+
+    const groupsTile = within(kpiSection).getByText("Контрольные группы").closest("div");
+    expect(groupsTile).toHaveTextContent("2");
+
+    const pendingTile = within(kpiSection).getByText("На согласовании").closest("div");
+    expect(pendingTile).toHaveTextContent("1");
+    expect(pendingTile).toHaveTextContent("1 заявка");
+
+    const approvedTile = within(kpiSection).getByText("Согласовано").closest("div");
+    expect(approvedTile).toHaveTextContent("1");
+    expect(approvedTile).toHaveTextContent("2 заявки");
+
+    const withoutRequestsTile = within(kpiSection).getByText("Без заявок").closest("div");
+    expect(withoutRequestsTile).toHaveTextContent("2");
+
+    // Смена года на 2027 вызывает новый запрос /vacation-requests?date_from=2027-01-01&date_to=2027-12-31
+    await userEvent.click(screen.getByRole("button", { name: "Переключить на 2027" }));
+
+    await waitFor(() => {
+      expect(
+        requestedUrls.some((item) =>
+          item.includes("/api/v1/vacation-requests?date_from=2027-01-01&date_to=2027-12-31"),
+        ),
+      ).toBe(true);
+    });
+
+    await waitFor(() => {
+      const updatedApprovedTile = within(kpiSection).getByText("Согласовано").closest("div");
+      expect(updatedApprovedTile).toHaveTextContent("0");
+    });
+
+    const updatedWithoutTile = within(kpiSection).getByText("Без заявок").closest("div");
+    expect(updatedWithoutTile).toHaveTextContent("3");
+  });
+
+  it("фильтрует таблицу мониторинга по поиску, подразделению и чипам статусов с учётом дней отпуска", async () => {
+    const employeesWithNullDept = [
+      ...sampleEmployees,
+      {
+        id: 5,
+        last_name: "Новиков",
+        first_name: "Игорь",
+        middle_name: null,
+        full_name: "Новиков Игорь",
+        email: "novikov@company.ru",
+        tab_number: null,
+        department: null,
+        position: null,
+        annual_vacation_days: 28,
+        is_active: true,
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      },
+    ];
+
+    fetchMock.mockImplementation((input) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/v1/employees") {
+        return Promise.resolve(
+          jsonResponse({ items: employeesWithNullDept, total: 5, limit: 200, offset: 0 }),
+        );
+      }
+      if (url.pathname === "/api/v1/control-groups") {
+        return Promise.resolve(
+          jsonResponse({ items: sampleGroups, total: 2, limit: 200, offset: 0 }),
+        );
+      }
+      if (url.pathname === "/api/v1/vacation-requests") {
+        return Promise.resolve(
+          jsonResponse({ items: requests2026, total: requests2026.length, limit: 200, offset: 0 }),
+        );
+      }
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    });
+
+    renderDashboard(2026);
+
+    await waitFor(() => {
+      expect(screen.getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
+    });
+
+    // Дни отпуска: Кузнецова (14+7=21/28), Соколов (14/28), Морозова (0/28, rejected), Волков (0/31, cancelled игнорируется)
+    const list = screen.getByRole("list");
+    expect(within(list).getByText("Кузнецова Анна Ивановна").closest("li")).toHaveTextContent(
+      "21/28 дн.",
+    );
+    expect(within(list).getByText("Соколов Дмитрий").closest("li")).toHaveTextContent("14/28 дн.");
+    expect(within(list).getByText("Морозова Елена").closest("li")).toHaveTextContent("0/28 дн.");
+    expect(within(list).getByText("Волков Павел").closest("li")).toHaveTextContent("0/31 дн.");
+
+    // Динамический список подразделений без null/пустых значений
+    const departmentSelect = screen.getByLabelText("Подразделение");
+    const options = within(departmentSelect)
+      .getAllByRole("option")
+      .map((opt) => opt.textContent);
+    expect(options).toEqual(["Все подразделения", "ИТ", "Разработка", "Финансы", "HR"]);
+
+    // Фильтрация по чипам статусов и проверка счётчиков
+    const chipApproved = screen.getByRole("button", { name: /Согласовано/ });
+    expect(chipApproved).toHaveTextContent("1");
+    await userEvent.click(chipApproved);
+    expect(within(list).getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
+    expect(within(list).queryByText("Соколов Дмитрий")).not.toBeInTheDocument();
+
+    const chipRejected = screen.getByRole("button", { name: /Отклонено/ });
+    expect(chipRejected).toHaveTextContent("1");
+    await userEvent.click(chipRejected);
+    expect(within(list).getByText("Морозова Елена")).toBeInTheDocument();
+    expect(within(list).queryByText("Кузнецова Анна Ивановна")).not.toBeInTheDocument();
+
+    const chipEmpty = screen.getByRole("button", { name: /Без заявок/ });
+    expect(chipEmpty).toHaveTextContent("2");
+    await userEvent.click(chipEmpty);
+    expect(within(list).getByText("Волков Павел")).toBeInTheDocument();
+    expect(within(list).getByText("Новиков Игорь")).toBeInTheDocument();
+
+    const chipAll = screen.getByRole("button", { name: /Все/ });
+    expect(chipAll).toHaveTextContent("5");
+    await userEvent.click(chipAll);
+
+    // Фильтр по подразделению
+    await userEvent.selectOptions(departmentSelect, "ИТ");
+    expect(within(list).getByText("Соколов Дмитрий")).toBeInTheDocument();
+    expect(within(list).queryByText("Кузнецова Анна Ивановна")).not.toBeInTheDocument();
+
+    await userEvent.selectOptions(departmentSelect, "all");
+
+    // Поиск по email
+    const searchInput = screen.getByPlaceholderText("Поиск сотрудника");
+    await userEvent.type(searchInput, "kuznetsova@");
+    expect(within(list).getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
+    expect(within(list).queryByText("Соколов Дмитрий")).not.toBeInTheDocument();
+  });
+
+  it("показывает скелетон загрузки, обрабатывает ошибку API с повтором и переходит в отчёты по Excel", async () => {
+    let shouldFail = true;
+
+    fetchMock.mockImplementation((input) => {
+      const url = new URL(String(input), "http://localhost");
+      if (shouldFail) {
+        return Promise.resolve(jsonResponse({ detail: "Сбой базы данных" }, 500));
+      }
+      if (url.pathname === "/api/v1/employees") {
+        return Promise.resolve(
+          jsonResponse({ items: sampleEmployees, total: 4, limit: 200, offset: 0 }),
+        );
+      }
+      if (url.pathname === "/api/v1/control-groups") {
+        return Promise.resolve(
+          jsonResponse({ items: sampleGroups, total: 2, limit: 200, offset: 0 }),
+        );
+      }
+      if (url.pathname === "/api/v1/vacation-requests") {
+        return Promise.resolve(
+          jsonResponse({ items: requests2026, total: requests2026.length, limit: 200, offset: 0 }),
+        );
+      }
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    });
+
+    renderDashboard(2026);
+
+    expect(screen.getByLabelText("Загрузка мониторинга сотрудников")).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(screen.getByText("Не удалось загрузить данные мониторинга")).toBeInTheDocument();
+    });
+    expect(screen.getByText("Сбой базы данных")).toBeInTheDocument();
+
+    shouldFail = false;
+    await userEvent.click(screen.getByRole("button", { name: "Повторить" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Выгрузить в Excel" }));
+    await waitFor(() => {
+      expect(screen.getByText("Отчёты и выгрузка")).toBeInTheDocument();
+    });
+  });
+});
