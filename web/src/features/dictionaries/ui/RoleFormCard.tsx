@@ -1,40 +1,49 @@
-import { Check, Info } from "lucide-react";
+import { Check } from "lucide-react";
 import { useEffect, useRef, type FormEvent } from "react";
 
-import { mockRolePalette } from "@/mocks/dictionaries";
+import { findRoleColorOption, ROLE_COLOR_PALETTE } from "@/entities/role";
 import { cn } from "@/shared/lib/cn";
-import { Button, Switch } from "@/shared/ui";
+import { Button } from "@/shared/ui";
 
 export type RoleFormValues = {
-  id: string | null;
+  id: number | null;
   name: string;
-  colorKey: string;
-  active: boolean;
+  description: string;
+  color: string;
+};
+
+export type RoleFormFieldErrors = {
+  name?: string;
+  description?: string;
+  color?: string;
 };
 
 type RoleFormCardProps = {
   values: RoleFormValues;
-  /** Сколько групп уже используют роль (для редактирования). */
-  usedGroups: number;
   error?: string;
+  fieldErrors?: RoleFormFieldErrors;
+  isSubmitting?: boolean;
   /** Меняется при нажатии «Добавить роль» — переводит фокус в поле названия. */
   focusKey?: number;
   onChange: (patch: Partial<RoleFormValues>) => void;
+  onCancelEdit?: () => void;
   onSubmit: () => void;
 };
 
 const LABEL = "text-[11.5px] leading-[14px] font-semibold text-muted";
 
 /**
- * Правая панель A4 «Новая роль» / «Редактирование роли»: название, цвет для
- * диаграммы Ганта, предпросмотр полосы, статус (архив вместо удаления) и сохранение.
+ * Правая панель A4 «Новая роль» / «Редактирование роли»: название, описание,
+ * цвет для диаграммы Ганта, предпросмотр полосы и сохранение.
  */
 export function RoleFormCard({
   values,
-  usedGroups,
   error,
+  fieldErrors,
+  isSubmitting = false,
   focusKey,
   onChange,
+  onCancelEdit,
   onSubmit,
 }: RoleFormCardProps) {
   const nameRef = useRef<HTMLInputElement>(null);
@@ -43,7 +52,8 @@ export function RoleFormCard({
     if (focusKey) nameRef.current?.focus();
   }, [focusKey]);
 
-  const color = mockRolePalette.find((item) => item.key === values.colorKey) ?? mockRolePalette[0];
+  const normalizedColor = values.color.trim().toUpperCase();
+  const paletteMatch = findRoleColorOption(normalizedColor);
   const isEdit = values.id !== null;
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -61,7 +71,7 @@ export function RoleFormCard({
         {isEdit ? "Редактирование роли" : "Новая роль"}
       </h2>
       <p className="mt-1 text-[11.5px] leading-[14px] text-muted">
-        Название и цвет для диаграммы Ганта
+        Название, описание и цвет для диаграммы Ганта
       </p>
 
       <label className="mt-5 flex flex-col gap-1.5">
@@ -72,30 +82,51 @@ export function RoleFormCard({
           value={values.name}
           onChange={(event) => onChange({ name: event.target.value })}
           placeholder="Например, «Аналитик»"
-          aria-invalid={error ? true : undefined}
+          aria-invalid={fieldErrors?.name ? true : undefined}
           className={cn(
             "h-11 w-full rounded-control border bg-surface px-3.5 text-[13px] text-ink placeholder:text-faint focus:border-accent focus:outline-none",
-            error ? "border-danger" : "border-line",
+            fieldErrors?.name ? "border-danger" : "border-line",
           )}
         />
-        {error ? <span className="text-micro text-danger">{error}</span> : null}
+        {fieldErrors?.name ? (
+          <span className="text-micro text-danger">{fieldErrors.name}</span>
+        ) : null}
+      </label>
+
+      <label className="mt-4 flex flex-col gap-1.5">
+        <span className={LABEL}>Описание</span>
+        <input
+          type="text"
+          value={values.description}
+          onChange={(event) => onChange({ description: event.target.value })}
+          placeholder="Необязательно, до 255 символов"
+          maxLength={255}
+          aria-invalid={fieldErrors?.description ? true : undefined}
+          className={cn(
+            "h-11 w-full rounded-control border bg-surface px-3.5 text-[13px] text-ink placeholder:text-faint focus:border-accent focus:outline-none",
+            fieldErrors?.description ? "border-danger" : "border-line",
+          )}
+        />
+        {fieldErrors?.description ? (
+          <span className="text-micro text-danger">{fieldErrors.description}</span>
+        ) : null}
       </label>
 
       <p className={cn(LABEL, "mt-4")}>Цвет для диаграммы</p>
       <div className="mt-2 flex flex-wrap gap-1.5" role="radiogroup" aria-label="Цвет роли">
-        {mockRolePalette.map((item) => {
-          const selected = item.key === values.colorKey;
+        {ROLE_COLOR_PALETTE.map((item) => {
+          const selected = item.hex === normalizedColor;
           return (
             <button
-              key={item.key}
+              key={item.hex}
               type="button"
               role="radio"
               aria-checked={selected}
               aria-label={`${item.label} (${item.hex})`}
-              onClick={() => onChange({ colorKey: item.key })}
+              onClick={() => onChange({ color: item.hex })}
+              style={{ backgroundColor: item.hex }}
               className={cn(
                 "flex h-11 w-11 items-center justify-center rounded-control transition-shadow",
-                item.swatchClass,
                 selected
                   ? "border-2 border-ink shadow-[inset_0_0_0_1px] shadow-surface"
                   : "border border-line-soft hover:opacity-90",
@@ -106,11 +137,7 @@ export function RoleFormCard({
                   aria-hidden
                   size={16}
                   strokeWidth={2.4}
-                  className={
-                    item.key === "accent" || item.key === "accent-hover"
-                      ? "text-ink"
-                      : "text-onDark"
-                  }
+                  className={item.lightSwatch ? "text-ink" : "text-onDark"}
                 />
               ) : null}
             </button>
@@ -118,8 +145,12 @@ export function RoleFormCard({
         })}
       </div>
       <p className="mt-2 text-[11px] leading-[14px] text-muted">
-        {color.hex} · {color.label}
+        {normalizedColor}
+        {paletteMatch ? ` · ${paletteMatch.label}` : ""}
       </p>
+      {fieldErrors?.color ? (
+        <span className="mt-1 text-micro text-danger">{fieldErrors.color}</span>
+      ) : null}
 
       <p className="mt-4 text-[10.5px] leading-[13px] font-semibold text-muted">Предпросмотр</p>
       <div className="mt-2 h-16 rounded-control bg-surface-soft px-3 pt-2.5">
@@ -127,45 +158,37 @@ export function RoleFormCard({
           {values.name.trim() || "Название роли"}
         </p>
         <div className="mt-2.5 flex items-center gap-2.5">
-          <span aria-hidden className={cn("h-2 w-[90px] rounded-dot", color.barClass)} />
-          <span aria-hidden className={cn("h-2 w-[60px] rounded-dot", color.barClass)} />
-        </div>
-      </div>
-
-      <div className="mt-5 border-t border-line pt-4">
-        <div className="flex items-start justify-between gap-4">
-          <div className="min-w-0">
-            <p className={LABEL}>Статус роли</p>
-            <p className="mt-1.5 text-[11.5px] leading-[14px] text-ink-soft">
-              {values.active
-                ? "Активна — доступна при назначении участников"
-                : "Архив — не предлагается в новых назначениях"}
-            </p>
-          </div>
-          <Switch
-            checked={values.active}
-            onCheckedChange={(checked) => onChange({ active: checked })}
-            aria-label="Статус роли: активна"
+          <span
+            aria-hidden
+            className="h-2 w-[90px] rounded-dot"
+            style={{ backgroundColor: normalizedColor }}
+          />
+          <span
+            aria-hidden
+            className="h-2 w-[60px] rounded-dot"
+            style={{ backgroundColor: normalizedColor }}
           />
         </div>
+      </div>
 
-        <p className="mt-4 flex items-start gap-2 text-[10.5px] leading-[13px] text-muted">
-          <Info aria-hidden size={15} strokeWidth={1.5} className="mt-px shrink-0 text-muted" />
-          {usedGroups > 0
-            ? `Роль используется в ${usedGroups} группах. Удаление заменится архивированием.`
-            : "Роль пока не используется в группах — её можно удалить без ограничений."}
+      {error ? (
+        <p
+          role="alert"
+          className="mt-4 rounded-control border border-danger/30 bg-danger/5 px-3 py-2 text-caption text-danger"
+        >
+          {error}
         </p>
-      </div>
+      ) : null}
 
-      <div className="mt-4 border-t border-line pt-4 text-[10.5px] leading-[15px] text-faint">
-        Архивная роль не предлагается в новых назначениях, но остаётся на старых графиках и в
-        истории.
-      </div>
-
-      <div className="mt-auto pt-6">
-        <Button type="submit" fullWidth>
-          Сохранить роль
+      <div className="mt-auto flex flex-col gap-2 pt-6">
+        <Button type="submit" fullWidth disabled={isSubmitting}>
+          {isSubmitting ? "Сохранение..." : "Сохранить роль"}
         </Button>
+        {isEdit && onCancelEdit ? (
+          <Button type="button" variant="secondary" fullWidth onClick={onCancelEdit} disabled={isSubmitting}>
+            Отмена
+          </Button>
+        ) : null}
       </div>
     </form>
   );
