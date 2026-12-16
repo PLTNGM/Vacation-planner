@@ -10,7 +10,17 @@ import { useToast } from "@/app/providers/useToast";
 import { AuthLoadingScreen } from "@/app/router/guards/AuthLoadingScreen";
 import { mockCampaign } from "@/mocks/dashboard";
 import { isApiError } from "@/shared/api/errors";
+import { getHomeRouteForRole } from "@/shared/config/permissions";
 import { Button, Input, Logo } from "@/shared/ui";
+
+function getSafeFrom(state: unknown): string | null {
+  const from = (state as { from?: unknown } | null)?.from;
+  if (typeof from !== "string") return null;
+  if (!from.startsWith("/") || from.startsWith("//") || from === "/login") {
+    return null;
+  }
+  return from;
+}
 
 const loginSchema = z.object({
   email: z.string().trim().min(1, "Укажите рабочий e-mail").email("Неверный формат e-mail"),
@@ -31,7 +41,7 @@ export function LoginPage() {
   const { notify } = useToast();
   const navigate = useNavigate();
   const location = useLocation();
-  const from = (location.state as { from?: string } | null)?.from ?? "/admin";
+  const safeFrom = getSafeFrom(location.state);
   const [serverError, setServerError] = useState<string | null>(null);
 
   const {
@@ -49,15 +59,15 @@ export function LoginPage() {
   }
 
   if (user) {
-    return <Navigate to={from} replace />;
+    return <Navigate to={safeFrom ?? getHomeRouteForRole(user.systemRole)} replace />;
   }
 
   const onSubmit = async (values: LoginValues) => {
     setServerError(null);
     try {
-      await signIn(values.email, values.password, values.rememberMe);
+      const signedInUser = await signIn(values.email, values.password, values.rememberMe);
       notify({ title: "Вы вошли в систему", tone: "success" });
-      navigate(from, { replace: true });
+      navigate(safeFrom ?? getHomeRouteForRole(signedInUser.systemRole), { replace: true });
     } catch (error) {
       if (isApiError(error)) {
         if (error.isValidation) {

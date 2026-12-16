@@ -77,3 +77,102 @@ export type RoleUpdate = {
   description?: string | null;
   color?: string | null;
 };
+
+export type CalendarDayType = "holiday" | "day_off" | "shortened" | "working_day";
+export type CalendarDaySource = "xml_import" | "manual";
+
+export type CalendarYearMetaResponse = {
+  year: number;
+  xml_date: string | null;
+  lang: string | null;
+  country: string | null;
+  imported_at: string;
+};
+
+export type CalendarHolidayBriefResponse = {
+  id: number;
+  title: string;
+};
+
+export type CalendarDayResponse = {
+  day_date: string;
+  day_type: CalendarDayType;
+  holiday: CalendarHolidayBriefResponse | null;
+  transferred_from: string | null;
+  source: CalendarDaySource;
+  note: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type CalendarResponse = {
+  years: CalendarYearMetaResponse[];
+  days: CalendarDayResponse[];
+};
+
+export type CalendarQueryParams =
+  | {
+      year: number;
+      day_type?: CalendarDayType;
+      source?: CalendarDaySource;
+    }
+  | {
+      date_from: string;
+      date_to: string;
+      day_type?: CalendarDayType;
+      source?: CalendarDaySource;
+    };
+
+export type CollisionNotificationSeverity = "potential" | "confirmed";
+export type CollisionNotificationStatus = "active" | "resolved";
+
+export type CollisionNotificationResponse = {
+  id: number;
+  recipient_employee_id: number;
+  recipient_full_name: string;
+  sender_employee_id: number | null;
+  sender_full_name: string | null;
+  control_group_id: number;
+  control_group_name: string;
+  role_id: number;
+  role_name: string;
+  role_color: string;
+  collision_start_date: string;
+  collision_end_date: string;
+  severity: CollisionNotificationSeverity;
+  status: CollisionNotificationStatus;
+  message: string;
+  is_read: boolean;
+  read_at: string | null;
+  resolved_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type CollisionNotificationListResponse = {
+  items: CollisionNotificationResponse[];
+  total: number;
+  unread_count: number;
+  limit: number;
+  offset: number;
+};
+
+export type NotificationListQueryParams = {
+  recipient_employee_id?: number;
+  control_group_id?: number;
+  status?: CollisionNotificationStatus;
+  is_read?: boolean;
+  limit?: number;
+  offset?: number;
+};
+
+export type NotificationReadAllRequest = {
+  recipient_employee_id: number;
+  control_group_id?: number | null;
+};
+
+export type NotificationReadAllResponse = {
+  recipient_employee_id: number;
+  control_group_id: number | null;
+  updated_count: number;
+};
