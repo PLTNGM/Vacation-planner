@@ -8,7 +8,6 @@ import { z } from "zod";
 import { useAuth } from "@/app/providers/useAuth";
 import { useToast } from "@/app/providers/useToast";
 import { AuthLoadingScreen } from "@/app/router/guards/AuthLoadingScreen";
-import { mockCampaign } from "@/mocks/dashboard";
 import { isApiError } from "@/shared/api/errors";
 import { getHomeRouteForRole } from "@/shared/config/permissions";
 import { Button, Input, Logo } from "@/shared/ui";
@@ -37,6 +36,7 @@ const features = [
 ] as const;
 
 export function LoginPage() {
+  const currentYear = new Date().getFullYear();
   const { user, isLoading, signIn } = useAuth();
   const { notify } = useToast();
   const navigate = useNavigate();
@@ -144,10 +144,10 @@ export function LoginPage() {
             <span className="h-2 w-2 shrink-0 rounded-pill bg-accent" aria-hidden />
             <div>
               <p className="text-cell font-semibold text-onDark">
-                Кампания {mockCampaign.year} · сбор пожеланий
+                Планирование отпусков · {currentYear}
               </p>
               <p className="text-micro text-onDark-muted">
-                Приём до {mockCampaign.intakeUntil} · {mockCampaign.total} сотрудников
+                Контроль пересечений, баланс дней и график отпусков
               </p>
             </div>
           </div>
@@ -229,10 +229,10 @@ export function LoginPage() {
 
             <div className="mt-6 rounded-control bg-surface-soft px-4 py-3">
               <p className="text-cell font-semibold text-ink">
-                Кампания {mockCampaign.year} · сбор пожеланий
+                График отпусков {currentYear}
               </p>
               <p className="mt-1 text-micro text-muted">
-                Приём до {mockCampaign.intakeUntil} {mockCampaign.year - 1}
+                Согласование заявок с учётом производственного календаря
               </p>
             </div>
 
@@ -240,7 +240,7 @@ export function LoginPage() {
               Доступ выдаёт администратор. Если пароль утерян — обратитесь в поддержку.
             </p>
             <p className="mt-2 text-center text-micro text-faint">
-              © {mockCampaign.year} Планирование отпусков
+              © {currentYear} Планирование отпусков
             </p>
           </div>
         </section>

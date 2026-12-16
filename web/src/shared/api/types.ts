@@ -399,3 +399,41 @@ export type VacationBalanceAdjustmentCreate = {
   comment: string;
   created_by_employee_id?: number | null;
 };
+
+export type VacationRequestStatus = "pending" | "approved" | "rejected" | "cancelled";
+
+export type VacationRequestResponse = {
+  id: number;
+  employee_id: number;
+  employee_full_name: string;
+  start_date: string;
+  end_date: string;
+  status: VacationRequestStatus;
+  calendar_days: number;
+  vacation_days: number;
+  excluded_holidays: number;
+  unverified_years: number[];
+  comment: string | null;
+  reviewer_id: number | null;
+  reviewer_full_name: string | null;
+  reviewed_at: string | null;
+  decision_comment: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type VacationRequestListResponse = {
+  items: VacationRequestResponse[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+export type VacationRequestListParams = {
+  employee_id?: number;
+  status?: VacationRequestStatus;
+  date_from?: string;
+  date_to?: string;
+  limit?: number;
+  offset?: number;
+};
