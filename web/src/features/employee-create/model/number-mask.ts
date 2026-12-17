@@ -24,3 +24,13 @@ export function maskDaysInput(raw: string, options: DaysMaskOptions): string {
   const fraction = rest.join("").slice(0, 1);
   return `${integer},${fraction}`;
 }
+
+/**
+ * Маска для целых корректировок остатка отпуска: допускает опциональный ведущий минус и цифры.
+ */
+export function maskSignedIntegerInput(raw: string, maxDigits = 3): string {
+  const trimmed = raw.trimStart();
+  const isNegative = trimmed.startsWith("-");
+  const digits = trimmed.replace(/\D/g, "").slice(0, maxDigits);
+  return isNegative ? `-${digits}` : digits;
+}

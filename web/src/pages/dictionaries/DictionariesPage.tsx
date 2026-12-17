@@ -1,475 +1,275 @@
 import { useMemo, useState } from "react";
 
+import { useAuth } from "@/app/providers/useAuth";
 import { useToast } from "@/app/providers/useToast";
 import {
-  DepartmentFormCard,
-  DepartmentsListCard,
+  DEFAULT_ROLE_COLOR,
+  useCreateRoleMutation,
+  useDeleteRoleMutation,
+  useRolesQuery,
+  useUpdateRoleMutation,
+} from "@/entities/role";
+import {
   DictionariesTabs,
-  PositionFormCard,
-  PositionsListCard,
   RoleFormCard,
   RolesListCard,
-  type DepartmentFormValues,
   type DictionaryTab,
-  type PositionFormValues,
+  type RoleFormFieldErrors,
   type RoleFormValues,
 } from "@/features/dictionaries";
-import {
-  mockDepartmentRecords,
-  mockPositions,
-  mockRoles,
-  type DepartmentRecord,
-  type PositionRecord,
-  type RoleRecord,
-} from "@/mocks/dictionaries";
-import { Button } from "@/shared/ui";
+import { applyFormApiError, isApiError, pickFieldErrors } from "@/shared/api/errors";
+import type { RoleResponse } from "@/shared/api/types";
+import { Button, ConfirmModal } from "@/shared/ui";
 
-const NEW_ROLE: RoleFormValues = { id: null, name: "", colorKey: "accent", active: true };
-const NEW_DEPARTMENT: DepartmentFormValues = { id: null, name: "", parentId: "", active: true };
-const NEW_POSITION: PositionFormValues = { id: null, name: "", active: true };
-
-const ADD_LABEL: Record<DictionaryTab, string> = {
-  roles: "Добавить роль",
-  departments: "Добавить подразделение",
-  positions: "Добавить должность",
+const NEW_ROLE: RoleFormValues = {
+  id: null,
+  name: "",
+  description: "",
+  color: DEFAULT_ROLE_COLOR,
 };
 
 /**
- * A4 · Заполнение справочников (`/admin/dictionaries`).
+ * A4 · Справочник функциональных ролей (`/admin/dictionaries`).
  * Макет FigCraft: слева карточка списка 1010 px, справа панель редактирования 506 px,
- * сверху сегментированный переключатель «Роли в команде / Подразделения / Должности».
+ * сверху сегментированный переключатель «Роли в команде».
  */
 export function DictionariesPage() {
+  const { user } = useAuth();
   const { notify } = useToast();
+  const isAdmin = user?.systemRole === "admin";
+
   const [tab, setTab] = useState<DictionaryTab>("roles");
   const [query, setQuery] = useState("");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
   const [focusKey, setFocusKey] = useState(0);
-
-  const [roles, setRoles] = useState<RoleRecord[]>(mockRoles);
-  const [departments, setDepartments] = useState<DepartmentRecord[]>(mockDepartmentRecords);
-  const [positions, setPositions] = useState<PositionRecord[]>(mockPositions);
 
   const [roleForm, setRoleForm] = useState<RoleFormValues>(NEW_ROLE);
   const [roleError, setRoleError] = useState<string>();
-  const [departmentForm, setDepartmentForm] = useState<DepartmentFormValues>(NEW_DEPARTMENT);
-  const [departmentError, setDepartmentError] = useState<string>();
-  const [positionForm, setPositionForm] = useState<PositionFormValues>(NEW_POSITION);
-  const [positionError, setPositionError] = useState<string>();
+  const [roleFieldErrors, setRoleFieldErrors] = useState<RoleFormFieldErrors>({});
+  const [roleToDelete, setRoleToDelete] = useState<RoleResponse | null>(null);
 
+  const rolesQuery = useRolesQuery();
+  const createRoleMutation = useCreateRoleMutation();
+  const updateRoleMutation = useUpdateRoleMutation();
+  const deleteRoleMutation = useDeleteRoleMutation();
+
+  const roles = useMemo(() => rolesQuery.data ?? [], [rolesQuery.data]);
   const normalizedQuery = query.trim().toLowerCase();
 
   const filteredRoles = useMemo(
     () =>
       normalizedQuery
-        ? roles.filter((role) => role.name.toLowerCase().includes(normalizedQuery))
+        ? roles.filter(
+            (role) =>
+              role.name.toLowerCase().includes(normalizedQuery) ||
+              (role.description?.toLowerCase().includes(normalizedQuery) ?? false),
+          )
         : roles,
     [roles, normalizedQuery],
   );
-  const filteredDepartments = useMemo(
-    () =>
-      normalizedQuery
-        ? departments.filter((item) => item.name.toLowerCase().includes(normalizedQuery))
-        : departments,
-    [departments, normalizedQuery],
-  );
-  const filteredPositions = useMemo(
-    () =>
-      normalizedQuery
-        ? positions.filter((item) => item.name.toLowerCase().includes(normalizedQuery))
-        : positions,
-    [positions, normalizedQuery],
-  );
 
-  const changeTab = (next: DictionaryTab) => {
-    setTab(next);
-    setQuery("");
+  const resetForm = () => {
     setSelectedId(null);
     setRoleForm(NEW_ROLE);
     setRoleError(undefined);
-    setDepartmentForm(NEW_DEPARTMENT);
-    setDepartmentError(undefined);
-    setPositionForm(NEW_POSITION);
-    setPositionError(undefined);
+    setRoleFieldErrors({});
   };
 
   const startNew = () => {
-    setSelectedId(null);
-    if (tab === "roles") {
-      setRoleForm(NEW_ROLE);
-      setRoleError(undefined);
-    } else if (tab === "departments") {
-      setDepartmentForm(NEW_DEPARTMENT);
-      setDepartmentError(undefined);
-    } else {
-      setPositionForm(NEW_POSITION);
-      setPositionError(undefined);
-    }
+    resetForm();
     setFocusKey((current) => current + 1);
   };
 
-  // --- Роли ---
-  const editRole = (role: RoleRecord) => {
+  const editRole = (role: RoleResponse) => {
     setSelectedId(role.id);
     setRoleError(undefined);
+    setRoleFieldErrors({});
     setRoleForm({
       id: role.id,
       name: role.name,
-      colorKey: role.colorKey,
-      active: role.status === "active",
+      description: role.description ?? "",
+      color: role.color.toUpperCase(),
     });
   };
 
-  const toggleRoleArchive = (role: RoleRecord) => {
-    const nextStatus = role.status === "active" ? "archived" : "active";
-    setRoles((current) =>
-      current.map((item) => (item.id === role.id ? { ...item, status: nextStatus } : item)),
-    );
-    notify({
-      title: nextStatus === "archived" ? "Роль перенесена в архив" : "Роль возвращена из архива",
-      description: role.name,
-      tone: "success",
-    });
-  };
-
-  const deleteRole = (role: RoleRecord) => {
-    if (role.groups > 0) {
-      setRoles((current) =>
-        current.map((item) =>
-          item.id === role.id ? { ...item, status: "archived" } : item,
-        ),
-      );
+  const handleConfirmDeleteRole = async () => {
+    if (!roleToDelete) return;
+    const target = roleToDelete;
+    try {
+      await deleteRoleMutation.mutateAsync(target.id);
+      if (selectedId === target.id) {
+        resetForm();
+      }
+      setRoleToDelete(null);
+      notify({ title: "Роль удалена", description: target.name, tone: "success" });
+    } catch (error) {
+      setRoleToDelete(null);
+      if (isApiError(error) && error.status === 409) {
+        notify({
+          title: "Нельзя удалить роль",
+          description:
+            error.message ||
+            "Роль назначена участникам контрольных групп — сначала снимите её в группах",
+          tone: "error",
+        });
+        return;
+      }
       notify({
-        title: "Роль используется в группах",
-        description: `${role.name} переведена в архив — удаление недоступно`,
-        tone: "info",
+        title: "Не удалось удалить роль",
+        description: isApiError(error) ? error.message : "Попробуйте повторить позже",
+        tone: "error",
       });
-      return;
     }
-    setRoles((current) => current.filter((item) => item.id !== role.id));
-    if (selectedId === role.id) startNew();
-    notify({ title: "Роль удалена", description: role.name, tone: "success" });
   };
 
-  const submitRole = () => {
+  const submitRole = async () => {
     const name = roleForm.name.trim();
+    const description = roleForm.description.trim();
+    const color = roleForm.color.trim().toUpperCase();
+
+    const nextFieldErrors: RoleFormFieldErrors = {};
     if (!name) {
-      setRoleError("Укажите название роли");
+      nextFieldErrors.name = "Укажите название роли";
+    } else if (name.length > 100) {
+      nextFieldErrors.name = "Название не должно превышать 100 символов";
+    }
+
+    if (description.length > 255) {
+      nextFieldErrors.description = "Описание не должно превышать 255 символов";
+    }
+
+    if (!/^#[0-9A-F]{6}$/.test(color)) {
+      nextFieldErrors.color = "Выберите корректный HEX-цвет";
+    }
+
+    if (Object.keys(nextFieldErrors).length > 0) {
+      setRoleFieldErrors(nextFieldErrors);
+      setRoleError(undefined);
       return;
     }
-    const duplicate = roles.some(
-      (role) => role.id !== roleForm.id && role.name.toLowerCase() === name.toLowerCase(),
-    );
-    if (duplicate) {
-      setRoleError("Роль с таким названием уже есть");
-      return;
-    }
+
+    setRoleFieldErrors({});
     setRoleError(undefined);
 
-    if (roleForm.id) {
-      setRoles((current) =>
-        current.map((role) =>
-          role.id === roleForm.id
-            ? {
-                ...role,
-                name,
-                colorKey: roleForm.colorKey,
-                status: roleForm.active ? "active" : "archived",
-              }
-            : role,
-        ),
-      );
-      notify({ title: "Роль обновлена", description: name, tone: "success" });
-    } else {
-      setRoles((current) => [
-        ...current,
-        {
-          id: `role-${Date.now()}`,
+    try {
+      if (roleForm.id !== null) {
+        await updateRoleMutation.mutateAsync({
+          roleId: roleForm.id,
+          payload: {
+            name,
+            description: description || null,
+            color,
+          },
+        });
+        notify({ title: "Роль обновлена", description: name, tone: "success" });
+      } else {
+        await createRoleMutation.mutateAsync({
           name,
-          colorKey: roleForm.colorKey,
-          groups: 0,
-          status: roleForm.active ? "active" : "archived",
+          description: description || null,
+          color,
+        });
+        notify({ title: "Роль добавлена", description: name, tone: "success" });
+      }
+      resetForm();
+    } catch (error) {
+      applyFormApiError(error, {
+        fallbackMessage: "Не удалось сохранить роль",
+        onFieldErrors: (serverFields) => {
+          const { mapped, hasAny } = pickFieldErrors(serverFields, [
+            "name",
+            "description",
+            "color",
+          ] as const);
+          setRoleFieldErrors(mapped);
+          return hasAny;
         },
-      ]);
-      notify({ title: "Роль добавлена", description: name, tone: "success" });
-    }
-    setSelectedId(null);
-    setRoleForm(NEW_ROLE);
-  };
-
-  // --- Подразделения ---
-  const editDepartment = (department: DepartmentRecord) => {
-    setSelectedId(department.id);
-    setDepartmentError(undefined);
-    setDepartmentForm({
-      id: department.id,
-      name: department.name,
-      parentId: department.parentId ?? "",
-      active: department.status === "active",
-    });
-  };
-
-  const toggleDepartmentArchive = (department: DepartmentRecord) => {
-    const nextStatus = department.status === "active" ? "archived" : "active";
-    setDepartments((current) =>
-      current.map((item) =>
-        item.id === department.id ? { ...item, status: nextStatus } : item,
-      ),
-    );
-    notify({
-      title:
-        nextStatus === "archived" ? "Подразделение в архиве" : "Подразделение восстановлено",
-      description: department.name,
-      tone: "success",
-    });
-  };
-
-  const deleteDepartment = (department: DepartmentRecord) => {
-    if (department.employees > 0) {
-      setDepartments((current) =>
-        current.map((item) =>
-          item.id === department.id ? { ...item, status: "archived" } : item,
-        ),
-      );
-      notify({
-        title: "Подразделение используется",
-        description: `${department.name} переведено в архив — удаление недоступно`,
-        tone: "info",
+        onFormError: setRoleError,
       });
-      return;
     }
-    setDepartments((current) => current.filter((item) => item.id !== department.id));
-    if (selectedId === department.id) startNew();
-    notify({ title: "Подразделение удалено", description: department.name, tone: "success" });
   };
 
-  const submitDepartment = () => {
-    const name = departmentForm.name.trim();
-    if (!name) {
-      setDepartmentError("Укажите название подразделения");
-      return;
-    }
-    const duplicate = departments.some(
-      (item) => item.id !== departmentForm.id && item.name.toLowerCase() === name.toLowerCase(),
-    );
-    if (duplicate) {
-      setDepartmentError("Подразделение с таким названием уже есть");
-      return;
-    }
-    if (departmentForm.parentId && departmentForm.parentId === departmentForm.id) {
-      setDepartmentError("Подразделение не может быть родителем само себе");
-      return;
-    }
-    setDepartmentError(undefined);
-
-    if (departmentForm.id) {
-      setDepartments((current) =>
-        current.map((item) =>
-          item.id === departmentForm.id
-            ? {
-                ...item,
-                name,
-                parentId: departmentForm.parentId || null,
-                status: departmentForm.active ? "active" : "archived",
-              }
-            : item,
-        ),
-      );
-      notify({ title: "Подразделение обновлено", description: name, tone: "success" });
-    } else {
-      setDepartments((current) => [
-        ...current,
-        {
-          id: `d-${Date.now()}`,
-          name,
-          parentId: departmentForm.parentId || null,
-          employees: 0,
-          status: departmentForm.active ? "active" : "archived",
-        },
-      ]);
-      notify({ title: "Подразделение добавлено", description: name, tone: "success" });
-    }
-    setSelectedId(null);
-    setDepartmentForm(NEW_DEPARTMENT);
-  };
-
-  // --- Должности ---
-  const editPosition = (position: PositionRecord) => {
-    setSelectedId(position.id);
-    setPositionError(undefined);
-    setPositionForm({
-      id: position.id,
-      name: position.name,
-      active: position.status === "active",
-    });
-  };
-
-  const togglePositionArchive = (position: PositionRecord) => {
-    const nextStatus = position.status === "active" ? "archived" : "active";
-    setPositions((current) =>
-      current.map((item) => (item.id === position.id ? { ...item, status: nextStatus } : item)),
-    );
-    notify({
-      title: nextStatus === "archived" ? "Должность в архиве" : "Должность восстановлена",
-      description: position.name,
-      tone: "success",
-    });
-  };
-
-  const deletePosition = (position: PositionRecord) => {
-    if (position.employees > 0) {
-      setPositions((current) =>
-        current.map((item) =>
-          item.id === position.id ? { ...item, status: "archived" } : item,
-        ),
-      );
-      notify({
-        title: "Должность используется",
-        description: `${position.name} переведена в архив — удаление недоступно`,
-        tone: "info",
-      });
-      return;
-    }
-    setPositions((current) => current.filter((item) => item.id !== position.id));
-    if (selectedId === position.id) startNew();
-    notify({ title: "Должность удалена", description: position.name, tone: "success" });
-  };
-
-  const submitPosition = () => {
-    const name = positionForm.name.trim();
-    if (!name) {
-      setPositionError("Укажите название должности");
-      return;
-    }
-    const duplicate = positions.some(
-      (item) => item.id !== positionForm.id && item.name.toLowerCase() === name.toLowerCase(),
-    );
-    if (duplicate) {
-      setPositionError("Должность с таким названием уже есть");
-      return;
-    }
-    setPositionError(undefined);
-
-    if (positionForm.id) {
-      setPositions((current) =>
-        current.map((item) =>
-          item.id === positionForm.id
-            ? { ...item, name, status: positionForm.active ? "active" : "archived" }
-            : item,
-        ),
-      );
-      notify({ title: "Должность обновлена", description: name, tone: "success" });
-    } else {
-      setPositions((current) => [
-        ...current,
-        {
-          id: `p-${Date.now()}`,
-          name,
-          employees: 0,
-          status: positionForm.active ? "active" : "archived",
-        },
-      ]);
-      notify({ title: "Должность добавлена", description: name, tone: "success" });
-    }
-    setSelectedId(null);
-    setPositionForm(NEW_POSITION);
-  };
-
-  const selectedRole = roles.find((role) => role.id === roleForm.id);
-  const selectedDepartment = departments.find((item) => item.id === departmentForm.id);
-  const selectedPosition = positions.find((item) => item.id === positionForm.id);
+  const isSubmitting = createRoleMutation.isPending || updateRoleMutation.isPending;
+  const loadErrorMessage = isApiError(rolesQuery.error) ? rolesQuery.error.message : undefined;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-4">
         <div className="min-w-0">
           <h1 className="text-h1 font-bold text-ink">Справочники</h1>
-          <p className="mt-2 text-body text-muted">
-            Роли в команде · подразделения · должности
-          </p>
+          <p className="mt-2 text-body text-muted">Роли в команде</p>
         </div>
 
-        <Button onClick={startNew}>{ADD_LABEL[tab]}</Button>
+        {isAdmin ? <Button onClick={startNew}>Добавить роль</Button> : null}
       </header>
 
       <div className="mt-4 shrink-0">
-        <DictionariesTabs value={tab} onChange={changeTab} />
+        <DictionariesTabs value={tab} onChange={setTab} />
       </div>
 
-      <div className="mt-4 grid min-h-0 flex-1 gap-5 xl:grid-cols-[minmax(0,1010px)_506px]">
-        {tab === "roles" ? (
-          <>
-            <RolesListCard
-              roles={filteredRoles}
-              total={roles.length}
-              query={query}
-              onQueryChange={setQuery}
-              selectedId={selectedId}
-              onEdit={editRole}
-              onToggleArchive={toggleRoleArchive}
-              onDelete={deleteRole}
-            />
-            <RoleFormCard
-              values={roleForm}
-              usedGroups={selectedRole?.groups ?? 0}
-              error={roleError}
-              focusKey={focusKey}
-              onChange={(patch) => setRoleForm((current) => ({ ...current, ...patch }))}
-              onSubmit={submitRole}
-            />
-          </>
-        ) : null}
+      <div
+        className={
+          isAdmin
+            ? "mt-4 grid min-h-0 flex-1 gap-5 xl:grid-cols-[minmax(0,1010px)_506px]"
+            : "mt-4 grid min-h-0 flex-1 grid-cols-1 gap-5"
+        }
+      >
+        <RolesListCard
+          roles={filteredRoles}
+          total={roles.length}
+          query={query}
+          onQueryChange={setQuery}
+          selectedId={selectedId}
+          isLoading={rolesQuery.isPending}
+          isError={rolesQuery.isError}
+          errorMessage={loadErrorMessage}
+          onRetry={() => {
+            void rolesQuery.refetch();
+          }}
+          canManage={isAdmin}
+          onEdit={editRole}
+          onDelete={(role) => setRoleToDelete(role)}
+        />
 
-        {tab === "departments" ? (
-          <>
-            <DepartmentsListCard
-              departments={filteredDepartments}
-              allDepartments={departments}
-              total={departments.length}
-              query={query}
-              onQueryChange={setQuery}
-              selectedId={selectedId}
-              onEdit={editDepartment}
-              onToggleArchive={toggleDepartmentArchive}
-              onDelete={deleteDepartment}
-            />
-            <DepartmentFormCard
-              values={departmentForm}
-              departments={departments}
-              usedEmployees={selectedDepartment?.employees ?? 0}
-              error={departmentError}
-              focusKey={focusKey}
-              onChange={(patch) =>
-                setDepartmentForm((current) => ({ ...current, ...patch }))
+        {isAdmin ? (
+          <RoleFormCard
+            values={roleForm}
+            error={roleError}
+            fieldErrors={roleFieldErrors}
+            isSubmitting={isSubmitting}
+            focusKey={focusKey}
+            onChange={(patch) => {
+              setRoleForm((current) => ({ ...current, ...patch }));
+              if (patch.name !== undefined || patch.description !== undefined || patch.color !== undefined) {
+                setRoleError(undefined);
+                setRoleFieldErrors((current) => ({
+                  ...current,
+                  ...(patch.name !== undefined ? { name: undefined } : {}),
+                  ...(patch.description !== undefined ? { description: undefined } : {}),
+                  ...(patch.color !== undefined ? { color: undefined } : {}),
+                }));
               }
-              onSubmit={submitDepartment}
-            />
-          </>
-        ) : null}
-
-        {tab === "positions" ? (
-          <>
-            <PositionsListCard
-              positions={filteredPositions}
-              total={positions.length}
-              query={query}
-              onQueryChange={setQuery}
-              selectedId={selectedId}
-              onEdit={editPosition}
-              onToggleArchive={togglePositionArchive}
-              onDelete={deletePosition}
-            />
-            <PositionFormCard
-              values={positionForm}
-              usedEmployees={selectedPosition?.employees ?? 0}
-              error={positionError}
-              focusKey={focusKey}
-              onChange={(patch) => setPositionForm((current) => ({ ...current, ...patch }))}
-              onSubmit={submitPosition}
-            />
-          </>
+            }}
+            onCancelEdit={resetForm}
+            onSubmit={() => {
+              void submitRole();
+            }}
+          />
         ) : null}
       </div>
+
+      <ConfirmModal
+        open={roleToDelete !== null}
+        title="Удалить роль?"
+        description={
+          roleToDelete
+            ? `Роль «${roleToDelete.name}» будет удалена из справочника.`
+            : undefined
+        }
+        confirmLabel="Удалить"
+        isLoading={deleteRoleMutation.isPending}
+        onConfirm={handleConfirmDeleteRole}
+        onCancel={() => setRoleToDelete(null)}
+      />
     </div>
   );
 }

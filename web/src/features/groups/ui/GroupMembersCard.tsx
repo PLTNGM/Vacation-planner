@@ -1,42 +1,42 @@
-import { mockGroupRoles, roleSwatchClass, type GroupMember } from "@/mocks/groups";
+import type { ControlGroupMemberResponse } from "@/shared/api/types";
 import { cn } from "@/shared/lib/cn";
 import { CountBadge, RowActionsMenu, SearchInput } from "@/shared/ui";
 
-const GRID = "grid grid-cols-[minmax(0,496px)_minmax(0,1fr)_44px] items-center gap-x-4";
+import { avatarClassFor, initialsOf } from "../lib/format";
+
+const ADMIN_GRID = "grid grid-cols-[minmax(0,360px)_minmax(0,1fr)_44px] items-center gap-x-4";
+const READONLY_GRID = "grid grid-cols-[minmax(0,360px)_minmax(0,1fr)] items-center gap-x-4";
 
 type GroupMembersCardProps = {
-  members: GroupMember[];
+  members: ControlGroupMemberResponse[];
   totalMembers: number;
   query: string;
   onQueryChange: (value: string) => void;
-  onChangeRole: (member: GroupMember) => void;
-  onMakeManager: (member: GroupMember) => void;
-  onRemove: (member: GroupMember) => void;
+  canManage: boolean;
+  isGroupActive: boolean;
+  onEditRoles: (member: ControlGroupMemberResponse) => void;
+  onRemove: (member: ControlGroupMemberResponse) => void;
   onAddFirst: () => void;
 };
 
-/** Карточка A5 «Участники»: поиск, список с ролями и меню действий строки. */
+/** Карточка A5 «Участники»: поиск, список сотрудников со всеми назначенными ролями и действия. */
 export function GroupMembersCard({
   members,
   totalMembers,
   query,
   onQueryChange,
-  onChangeRole,
-  onMakeManager,
+  canManage,
+  isGroupActive,
+  onEditRoles,
   onRemove,
   onAddFirst,
 }: GroupMembersCardProps) {
+  const gridClass = canManage ? ADMIN_GRID : READONLY_GRID;
+
   const avatarText = (avatarClass: string) =>
     avatarClass === "bg-avatar-1" || avatarClass === "bg-avatar-2"
       ? "text-accent-ink"
       : "text-ink-soft";
-
-  const roleOf = (roleId: string) =>
-    mockGroupRoles.find((role) => role.id === roleId) ?? {
-      id: roleId,
-      name: "Без роли",
-      colorKey: "muted",
-    };
 
   return (
     <section className="flex min-h-0 min-w-0 flex-col rounded-card border border-line bg-surface">
@@ -46,12 +46,12 @@ export function GroupMembersCard({
             <h2 className="text-[18px] leading-[22px] font-bold text-ink">Участники</h2>
             <CountBadge>{totalMembers}</CountBadge>
           </div>
-          <p className="mt-1 text-[11.5px] leading-[14px] text-muted">Роль участника в группе</p>
+          <p className="mt-1 text-[11.5px] leading-[14px] text-muted">Роли участников в группе</p>
         </div>
 
         <SearchInput
           className="h-9 w-[300px] text-[11.5px]"
-          placeholder="Поиск по ФИО или табельному"
+          placeholder="Поиск по ФИО или email"
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
         />
@@ -59,34 +59,36 @@ export function GroupMembersCard({
 
       <div className="scrollbar-subtle mt-[22px] flex min-h-0 flex-1 flex-col overflow-y-auto">
         <div
-          className={`${GRID} mx-6 shrink-0 border-b border-line-soft pb-2 text-table-head font-bold whitespace-nowrap text-faint uppercase`}
+          className={`${gridClass} mx-6 shrink-0 border-b border-line-soft pb-2 text-table-head font-bold whitespace-nowrap text-faint uppercase`}
         >
           <span>Сотрудник</span>
-          <span>Роль</span>
-          <span className="sr-only">Действия</span>
+          <span>Роли</span>
+          {canManage ? <span className="sr-only">Действия</span> : null}
         </div>
 
         <ul className="flex shrink-0 flex-col">
-          {members.map((member) => {
-            const role = roleOf(member.roleId);
+          {members.map((member, index) => {
+            const avatarClass = avatarClassFor(index);
+            const initials = initialsOf(member.last_name, member.first_name, member.full_name);
+
             return (
               <li
-                key={member.id}
-                className={`${GRID} mx-6 h-[68px] border-b border-line-soft last:border-b-0`}
+                key={member.employee_id}
+                className={`${gridClass} mx-6 min-h-[68px] border-b border-line-soft py-2.5 last:border-b-0`}
               >
                 <span className="flex min-w-0 items-center gap-2.5">
                   <span
                     className={cn(
                       "flex h-8 w-8 shrink-0 items-center justify-center rounded-pill text-[10.5px] leading-[13px] font-semibold",
-                      member.avatarClass,
-                      avatarText(member.avatarClass),
+                      avatarClass,
+                      avatarText(avatarClass),
                     )}
                   >
-                    {member.initials}
+                    {initials}
                   </span>
                   <span className="min-w-0">
                     <span className="block truncate text-[12.5px] leading-[15px] font-semibold text-ink">
-                      {member.fullName}
+                      {member.full_name}
                     </span>
                     <span className="mt-0.5 block truncate text-[10.5px] leading-[13px] text-faint">
                       {member.email}
@@ -94,39 +96,44 @@ export function GroupMembersCard({
                   </span>
                 </span>
 
-                <span className="flex min-w-0 items-center gap-2">
-                  <span
-                    aria-hidden
-                    className={cn(
-                      "h-2 w-2 shrink-0 rounded-pill",
-                      roleSwatchClass(role.colorKey),
-                    )}
-                  />
-                  <span className="truncate text-[12.5px] leading-[15px] text-ink-soft">
-                    {role.name}
-                  </span>
+                <span className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  {member.roles.map((role) => (
+                    <span
+                      key={role.id}
+                      className="inline-flex items-center gap-1.5 rounded-chip border border-line-soft bg-surface-soft px-2.5 py-1 text-[11.5px] leading-[14px] font-medium text-ink-soft"
+                    >
+                      <span
+                        aria-hidden
+                        className="h-2 w-2 shrink-0 rounded-pill border border-line-soft"
+                        style={{ backgroundColor: role.color }}
+                      />
+                      <span>{role.name}</span>
+                    </span>
+                  ))}
                 </span>
 
-                <span className="flex justify-end">
-                  <RowActionsMenu
-                    ariaLabel={`Действия: ${member.fullName}`}
-                    items={[
-                      {
-                        label: "Сменить роль в группе",
-                        onClick: () => onChangeRole(member),
-                      },
-                      {
-                        label: "Назначить руководителем",
-                        onClick: () => onMakeManager(member),
-                      },
-                      {
-                        label: "Убрать из группы",
-                        tone: "danger",
-                        onClick: () => onRemove(member),
-                      },
-                    ]}
-                  />
-                </span>
+                {canManage ? (
+                  <span className="flex justify-end">
+                    <RowActionsMenu
+                      ariaLabel={`Действия: ${member.full_name}`}
+                      items={[
+                        ...(isGroupActive
+                          ? [
+                              {
+                                label: "Изменить роли в группе",
+                                onClick: () => onEditRoles(member),
+                              },
+                            ]
+                          : []),
+                        {
+                          label: "Убрать из группы",
+                          tone: "danger" as const,
+                          onClick: () => onRemove(member),
+                        },
+                      ]}
+                    />
+                  </span>
+                ) : null}
               </li>
             );
           })}
@@ -136,15 +143,19 @@ export function GroupMembersCard({
           <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-10 text-center">
             <p className="text-h3 font-semibold text-ink">В группе пока нет участников</p>
             <p className="max-w-[360px] text-caption text-muted">
-              Добавьте сотрудников и назначьте каждому роль в команде.
+              {canManage
+                ? "Добавьте сотрудников и назначьте каждому роли в команде."
+                : "Список участников контрольной группы пока пуст."}
             </p>
-            <button
-              type="button"
-              onClick={onAddFirst}
-              className="mt-2 text-[12px] font-semibold text-ink hover:underline"
-            >
-              Добавить участника
-            </button>
+            {canManage && isGroupActive ? (
+              <button
+                type="button"
+                onClick={onAddFirst}
+                className="mt-2 text-[12px] font-semibold text-ink hover:underline"
+              >
+                Добавить участника
+              </button>
+            ) : null}
           </div>
         ) : null}
 

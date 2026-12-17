@@ -3,14 +3,22 @@ import { useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 
+import type { SystemRole } from "@/shared/config/permissions";
 import type { RadioOption } from "@/shared/ui";
+
+export type { SystemRole };
+
+export type SelectOption = {
+  id: string;
+  name: string;
+};
 
 export type Membership = {
   groupId: string;
   roleId: string;
 };
 
-export type SystemRole = "employee" | "manager" | "admin";
+export const EXTRA_DAYS_OPTIONS = ["0", "8", "16", "24"] as const;
 
 export const systemRoleOptions: RadioOption[] = [
   { value: "employee", label: "Сотрудник", description: "Вносит пожелания и следит за статусом" },
@@ -18,37 +26,69 @@ export const systemRoleOptions: RadioOption[] = [
   { value: "admin", label: "Администратор", description: "Полный доступ к настройкам" },
 ];
 
-/** Дни отпуска приходят из полей строкой: допускаем запятую как десятичный разделитель. */
+/** Целое число дней из строкового поля формы. */
 export function parseDays(value: string): number {
-  const parsed = Number(value.replace(",", ".").trim());
-  return Number.isFinite(parsed) ? parsed : 0;
+  const trimmed = value.trim();
+  if (!/^-?\d+$/.test(trimmed)) return 0;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) ? parsed : 0;
 }
 
-function daysField(emptyMessage: string, min: number, max: number) {
+function nonNegativeIntField(emptyMessage: string, max: number) {
   return z
     .string()
     .trim()
     .min(1, emptyMessage)
-    .refine((value) => Number.isFinite(Number(value.replace(",", "."))), "Введите число")
+    .refine((value) => /^\d+$/.test(value), "Введите целое число")
     .refine((value) => {
-      const parsed = parseDays(value);
-      return parsed >= min && parsed <= max;
-    }, `Допустимо от ${min} до ${max}`);
+      const parsed = Number(value);
+      return parsed >= 0 && parsed <= max;
+    }, `Допустимо от 0 до ${max}`);
 }
 
-export const employeeSchema = z.object({
-  fullName: z.string().trim().min(1, "Укажите ФИО"),
-  personnelNumber: z.string().trim().min(1, "Укажите табельный номер"),
-  departmentId: z.string().min(1, "Выберите подразделение"),
-  position: z.string().trim(),
-  managerId: z.string(),
-  email: z.string().trim().min(1, "Укажите рабочий e-mail").email("Неверный формат e-mail"),
-  hireDate: z.string().trim(),
-  mainDays: daysField("Укажите норму основного отпуска", 1, 99),
-  extraDays: z.string().min(1, "Выберите норму"),
-  nrdDays: daysField("Укажите норму за НРД", 0, 99),
-  pastDays: daysField("Укажите остаток прошлых лет", 0, 99),
-});
+export const employeeSchema = z
+  .object({
+    last_name: z.string().trim().min(1, "Укажите фамилию").max(100, "Не более 100 символов"),
+    first_name: z.string().trim().min(1, "Укажите имя").max(100, "Не более 100 символов"),
+    middle_name: z.string().trim().max(100, "Не более 100 символов"),
+    tab_number: z.string().trim().max(50, "Не более 50 символов"),
+    department: z.string().trim().max(150, "Не более 150 символов"),
+    position: z.string().trim().max(150, "Не более 150 символов"),
+    email: z
+      .string()
+      .trim()
+      .min(1, "Укажите рабочий e-mail")
+      .max(255, "Не более 255 символов")
+      .email("Неверный формат e-mail"),
+    mainDays: nonNegativeIntField("Укажите норму основного отпуска", 366),
+    extraDays: nonNegativeIntField("Выберите норму", 366),
+    nrdDays: nonNegativeIntField("Укажите норму за НРД", 366),
+    pastDays: z
+      .string()
+      .trim()
+      .min(1, "Укажите остаток прошлых лет")
+      .refine((value) => /^-?\d+$/.test(value), "Введите целое число")
+      .refine((value) => {
+        const parsed = Number(value);
+        return parsed >= -366 && parsed <= 366;
+      }, "Допустимо от -366 до 366"),
+  })
+  .superRefine((data, ctx) => {
+    if (
+      /^\d+$/.test(data.mainDays) &&
+      /^\d+$/.test(data.extraDays) &&
+      /^\d+$/.test(data.nrdDays)
+    ) {
+      const annual = Number(data.mainDays) + Number(data.extraDays) + Number(data.nrdDays);
+      if (annual > 366) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["mainDays"],
+          message: "Годовая норма (основной + доп. + НРД) не должна превышать 366 дней",
+        });
+      }
+    }
+  });
 
 export type EmployeeFormValues = z.infer<typeof employeeSchema>;
 
@@ -60,20 +100,39 @@ export type VacationBalance = {
   total: number;
 };
 
-/** Черновик пуст: администратор заполняет карточку с нуля (A2, шаг 3). */
 const employeeDraft: EmployeeFormValues = {
-  fullName: "",
-  personnelNumber: "",
-  departmentId: "",
+  last_name: "",
+  first_name: "",
+  middle_name: "",
+  tab_number: "",
+  department: "",
   position: "",
-  managerId: "",
   email: "",
-  hireDate: "",
-  mainDays: "",
-  extraDays: "",
-  nrdDays: "",
-  pastDays: "",
+  mainDays: "28",
+  extraDays: "0",
+  nrdDays: "0",
+  pastDays: "0",
 };
+
+/** Группирует выбранные участия в контрольных группах по `groupId` с уникальными `roleIds`. */
+export function groupMembershipsByGroup(
+  memberships: Membership[],
+): Array<{ groupId: number; roleIds: number[] }> {
+  const byGroup = new Map<number, number[]>();
+  for (const item of memberships) {
+    const groupId = Number(item.groupId);
+    const roleId = Number(item.roleId);
+    if (!Number.isInteger(groupId) || groupId < 1 || !Number.isInteger(roleId) || roleId < 1) {
+      continue;
+    }
+    const existing = byGroup.get(groupId) ?? [];
+    if (!existing.includes(roleId)) {
+      existing.push(roleId);
+      byGroup.set(groupId, existing);
+    }
+  }
+  return Array.from(byGroup.entries()).map(([groupId, roleIds]) => ({ groupId, roleIds }));
+}
 
 /**
  * Состояние карточки сотрудника (A2): поля формы, участия в контрольных группах,
@@ -90,29 +149,29 @@ export function useEmployeeForm() {
     groupId: "",
     roleId: "",
   });
-  const [accountEnabled, setAccountEnabled] = useState(false);
-  const [systemRole, setSystemRole] = useState<SystemRole | "">("");
+  const [accountEnabled, setAccountEnabledState] = useState(false);
+  const [systemRole, setSystemRoleState] = useState<SystemRole | "">("");
+  const [accountError, setAccountError] = useState<string>();
 
   const mainDays = useWatch({ control: form.control, name: "mainDays" });
   const extraDays = useWatch({ control: form.control, name: "extraDays" });
   const nrdDays = useWatch({ control: form.control, name: "nrdDays" });
   const pastDays = useWatch({ control: form.control, name: "pastDays" });
 
+  const main = parseDays(mainDays ?? "");
+  const extra = parseDays(extraDays ?? "");
+  const nrd = parseDays(nrdDays ?? "");
+  const past = parseDays(pastDays ?? "");
+
   const balance: VacationBalance = {
-    main: parseDays(mainDays ?? ""),
-    extra: parseDays(extraDays ?? ""),
-    nrd: parseDays(nrdDays ?? ""),
-    past: parseDays(pastDays ?? ""),
-    total:
-      parseDays(mainDays ?? "") +
-      parseDays(extraDays ?? "") +
-      parseDays(nrdDays ?? "") +
-      parseDays(pastDays ?? ""),
+    main,
+    extra,
+    nrd,
+    past,
+    total: main + extra + nrd + past,
   };
-  const hasMembership = (membership: Membership) =>
-    memberships.some(
-      (item) => item.groupId === membership.groupId && item.roleId === membership.roleId,
-    );
+
+  const hasMembership = (membership: Membership) => hasMembershipIn(memberships, membership);
 
   const addMembership = () => {
     if (!membershipDraft.groupId || !membershipDraft.roleId) return;
@@ -123,6 +182,18 @@ export function useEmployeeForm() {
 
   const removeMembership = (membership: Membership) => {
     setMemberships((current) => current.filter((item) => !sameMembership(item, membership)));
+  };
+
+  const setAccountEnabled = (enabled: boolean) => {
+    setAccountEnabledState(enabled);
+    if (!enabled) {
+      setAccountError(undefined);
+    }
+  };
+
+  const setSystemRole = (role: SystemRole) => {
+    setSystemRoleState(role);
+    setAccountError(undefined);
   };
 
   return {
@@ -141,6 +212,8 @@ export function useEmployeeForm() {
     setAccountEnabled,
     systemRole,
     setSystemRole,
+    accountError,
+    setAccountError,
   };
 }
 

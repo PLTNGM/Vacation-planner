@@ -1,190 +1,290 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
-import { useLocation, useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 
+import { useAuth } from "@/app/providers/useAuth";
 import { useToast } from "@/app/providers/useToast";
-import { AddMemberModal, GroupMembersCard, GroupRolesMatrix, GroupSummaryCard } from "@/features/groups";
-import { mockCampaign, mockGroups } from "@/mocks/dashboard";
-import { employeeEmail, mockEmployees } from "@/mocks/employees";
 import {
-  avatarClassFor,
-  initialsOf,
-  mockGroupMembersByGroup,
-  mockGroupSummary,
-  shortName,
-  type GroupMember,
-} from "@/mocks/groups";
+  useArchiveControlGroupMutation,
+  useControlGroupQuery,
+  useRemoveGroupMemberMutation,
+  useUpdateControlGroupMutation,
+} from "@/entities/control-group";
+import { useRolesQuery } from "@/entities/role";
+import {
+  AddMemberModal,
+  EditGroupModal,
+  GroupMembersCard,
+  GroupRolesMatrix,
+  GroupSummaryCard,
+} from "@/features/groups";
+import { isApiError } from "@/shared/api/errors";
+import type { ControlGroupMemberResponse } from "@/shared/api/types";
 import { pluralize } from "@/shared/lib/format";
-import { Button } from "@/shared/ui";
-
-type GroupLocationState = {
-  name?: string;
-  managerId?: string | null;
-  managerName?: string | null;
-  active?: boolean;
-} | null;
+import { Button, ConfirmModal, EmptyState, Skeleton } from "@/shared/ui";
 
 /**
  * A5 · Карточка контрольной группы (`/admin/groups/:groupId`).
- * Макет FigCraft: слева сводка 440 × 300 и матрица «Роль → сотрудники»,
- * справа «Участники» с поиском, ролями и меню действий; добавление участника —
- * через модалку с проверкой дубля «сотрудник + роль».
+ * Загружает состав группы, ролевую матрицу и справочник ролей с API,
+ * поддерживает редактирование/архивацию группы и мультивыбор ролей участников для admin.
  */
 export function GroupPage() {
   const { groupId } = useParams();
-  const location = useLocation();
+  const navigate = useNavigate();
+
+  const parsedGroupId = groupId ? Number(groupId) : NaN;
+  const validGroupId =
+    Number.isInteger(parsedGroupId) && parsedGroupId >= 1 ? parsedGroupId : undefined;
+
+  if (validGroupId === undefined) {
+    return (
+      <div className="flex min-h-0 flex-1 items-center justify-center">
+        <EmptyState
+          title="Контрольная группа не найдена"
+          description="Некорректный идентификатор группы."
+          action={
+            <Button variant="secondary" onClick={() => navigate("/admin/groups")}>
+              К списку групп
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
+
+  return <GroupDetailView groupId={validGroupId} />;
+}
+
+function GroupDetailView({ groupId }: { groupId: number }) {
+  const navigate = useNavigate();
+  const { user } = useAuth();
   const { notify } = useToast();
-  const locationState = (location.state as GroupLocationState) ?? null;
+  const isAdmin = user?.systemRole === "admin";
 
-  const isPayment = groupId === mockGroupSummary.id;
-  const baseGroup = mockGroups.find((group) => group.id === groupId);
-  const baseManagerName = baseGroup?.manager ?? null;
-  const managerFromState = locationState?.managerName
-    ? {
-        name: shortName(locationState.managerName),
-        initials: initialsOf(locationState.managerName),
-      }
-    : null;
-  const managerFromBase = baseManagerName
-    ? {
-        name: baseManagerName,
-        initials: baseManagerName
-          .split(/\s+/)
-          .slice(0, 2)
-          .map((part) => part.charAt(0).toUpperCase())
-          .join(""),
-      }
-    : null;
-  const initialManager = isPayment
-    ? { name: mockGroupSummary.managerName, initials: mockGroupSummary.managerInitials }
-    : (managerFromState ?? managerFromBase);
+  const groupQuery = useControlGroupQuery(groupId);
+  const rolesQuery = useRolesQuery();
 
-  const name = isPayment
-    ? mockGroupSummary.name
-    : (locationState?.name ?? baseGroup?.name ?? "Новая группа");
-  const campaignYear = mockCampaign.year;
+  const archiveMutation = useArchiveControlGroupMutation();
+  const updateMutation = useUpdateControlGroupMutation();
+  const removeMemberMutation = useRemoveGroupMemberMutation();
 
-  const [members, setMembers] = useState<GroupMember[]>(
-    () => mockGroupMembersByGroup[groupId ?? ""] ?? [],
-  );
-  const [manager, setManager] = useState(initialManager);
-  const [status, setStatus] = useState<"active" | "archived">(
-    isPayment ? "active" : locationState?.active === false ? "archived" : "active",
-  );
   const [query, setQuery] = useState("");
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editingMember, setEditingMember] = useState<GroupMember | null>(null);
+  const [memberModalOpen, setMemberModalOpen] = useState(false);
+  const [editingMember, setEditingMember] = useState<ControlGroupMemberResponse | null>(null);
+  const [editGroupOpen, setEditGroupOpen] = useState(false);
+  const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
+  const [memberToRemove, setMemberToRemove] = useState<ControlGroupMemberResponse | null>(null);
+
+  const closeMemberModal = useCallback(() => {
+    setMemberModalOpen(false);
+  }, []);
+
+  const closeEditGroupModal = useCallback(() => {
+    setEditGroupOpen(false);
+  }, []);
+
+  const group = groupQuery.data;
+  const members = useMemo(() => group?.members ?? [], [group?.members]);
+  const roleSummary = useMemo(() => group?.role_summary ?? [], [group?.role_summary]);
+  const roles = useMemo(() => rolesQuery.data ?? [], [rolesQuery.data]);
 
   const normalizedQuery = query.trim().toLowerCase();
   const visibleMembers = useMemo(() => {
     if (!normalizedQuery) return members;
-    return members.filter((member) => {
-      const employee = member.employeeId
-        ? mockEmployees.find((item) => item.id === member.employeeId)
-        : undefined;
-      return (
-        member.fullName.toLowerCase().includes(normalizedQuery) ||
-        member.email.toLowerCase().includes(normalizedQuery) ||
-        (employee?.personnelNumber ?? "").includes(normalizedQuery)
-      );
-    });
+    return members.filter(
+      (member) =>
+        member.full_name.toLowerCase().includes(normalizedQuery) ||
+        member.email.toLowerCase().includes(normalizedQuery),
+    );
   }, [members, normalizedQuery]);
 
-  const rolesCount = new Set(members.map((member) => member.roleId)).size;
-  const inCampaign = status === "active" && (isPayment || Boolean(baseGroup?.inCampaign));
+  const existingMemberIds = useMemo(
+    () => members.map((member) => member.employee_id),
+    [members],
+  );
+
+  if (groupQuery.isPending) {
+    return (
+      <div aria-label="Загрузка карточки группы" className="flex min-h-0 flex-1 flex-col gap-4">
+        <div className="flex items-center justify-between gap-4">
+          <div className="space-y-2">
+            <Skeleton className="h-8 w-72" />
+            <Skeleton className="h-4 w-52" />
+          </div>
+          <Skeleton className="h-11 w-48" />
+        </div>
+        <div className="grid min-h-0 flex-1 gap-4 xl:grid-cols-[440px_minmax(0,1fr)]">
+          <div className="flex flex-col gap-4">
+            <Skeleton className="h-[260px] w-full rounded-card" />
+            <Skeleton className="h-[320px] w-full rounded-card" />
+          </div>
+          <Skeleton className="h-full min-h-[400px] w-full rounded-card" />
+        </div>
+      </div>
+    );
+  }
+
+  if (groupQuery.isError || !group) {
+    const isNotFound = isApiError(groupQuery.error) && groupQuery.error.status === 404;
+    const errorMessage = isApiError(groupQuery.error)
+      ? groupQuery.error.message
+      : "Проверьте соединение и попробуйте снова";
+
+    return (
+      <div className="flex min-h-0 flex-1 items-center justify-center">
+        <EmptyState
+          title={isNotFound ? "Контрольная группа не найдена" : "Не удалось загрузить группу"}
+          description={isNotFound ? "Возможно, группа была удалена или не существует." : errorMessage}
+          action={
+            isNotFound ? (
+              <Button variant="secondary" onClick={() => navigate("/admin/groups")}>
+                К списку групп
+              </Button>
+            ) : (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  void groupQuery.refetch();
+                }}
+              >
+                Повторить
+              </Button>
+            )
+          }
+        />
+      </div>
+    );
+  }
 
   const openAdd = () => {
     setEditingMember(null);
-    setModalOpen(true);
+    setMemberModalOpen(true);
   };
 
-  const openChangeRole = (member: GroupMember) => {
+  const openEditRoles = (member: ControlGroupMemberResponse) => {
     setEditingMember(member);
-    setModalOpen(true);
+    setMemberModalOpen(true);
   };
 
-  const addMember = (employeeId: string, roleId: string) => {
-    const employee = mockEmployees.find((item) => item.id === employeeId);
-    if (!employee) return;
-    const member: GroupMember = {
-      id: `m-${Date.now()}`,
-      employeeId: employee.id,
-      fullName: shortName(employee.fullName),
-      email: employeeEmail(employee.id),
-      initials: initialsOf(employee.fullName),
-      avatarClass: avatarClassFor(members.length),
-      roleId,
-    };
-    setMembers((current) => [...current, member]);
-    notify({ title: "Участник добавлен", description: member.fullName, tone: "success" });
+  const handleConfirmRemoveMember = async () => {
+    if (!memberToRemove) return;
+    const target = memberToRemove;
+    try {
+      await removeMemberMutation.mutateAsync({
+        groupId: group.id,
+        employeeId: target.employee_id,
+      });
+      setMemberToRemove(null);
+      notify({
+        title: "Участник убран из группы",
+        description: target.full_name,
+        tone: "info",
+      });
+    } catch (error) {
+      notify({
+        title: "Не удалось убрать участника",
+        description: isApiError(error) ? error.message : "Попробуйте повторить позже",
+        tone: "error",
+      });
+    }
   };
 
-  const changeRole = (memberId: string, roleId: string) => {
-    setMembers((current) =>
-      current.map((member) => (member.id === memberId ? { ...member, roleId } : member)),
-    );
-    notify({ title: "Роль участника обновлена", tone: "success" });
+  const handleConfirmArchive = async () => {
+    try {
+      await archiveMutation.mutateAsync(group.id);
+      setArchiveConfirmOpen(false);
+      notify({
+        title: "Группа перенесена в архив",
+        description: group.name,
+        tone: "success",
+      });
+    } catch (error) {
+      notify({
+        title: "Не удалось изменить статус группы",
+        description: isApiError(error) ? error.message : "Попробуйте повторить позже",
+        tone: "error",
+      });
+    }
   };
 
-  const makeManager = (member: GroupMember) => {
-    setManager({ name: member.fullName, initials: member.initials });
-    notify({
-      title: "Назначен руководитель группы",
-      description: member.fullName,
-      tone: "success",
-    });
+  const handleRestore = async () => {
+    try {
+      await updateMutation.mutateAsync({
+        groupId: group.id,
+        payload: { is_active: true },
+      });
+      notify({
+        title: "Группа восстановлена",
+        description: group.name,
+        tone: "success",
+      });
+    } catch (error) {
+      notify({
+        title: "Не удалось изменить статус группы",
+        description: isApiError(error) ? error.message : "Попробуйте повторить позже",
+        tone: "error",
+      });
+    }
   };
 
-  const removeMember = (member: GroupMember) => {
-    setMembers((current) => current.filter((item) => item.id !== member.id));
-    notify({ title: "Участник убран из группы", description: member.fullName, tone: "info" });
-  };
-
-  const toggleArchive = () => {
-    const next = status === "active" ? "archived" : "active";
-    setStatus(next);
-    notify({
-      title: next === "archived" ? "Группа перенесена в архив" : "Группа восстановлена",
-      description: name,
-      tone: "success",
-    });
-  };
-
+  const isStatusPending = archiveMutation.isPending || updateMutation.isPending;
   const membersWord = pluralize(members.length, ["участник", "участника", "участников"]);
+  const rolesWord = pluralize(roleSummary.length, ["роль", "роли", "ролей"]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="truncate text-h1 font-bold text-ink">Группа «{name}»</h1>
+          <h1 className="truncate text-h1 font-bold text-ink">Группа «{group.name}»</h1>
           <p className="mt-2 text-body text-muted">
-            Контрольные группы · {members.length} {membersWord} · руководитель{" "}
-            {manager?.name ?? "не назначен"}
+            Контрольные группы · {members.length} {membersWord} · {roleSummary.length} {rolesWord}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="secondary" onClick={toggleArchive}>
-            {status === "archived" ? "Вернуть из архива" : "Архивировать"}
-          </Button>
-          <Button onClick={openAdd}>Добавить участника</Button>
-        </div>
+        {isAdmin ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="secondary" onClick={() => setEditGroupOpen(true)}>
+              Редактировать
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={isStatusPending}
+              onClick={() => {
+                if (group.is_active) {
+                  setArchiveConfirmOpen(true);
+                } else {
+                  void handleRestore();
+                }
+              }}
+            >
+              {group.is_active ? "Архивировать" : "Вернуть из архива"}
+            </Button>
+            <Button
+              onClick={openAdd}
+              disabled={!group.is_active}
+              title={
+                group.is_active
+                  ? undefined
+                  : "Восстановите группу, чтобы добавлять участников"
+              }
+            >
+              Добавить участника
+            </Button>
+          </div>
+        ) : null}
       </header>
 
       <div className="mt-4 grid min-h-0 flex-1 gap-4 xl:grid-cols-[440px_minmax(0,1fr)]">
         <div className="flex min-h-0 flex-col gap-4">
           <GroupSummaryCard
-            name={name}
-            status={status}
-            managerName={manager?.name ?? null}
-            managerInitials={manager?.initials ?? null}
+            name={group.name}
+            description={group.description}
+            isActive={group.is_active}
             membersCount={members.length}
-            rolesCount={rolesCount}
-            campaignYear={campaignYear}
-            inCampaign={inCampaign}
+            rolesCount={roleSummary.length}
           />
 
-          <GroupRolesMatrix members={members} />
+          <GroupRolesMatrix roleSummary={roleSummary} members={members} />
         </div>
 
         <GroupMembersCard
@@ -192,23 +292,58 @@ export function GroupPage() {
           totalMembers={members.length}
           query={query}
           onQueryChange={setQuery}
-          onChangeRole={openChangeRole}
-          onMakeManager={makeManager}
-          onRemove={removeMember}
+          canManage={isAdmin}
+          isGroupActive={group.is_active}
+          onEditRoles={openEditRoles}
+          onRemove={(member) => setMemberToRemove(member)}
           onAddFirst={openAdd}
         />
       </div>
 
-      {modalOpen ? (
-        <AddMemberModal
-          key={editingMember?.id ?? "new"}
-          editing={editingMember}
-          members={members}
-          onClose={() => setModalOpen(false)}
-          onAdd={addMember}
-          onChangeRole={changeRole}
+      {isAdmin && editGroupOpen ? (
+        <EditGroupModal
+          key={`edit-group-${group.id}-${group.updated_at}`}
+          groupId={group.id}
+          initialName={group.name}
+          initialDescription={group.description}
+          onClose={closeEditGroupModal}
         />
       ) : null}
+
+      {isAdmin && memberModalOpen ? (
+        <AddMemberModal
+          key={editingMember ? `member-${editingMember.employee_id}` : "new-member"}
+          groupId={group.id}
+          editing={editingMember}
+          existingMemberIds={existingMemberIds}
+          roles={roles}
+          onClose={closeMemberModal}
+        />
+      ) : null}
+
+      <ConfirmModal
+        open={archiveConfirmOpen}
+        title="Архивировать группу?"
+        description={`Контрольная группа «${group.name}» будет перенесена в архив и скрыта из активного планирования.`}
+        confirmLabel="Архивировать"
+        isLoading={archiveMutation.isPending}
+        onConfirm={handleConfirmArchive}
+        onCancel={() => setArchiveConfirmOpen(false)}
+      />
+
+      <ConfirmModal
+        open={memberToRemove !== null}
+        title="Убрать участника из группы?"
+        description={
+          memberToRemove
+            ? `Сотрудник ${memberToRemove.full_name} будет исключён из контрольной группы «${group.name}».`
+            : undefined
+        }
+        confirmLabel="Убрать"
+        isLoading={removeMemberMutation.isPending}
+        onConfirm={handleConfirmRemoveMember}
+        onCancel={() => setMemberToRemove(null)}
+      />
     </div>
   );
 }

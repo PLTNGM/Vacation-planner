@@ -1,30 +1,73 @@
-import { AlertCircle, CheckCircle2, Clock, Download, FilePen, Users } from "lucide-react";
+import { AlertCircle, CheckCircle2, Clock, Download, Layers, Users } from "lucide-react";
+import { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 
-import { useToast } from "@/app/providers/useToast";
-import { CampaignsSideCard, MonitoringCard, MonitorKpiTile } from "@/features/dashboard";
-import { mockMonitoringSummary } from "@/mocks/dashboard-monitoring";
+import { useSelectedYear } from "@/app/providers/useSelectedYear";
+import { useAllControlGroupsQuery } from "@/entities/control-group";
+import { useAllEmployeesQuery } from "@/entities/employee";
+import { useAllVacationRequestsQuery } from "@/entities/vacation-request";
+import { buildMonitoringData, MonitorKpiTile, MonitoringCard } from "@/features/dashboard";
+import { isApiError } from "@/shared/api/errors";
+import { formatNumber, pluralize } from "@/shared/lib/format";
 import { Button } from "@/shared/ui";
 
 /**
- * A9 · Мониторинг кампании (`/admin`, фрейм 7583).
- * Пять KPI-плиток с иконками, слева карточка «Кампании» с текущим сбором пожеланий,
- * справа «Мониторинг заполнения» с поиском, фильтром подразделений, чипами и таблицей.
+ * A9 · Обзор (`/admin`).
+ * Пять KPI-плиток с реальными агрегатами по сотрудникам, контрольным группам и заявкам на отпуск,
+ * а также таблица мониторинга планирования за выбранный в шапке год.
  */
 export function AdminDashboardPage() {
   const navigate = useNavigate();
-  const { notify } = useToast();
-  const summary = mockMonitoringSummary;
-  const percentLabel = summary.percent.toLocaleString("ru-RU");
+  const { selectedYear } = useSelectedYear();
+
+  const employeesQuery = useAllEmployeesQuery({ status: "active" });
+  const controlGroupsQuery = useAllControlGroupsQuery({ status: "active" });
+  const vacationRequestsQuery = useAllVacationRequestsQuery({
+    date_from: `${selectedYear}-01-01`,
+    date_to: `${selectedYear}-12-31`,
+  });
+
+  const employees = useMemo(
+    () => employeesQuery.data?.items ?? [],
+    [employeesQuery.data?.items],
+  );
+  const requests = useMemo(
+    () => vacationRequestsQuery.data?.items ?? [],
+    [vacationRequestsQuery.data?.items],
+  );
+  const activeEmployeesTotal = employeesQuery.data?.total ?? employees.length;
+  const activeGroupsTotal = controlGroupsQuery.data?.total ?? 0;
+
+  const monitoring = useMemo(
+    () =>
+      buildMonitoringData(employees, activeEmployeesTotal, activeGroupsTotal, requests),
+    [employees, activeEmployeesTotal, activeGroupsTotal, requests],
+  );
+
+  const isLoading =
+    employeesQuery.isPending || controlGroupsQuery.isPending || vacationRequestsQuery.isPending;
+  const isError =
+    employeesQuery.isError || controlGroupsQuery.isError || vacationRequestsQuery.isError;
+
+  const firstError = employeesQuery.error ?? controlGroupsQuery.error ?? vacationRequestsQuery.error;
+  const errorMessage = isApiError(firstError) ? firstError.message : undefined;
+
+  const retryAll = () => {
+    void employeesQuery.refetch();
+    void controlGroupsQuery.refetch();
+    void vacationRequestsQuery.refetch();
+  };
+
+  const { summary } = monitoring;
+  const withoutPercentLabel = formatNumber(summary.withoutActiveRequestsPercent);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="text-h1 font-bold text-ink">Мониторинг кампании</h1>
+          <h1 className="text-h1 font-bold text-ink">Обзор</h1>
           <p className="mt-2 text-body text-muted">
-            Кампания {summary.year} · приём пожеланий до {summary.intakeUntil} · согласование до{" "}
-            {summary.approvalUntil}
+            Сводка по активным сотрудникам, контрольным группам и заявкам на отпуск за {selectedYear} год
           </p>
         </div>
 
@@ -34,67 +77,66 @@ export function AdminDashboardPage() {
         </Button>
       </header>
 
-      <div className="mt-4 grid shrink-0 grid-cols-2 gap-[14px] lg:grid-cols-3 xl:grid-cols-5">
+      <section
+        aria-label="Сводные показатели"
+        className="mt-4 grid shrink-0 grid-cols-2 gap-[14px] lg:grid-cols-3 xl:grid-cols-5"
+      >
         <MonitorKpiTile
-          label="Сотрудников в кампании"
-          value={summary.total}
-          caption={`${summary.groups} контрольные группы`}
+          label="Активные сотрудники"
+          value={summary.activeEmployeesTotal}
+          caption={`за ${selectedYear} год`}
           icon={<Users aria-hidden size={17} strokeWidth={1.5} />}
         />
         <MonitorKpiTile
-          label="Заполнили пожелания"
-          value={summary.filled}
-          caption={`${percentLabel} % от штата`}
-          icon={<FilePen aria-hidden size={17} strokeWidth={1.5} />}
+          label="Контрольные группы"
+          value={summary.activeGroupsTotal}
+          caption={pluralize(summary.activeGroupsTotal, [
+            "активная группа",
+            "активные группы",
+            "активных групп",
+          ])}
+          icon={<Layers aria-hidden size={17} strokeWidth={1.5} />}
         />
         <MonitorKpiTile
-          label="На проверке"
-          value={summary.review}
-          caption="проверка с 1 ноября"
+          label="На согласовании"
+          value={summary.pendingEmployeesCount}
+          caption={`${summary.pendingRequestsCount} ${pluralize(summary.pendingRequestsCount, [
+            "заявка",
+            "заявки",
+            "заявок",
+          ])}`}
           icon={<Clock aria-hidden size={17} strokeWidth={1.5} />}
         />
         <MonitorKpiTile
           label="Согласовано"
-          value={summary.approved}
-          caption="согласование с 1 ноября"
+          value={summary.approvedEmployeesCount}
+          caption={`${summary.approvedRequestsCount} ${pluralize(summary.approvedRequestsCount, [
+            "заявка",
+            "заявки",
+            "заявок",
+          ])}`}
           icon={<CheckCircle2 aria-hidden size={17} strokeWidth={1.5} />}
         />
         <MonitorKpiTile
           tone="dark"
-          label="Не заполнили"
-          value={summary.missing}
-          caption={`дедлайн через ${summary.deadlineInDays} дней`}
+          label="Без заявок"
+          value={summary.withoutActiveRequestsCount}
+          caption={`${withoutPercentLabel} % от активных`}
           icon={<AlertCircle aria-hidden size={17} strokeWidth={1.5} />}
         />
-      </div>
+      </section>
 
       <div className="mt-4 flex min-h-0 flex-1 gap-4">
-        <CampaignsSideCard
-          onCreate={() => navigate("/admin/campaigns/new")}
-          onSelect={(year) => {
-            if (year === summary.year) {
-              navigate("/admin/campaigns/preview");
-            } else {
-              navigate("/admin/campaigns");
-            }
-          }}
-          onRemind={() =>
-            notify({
-              title: "Напоминания отправлены",
-              description: `${summary.missing} сотрудникам без заполненных пожеланий`,
-              tone: "success",
-            })
-          }
-        />
-
         <MonitoringCard
-          onExport={() =>
-            notify({
-              title: "Файл Excel сформирован",
-              description: `Мониторинг кампании ${summary.year} · ${summary.total} сотрудников`,
-              tone: "success",
-            })
-          }
+          selectedYear={selectedYear}
+          rows={monitoring.rows}
+          departments={monitoring.departments}
+          summary={monitoring.summary}
+          isLoading={isLoading}
+          isError={isError}
+          errorMessage={errorMessage}
+          onRetry={retryAll}
+          onExport={() => navigate("/admin/reports")}
         />
       </div>
     </div>

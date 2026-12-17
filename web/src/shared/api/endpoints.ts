@@ -1,6 +1,13 @@
 /** Пути API v1. Строки не собираются в компонентах — только здесь. */
 export const endpoints = {
   health: "/health",
+  auth: {
+    login: "/auth/login",
+    refresh: "/auth/refresh",
+    logout: "/auth/logout",
+    me: "/auth/me",
+    register: "/auth/register",
+  },
   calendar: {
     list: "/calendar",
     day: (date: string) => `/calendar/days/${date}`,
@@ -11,5 +18,41 @@ export const endpoints = {
   },
   vacations: {
     calculate: "/vacations/calculate",
+  },
+  vacationRequests: {
+    list: "/vacation-requests",
+    detail: (id: number | string) => `/vacation-requests/${id}`,
+  },
+  notifications: {
+    list: "/notifications",
+    read: (id: number | string) => `/notifications/${id}/read`,
+    readAll: "/notifications/read-all",
+  },
+  roles: {
+    list: "/roles",
+    detail: (id: number | string) => `/roles/${id}`,
+  },
+  controlGroups: {
+    list: "/control-groups",
+    detail: (id: number | string) => `/control-groups/${id}`,
+    gantt: (id: number | string) => `/control-groups/${id}/gantt`,
+    memberRoles: (groupId: number | string, employeeId: number | string) =>
+      `/control-groups/${groupId}/members/${employeeId}/roles`,
+    member: (groupId: number | string, employeeId: number | string) =>
+      `/control-groups/${groupId}/members/${employeeId}`,
+  },
+  employees: {
+    list: "/employees",
+    detail: (id: number | string) => `/employees/${id}`,
+  },
+  accounts: {
+    list: "/accounts",
+    invites: "/accounts/invites",
+  },
+  vacationBalance: {
+    summary: (employeeId: number | string) => `/employees/${employeeId}/vacation-balance`,
+    accruals: (employeeId: number | string) => `/employees/${employeeId}/vacation-balance/accruals`,
+    adjustments: (employeeId: number | string) =>
+      `/employees/${employeeId}/vacation-balance/adjustments`,
   },
 } as const;

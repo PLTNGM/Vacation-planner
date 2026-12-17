@@ -5,11 +5,24 @@
 export const roles = ["employee", "manager", "admin"] as const;
 
 export type Role = (typeof roles)[number];
+export type SystemRole = Role;
 
 export const roleLabels: Record<Role, string> = {
   employee: "Сотрудник",
   manager: "Руководитель",
   admin: "Администратор",
+};
+
+export const roleWorkspaceTitles: Record<Role, string> = {
+  employee: "Кабинет сотрудника",
+  manager: "Кабинет руководителя",
+  admin: "Кабинет администратора",
+};
+
+const roleHomeRoutes: Record<Role, string> = {
+  employee: "/admin/groups",
+  manager: "/admin/reports",
+  admin: "/admin",
 };
 
 const roleLevel: Record<Role, number> = {
@@ -21,4 +34,14 @@ const roleLevel: Record<Role, number> = {
 /** Достаточно ли роли пользователя для действия, требующего `required`. */
 export function hasRole(actual: Role | null | undefined, required: Role): boolean {
   return actual ? roleLevel[actual] >= roleLevel[required] : false;
+}
+
+/** Домашний маршрут рабочего пространства для системной роли. */
+export function getHomeRouteForRole(role: SystemRole): string {
+  return roleHomeRoutes[role];
+}
+
+/** Заголовок рабочего пространства в шапке для системной роли. */
+export function getWorkspaceTitleForRole(role: SystemRole | null | undefined): string {
+  return role ? roleWorkspaceTitles[role] : "Планирование отпусков";
 }

@@ -1,19 +1,20 @@
 import { createContext } from "react";
 
-import type { Role } from "@/shared/config/permissions";
+import type { SystemRole } from "@/shared/config/permissions";
 
 export type AuthUser = {
-  id: string;
+  id: number;
+  employeeId: number | null;
   name: string;
-  role: Role;
+  email: string;
+  systemRole: SystemRole;
 };
 
 export type AuthContextValue = {
   user: AuthUser | null;
-  signIn: (user: AuthUser) => void;
-  signOut: () => void;
+  isLoading: boolean;
+  signIn: (email: string, password: string, rememberMe: boolean) => Promise<AuthUser>;
+  signOut: () => Promise<void>;
 };
 
 export const AuthContext = createContext<AuthContextValue | null>(null);
-
-export const AUTH_STORAGE_KEY = "vacation-planner.auth.user";
