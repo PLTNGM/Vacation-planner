@@ -143,7 +143,7 @@ describe("RBAC-маршрутизация и домашние редиректы
     await waitFor(() => {
       expect(screen.getByTestId("pathname")).toHaveTextContent("/admin/calendar");
       expect(
-        screen.getByRole("heading", { name: "Производственный календарь" }),
+        screen.getByRole("heading", { name: /Производственный календарь/ }),
       ).toBeInTheDocument();
     });
     calendarView.unmount();

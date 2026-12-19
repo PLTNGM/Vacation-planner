@@ -1,9 +1,11 @@
 import { cn } from "@/shared/lib/cn";
 
-export type DictionaryTab = "roles";
+export type DictionaryTab = "roles" | "departments" | "positions";
 
 const TABS: { value: DictionaryTab; label: string; width: number }[] = [
   { value: "roles", label: "Роли в команде", width: 180 },
+  { value: "departments", label: "Подразделения", width: 160 },
+  { value: "positions", label: "Должности", width: 140 },
 ];
 
 type DictionariesTabsProps = {
@@ -17,7 +19,7 @@ export function DictionariesTabs({ value, onChange }: DictionariesTabsProps) {
     <div
       role="tablist"
       aria-label="Справочники"
-      className="inline-flex h-12 shrink-0 items-center gap-1 rounded-button bg-surface-muted p-1"
+      className="inline-flex h-12 shrink-0 items-center gap-1 rounded-button p-1"
     >
       {TABS.map((tab) => {
         const active = tab.value === value;

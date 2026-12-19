@@ -119,7 +119,7 @@ export function MonitoringCard({
   }, [filteredRows, currentPage]);
 
   return (
-    <section className="relative flex min-h-[max-content] min-w-0 flex-1 flex-col rounded-card border border-line bg-surface px-6 pt-[clamp(14px,1.9vh,20px)] pb-[clamp(56px,7vh,64px)]">
+    <section className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-card border border-line bg-surface px-6 pt-[clamp(14px,1.9vh,20px)] pb-[clamp(56px,7vh,64px)]">
       <header className="flex shrink-0 flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <h2 className="text-[18px] leading-[22px] font-bold text-ink">
@@ -230,17 +230,17 @@ export function MonitoringCard({
         })}
       </div>
 
-      <div className="mt-[clamp(8px,1.1vh,12px)] flex-1">
-        <div
-          className={`${GRID} border-b border-line-soft pt-1.5 pb-2 text-table-head font-bold whitespace-nowrap text-faint uppercase`}
-        >
-          <span>Сотрудник</span>
-          <span>Подразделение</span>
-          <span>Должность</span>
-          <span>Заявки на отпуск</span>
-          <span>Статус</span>
-        </div>
+      <div
+        className={`${GRID} mt-[clamp(8px,1.1vh,12px)] shrink-0 border-b border-line-soft pt-1.5 pb-2 text-table-head font-bold whitespace-nowrap text-faint uppercase`}
+      >
+        <span>Сотрудник</span>
+        <span>Подразделение</span>
+        <span>Должность</span>
+        <span>Заявки на отпуск</span>
+        <span>Статус</span>
+      </div>
 
+      <div className="scrollbar-subtle mt-0.5 min-h-0 flex-1 overflow-y-auto">
         {isLoading ? (
           <div aria-label="Загрузка мониторинга сотрудников">
             {Array.from({ length: 5 }).map((_, index) => (
@@ -267,9 +267,8 @@ export function MonitoringCard({
             }
           />
         ) : (
-          <>
-            <ul>
-              {pageRows.map((row) => {
+          <ul>
+            {pageRows.map((row) => {
                 const { employee } = row;
                 const normDays = employee.annual_vacation_days;
                 const ratio =
@@ -332,15 +331,14 @@ export function MonitoringCard({
                   </li>
                 );
               })}
-            </ul>
-
-            {pageRows.length === 0 ? (
-              <p className="px-6 py-10 text-center text-caption text-muted">
-                Сотрудники не найдены
-              </p>
-            ) : null}
-          </>
+          </ul>
         )}
+
+        {!isLoading && !isError && pageRows.length === 0 ? (
+          <p className="px-6 py-10 text-center text-caption text-muted">
+            Сотрудники не найдены
+          </p>
+        ) : null}
       </div>
 
       <div className="absolute right-6 bottom-4 flex items-center gap-3">

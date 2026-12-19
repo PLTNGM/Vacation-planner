@@ -135,6 +135,41 @@ export type CalendarQueryParams =
       source?: CalendarDaySource;
     };
 
+export type CalendarDayCreate = {
+  day_date: string;
+  day_type: CalendarDayType;
+  holiday_id?: number | null;
+  transferred_from?: string | null;
+  note?: string | null;
+};
+
+export type CalendarDayUpdate = {
+  day_type?: CalendarDayType | null;
+  holiday_id?: number | null;
+  transferred_from?: string | null;
+  note?: string | null;
+};
+
+export type CalendarImportResponse = {
+  year: number;
+  xml_date: string | null;
+  imported_at: string;
+  overwrite_manual: boolean;
+  created: number;
+  updated: number;
+  deleted: number;
+  skipped_manual: number;
+  skipped_manual_dates: string[];
+};
+
+export type CalendarHolidayCreate = {
+  title: string;
+};
+
+export type CalendarHolidayUpdate = {
+  title: string;
+};
+
 export type CollisionNotificationSeverity = "potential" | "confirmed";
 export type CollisionNotificationStatus = "active" | "resolved";
 
@@ -448,4 +483,91 @@ export type VacationRequestListParams = {
   date_to?: string;
   limit?: number;
   offset?: number;
+};
+
+export type ComplianceRuleCode =
+  | "tk_125_min_14_days"
+  | "annual_quota_distribution"
+  | "non_working_days_only"
+  | "unverified_calendar_years";
+
+export type ComplianceCheckStatus = "ok" | "violation" | "not_applicable";
+export type ComplianceSeverity = "info" | "warning";
+
+export type ComplianceCheckResponse = {
+  code: ComplianceRuleCode;
+  status: ComplianceCheckStatus;
+  severity: ComplianceSeverity;
+  message: string;
+  details: Record<string, unknown>;
+};
+
+export type EmployeeComplianceResponse = {
+  employee_id: number;
+  full_name: string;
+  is_active: boolean;
+  year: number;
+  annual_vacation_days: number;
+  planned_vacation_days_in_year: number;
+  has_violations: boolean;
+  checks: ComplianceCheckResponse[];
+};
+
+export type CollisionKind = "collision" | "no_backup";
+export type CollisionSeverity = "potential" | "confirmed" | "warning";
+
+export type CollisionParticipantResponse = {
+  employee_id: number;
+  full_name: string;
+  request_id: number;
+  request_status: VacationRequestStatus;
+};
+
+export type CollisionIntervalResponse = {
+  control_group_id: number;
+  control_group_name: string;
+  role_id: number;
+  role_name: string;
+  role_color: string;
+  kind: CollisionKind;
+  severity: CollisionSeverity;
+  start_date: string;
+  end_date: string;
+  working_days_count: number;
+  active_role_members_count: number;
+  participants: CollisionParticipantResponse[];
+};
+
+export type GanttVacationBarResponse = {
+  request_id: number;
+  start_date: string;
+  end_date: string;
+  display_start_date: string;
+  display_end_date: string;
+  status: VacationRequestStatus;
+  calendar_days: number;
+  vacation_days: number;
+  excluded_holidays: number;
+  working_days: number;
+  unverified_years: number[];
+};
+
+export type GanttMemberResponse = {
+  employee_id: number;
+  full_name: string;
+  is_active: boolean;
+  primary_color: string;
+  roles: RoleBriefResponse[];
+  vacations: GanttVacationBarResponse[];
+  compliance: EmployeeComplianceResponse;
+};
+
+export type ControlGroupGanttResponse = {
+  control_group_id: number;
+  control_group_name: string;
+  is_active: boolean;
+  year: number;
+  statuses: VacationRequestStatus[];
+  members: GanttMemberResponse[];
+  collisions: CollisionIntervalResponse[];
 };
