@@ -19,7 +19,7 @@ export function DictionariesTabs({ value, onChange }: DictionariesTabsProps) {
     <div
       role="tablist"
       aria-label="Справочники"
-      className="inline-flex h-12 shrink-0 items-center gap-1 rounded-button bg-surface-muted p-1"
+      className="inline-flex h-12 shrink-0 items-center gap-1 rounded-button p-1"
     >
       {TABS.map((tab) => {
         const active = tab.value === value;

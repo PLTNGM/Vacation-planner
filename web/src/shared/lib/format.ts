@@ -19,9 +19,12 @@ export function formatNumber(value: number): string {
   return ruNumberFormatter.format(value);
 }
 
+/** Склоняет слово «день» для целых и дробных значений («день», «дня», «дней»). */
+export function daysWord(value: number): string {
+  return Number.isInteger(value) ? pluralize(value, ["день", "дня", "дней"]) : "дня";
+}
+
 /** Форматирует количество дней с правильным склонением («28 дней», «4,5 дня»). */
 export function formatDays(value: number): string {
-  const formatted = formatNumber(value);
-  const unit = Number.isInteger(value) ? pluralize(value, ["день", "дня", "дней"]) : "дня";
-  return `${formatted} ${unit}`;
+  return `${formatNumber(value)} ${daysWord(value)}`;
 }

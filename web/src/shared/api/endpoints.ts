@@ -10,6 +10,7 @@ export const endpoints = {
   },
   calendar: {
     list: "/calendar",
+    days: "/calendar/days",
     day: (date: string) => `/calendar/days/${date}`,
     import: "/calendar/import",
     holidays: "/calendar/holidays",

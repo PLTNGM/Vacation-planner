@@ -61,7 +61,7 @@ export function AdminSidebar() {
               cn(
                 "flex h-10 items-center gap-2 rounded-control pl-3.5 text-body-strong transition-colors",
                 isActive
-                  ? "bg-ink font-semibold text-onDark [&_svg]:text-accent"
+                  ? "bg-ink text-onDark [&_svg]:text-accent"
                   : "text-ink-soft hover:bg-surface-soft",
               )
             }

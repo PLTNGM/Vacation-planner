@@ -49,6 +49,11 @@
   }
 }
 
+img{
+    user-select: none;
+    -webkit-user-drag: none;
+  }
+
 @layer utilities {
   /*
    * Аккуратный скроллбар для внутренних областей (тело Card):

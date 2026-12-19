@@ -1,6 +1,7 @@
 import type { RouteObject } from "react-router-dom";
 
 import { AdminDashboardPage } from "@/pages/admin/AdminDashboardPage";
+import { CalendarPage } from "@/pages/calendar/CalendarPage";
 import { CampaignCreatePage } from "@/pages/campaigns/CampaignCreatePage";
 import { CampaignPreviewPage } from "@/pages/campaigns/CampaignPreviewPage";
 import { CampaignsPage } from "@/pages/campaigns/CampaignsPage";
@@ -108,10 +109,7 @@ export const routes: RouteObject[] = [
         path: "calendar",
         element: (
           <RequireRole role="employee">
-            <PlaceholderPage
-              title="Производственный календарь"
-              subtitle="Год, месяц и справочник праздников (A6, A7)"
-            />
+            <CalendarPage />
           </RequireRole>
         ),
       },

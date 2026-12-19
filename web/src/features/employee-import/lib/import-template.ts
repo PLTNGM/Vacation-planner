@@ -1,42 +1,36 @@
-export const IMPORT_TEMPLATE_NAME = "Шаблон_импорта_сотрудников.csv";
-
-const TEMPLATE_HEADERS = [
-  "ФИО",
+/**
+ * Шаблон импорта сотрудников (A3): колонки повторяют поля карточки A2,
+ * файл отдаётся на клиенте, пока backend не формирует .xlsx.
+ */
+const TEMPLATE_COLUMNS = [
   "Табельный номер",
+  "ФИО",
   "Подразделение",
   "Должность",
-  "E-mail",
+  "Руководитель",
+  "Рабочий e-mail",
   "Дата приёма",
-  "Основной отпуск",
-  "Дополнительный отпуск",
-  "НРД",
+  "Основной отпуск, дней",
+  "Дополнительный отпуск, дней",
+  "За НРД, дней",
   "Остаток прошлых лет",
-];
+] as const;
 
-const TEMPLATE_EXAMPLE = [
-  "Иванов Иван Иванович",
-  "004200",
-  "Разработка",
-  "Инженер-программист",
-  "i.ivanov@company.ru",
-  "01.03.2024",
-  "28",
-  "0",
-  "3",
-  "2",
-];
+export const IMPORT_TEMPLATE_NAME = "Шаблон_импорта_сотрудников.csv";
 
-/** Скачивает CSV-шаблон (UTF-8 с BOM) для заполнения списка сотрудников. */
+export function buildImportTemplateCsv(): string {
+  return `\uFEFF${TEMPLATE_COLUMNS.join(";")}\r\n`;
+}
+
+/** Скачивание шаблона без сервера: blob + временная ссылка. */
 export function downloadImportTemplate(): void {
-  const csv = [TEMPLATE_HEADERS.join(";"), TEMPLATE_EXAMPLE.join(";")].join("\r\n");
-  const blob = new Blob([`\uFEFF${csv}`], { type: "text/csv;charset=utf-8;" });
+  const blob = new Blob([buildImportTemplateCsv()], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
-
   const link = document.createElement("a");
+
   link.href = url;
   link.download = IMPORT_TEMPLATE_NAME;
-  document.body.append(link);
   link.click();
-  link.remove();
+
   URL.revokeObjectURL(url);
 }
