@@ -1,9 +1,11 @@
 import { cn } from "@/shared/lib/cn";
 
-export type DictionaryTab = "roles";
+export type DictionaryTab = "roles" | "departments" | "positions";
 
 const TABS: { value: DictionaryTab; label: string; width: number }[] = [
   { value: "roles", label: "Роли в команде", width: 180 },
+  { value: "departments", label: "Подразделения", width: 160 },
+  { value: "positions", label: "Должности", width: 140 },
 ];
 
 type DictionariesTabsProps = {

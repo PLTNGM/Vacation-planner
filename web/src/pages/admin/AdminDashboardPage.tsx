@@ -72,9 +72,9 @@ export function AdminDashboardPage() {
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="text-h1 font-bold text-ink">Обзор</h1>
+          <h1 className="text-h1 font-bold text-ink">Мониторинг кампании</h1>
           <p className="mt-2 text-body text-muted">
-            Сводка по активным сотрудникам, контрольным группам и заявкам на отпуск за {selectedYear} год
+            Кампания {selectedYear} · приём пожеланий до 31 октября · согласование до 15 ноября
           </p>
         </div>
 

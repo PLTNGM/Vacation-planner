@@ -208,10 +208,10 @@ describe("GroupPage", () => {
       expect(screen.getByRole("heading", { name: "Группа «Платёжный контур»" })).toBeInTheDocument();
     });
 
-    // Сводка без несуществующих полей руководителя и кампании
+    // Сводка с описанием и годом кампании без несуществующего поля руководителя
     expect(screen.getByText("Эквайринг и межбанковские расчёты")).toBeInTheDocument();
     expect(screen.queryByText(/Ответственный руководитель/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/кампани/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Группа активна в кампании/)).toBeInTheDocument();
 
     // Матрица «Роль → сотрудники»
     const matrixHeading = screen.getByRole("heading", { name: "Роль → сотрудники" });

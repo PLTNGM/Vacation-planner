@@ -48,7 +48,7 @@ export function CampaignPreviewPage() {
         </div>
       </header>
 
-      <div className="mt-4 grid min-h-0 flex-1 gap-5 xl:grid-cols-[minmax(0,1010px)_506px]">
+      <div className="mt-4 grid min-h-0 flex-1 gap-5 xl:grid-cols-[minmax(0,1010px)_minmax(340px,506px)]">
         <CampaignPreviewMainCard
           draft={draft}
           groups={defaultCampaignPreviewGroups}

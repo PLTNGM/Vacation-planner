@@ -91,7 +91,7 @@ export function CampaignCreatePage() {
         </div>
       </header>
 
-      <div className="mt-4 grid min-h-0 flex-1 gap-5 xl:grid-cols-[minmax(0,1010px)_506px]">
+      <div className="mt-4 grid min-h-0 flex-1 gap-5 xl:grid-cols-[minmax(0,1010px)_minmax(340px,506px)]">
         <div className="flex min-h-0 min-w-0 flex-col gap-4">
           <CampaignFormCard
             draft={draft}

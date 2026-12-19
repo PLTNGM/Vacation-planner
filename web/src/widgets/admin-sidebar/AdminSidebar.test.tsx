@@ -46,6 +46,7 @@ describe("AdminSidebar", () => {
     expect(screen.getByRole("link", { name: "Справочники" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Отчёты" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Пользователи и доступы" })).toBeInTheDocument();
+    expect(screen.getByText(/Текущая кампания/i)).toBeInTheDocument();
   });
 
   it("показывает руководителю только доступные разделы", () => {

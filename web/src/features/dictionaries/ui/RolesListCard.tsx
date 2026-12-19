@@ -40,7 +40,7 @@ export function RolesListCard({
   const gridClass = canManage ? ADMIN_GRID : READONLY_GRID;
 
   return (
-    <section className="flex min-h-0 flex-col rounded-card border border-line bg-surface">
+    <section className="flex min-h-0 min-w-0 flex-col rounded-card border border-line bg-surface">
       <header className="flex shrink-0 flex-wrap items-start justify-between gap-4 px-6 pt-5">
         <div className="min-w-0">
           <div className="flex items-center gap-2">

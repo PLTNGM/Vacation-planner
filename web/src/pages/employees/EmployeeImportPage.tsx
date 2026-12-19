@@ -114,7 +114,7 @@ export function EmployeeImportPage() {
         <ImportStepper steps={steps} current={1} />
       </div>
 
-      <div className="mt-6 grid min-h-0 flex-1 gap-4 xl:grid-cols-[minmax(0,1010px)_506px] xl:gap-5">
+      <div className="mt-6 grid min-h-0 flex-1 gap-4 xl:grid-cols-[minmax(0,1010px)_minmax(340px,506px)] xl:gap-5">
         <section className="flex min-h-0 min-w-0 flex-col rounded-card border border-line bg-surface">
           <div className="flex min-h-0 flex-1 flex-col px-6 pt-6">
             <ImportStatTiles preview={preview} />

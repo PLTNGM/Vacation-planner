@@ -224,10 +224,10 @@ export function LoginPage() {
 
             <div className="mt-6 rounded-control bg-surface-soft px-4 py-3">
               <p className="text-cell font-semibold text-ink">
-                График отпусков {currentYear}
+                Кампания {currentYear} · сбор пожеланий
               </p>
               <p className="mt-1 text-micro text-muted">
-                Согласование заявок с учётом производственного календаря
+                Приём до 31 октября {currentYear}
               </p>
             </div>
 
