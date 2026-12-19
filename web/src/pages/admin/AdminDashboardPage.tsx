@@ -3,10 +3,16 @@ import { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { useSelectedYear } from "@/app/providers/useSelectedYear";
+import { useToast } from "@/app/providers/useToast";
 import { useAllControlGroupsQuery } from "@/entities/control-group";
 import { useAllEmployeesQuery } from "@/entities/employee";
 import { useAllVacationRequestsQuery } from "@/entities/vacation-request";
-import { buildMonitoringData, MonitorKpiTile, MonitoringCard } from "@/features/dashboard";
+import {
+  buildMonitoringData,
+  CampaignsSideCard,
+  MonitorKpiTile,
+  MonitoringCard,
+} from "@/features/dashboard";
 import { isApiError } from "@/shared/api/errors";
 import { formatNumber, pluralize } from "@/shared/lib/format";
 import { Button } from "@/shared/ui";
@@ -18,6 +24,7 @@ import { Button } from "@/shared/ui";
  */
 export function AdminDashboardPage() {
   const navigate = useNavigate();
+  const { notify } = useToast();
   const { selectedYear } = useSelectedYear();
 
   const employeesQuery = useAllEmployeesQuery({ status: "active" });
@@ -127,6 +134,26 @@ export function AdminDashboardPage() {
       </section>
 
       <div className="mt-4 flex min-h-0 flex-1 gap-4">
+        <CampaignsSideCard
+          selectedYear={selectedYear}
+          summary={monitoring.summary}
+          onCreate={() => navigate("/admin/campaigns/new")}
+          onSelect={(year) => {
+            if (year === selectedYear) {
+              navigate("/admin/campaigns/preview");
+            } else {
+              navigate("/admin/campaigns");
+            }
+          }}
+          onRemind={() =>
+            notify({
+              title: "Рассылка напоминаний пока не подключена",
+              description: `Без активных заявок за ${selectedYear} год: ${summary.withoutActiveRequestsCount}`,
+              tone: "info",
+            })
+          }
+        />
+
         <MonitoringCard
           selectedYear={selectedYear}
           rows={monitoring.rows}

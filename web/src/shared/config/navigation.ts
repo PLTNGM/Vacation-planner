@@ -6,6 +6,7 @@ import {
   ChartColumn,
   LayoutDashboard,
   Layers,
+  Megaphone,
   ShieldCheck,
   Users,
 } from "lucide-react";
@@ -31,6 +32,7 @@ export type NavItem = {
  */
 export const adminNavigation: NavItem[] = [
   { to: "/admin", label: "Обзор", icon: LayoutDashboard, role: "admin", end: true },
+  { to: "/admin/campaigns", label: "Кампании", icon: Megaphone, role: "admin" },
   { to: "/admin/employees", label: "Сотрудники", icon: Users, role: "manager" },
   { to: "/admin/groups", label: "Контрольные группы", icon: Layers, role: "employee" },
   { to: "/admin/calendar", label: "Производственный календарь", icon: Calendar, role: "employee" },
