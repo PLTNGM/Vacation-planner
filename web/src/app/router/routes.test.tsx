@@ -159,21 +159,27 @@ describe("RBAC-маршрутизация и домашние редиректы
     });
   });
 
-  it("показывает заглушку для отключённых разделов любому авторизованному пользователю и скрывает кнопку импорта в EmployeesPage", async () => {
-    for (const role of ["admin", "manager", "employee"] as const) {
-      for (const path of [
-        "/admin/campaigns",
-        "/admin/campaigns/new",
-        "/admin/campaigns/preview",
-        "/admin/employees/import",
-      ]) {
-        const view = renderRoutes(path, makeUser(role));
+  it("открывает /admin/campaigns* и /admin/employees/import для admin (403 для manager/employee) и показывает кнопку импорта в EmployeesPage", async () => {
+    const adminRoutes: Array<[string, string]> = [
+      ["/admin/campaigns", "Кампании"],
+      ["/admin/campaigns/new", "Новая кампания"],
+      ["/admin/campaigns/preview", "Предпросмотр кампании 2027"],
+      ["/admin/employees/import", "Импорт сотрудников"],
+    ];
+
+    for (const [path, heading] of adminRoutes) {
+      const view = renderRoutes(path, makeUser("admin"));
+      await waitFor(() => {
+        expect(screen.getByRole("heading", { name: heading })).toBeInTheDocument();
+      });
+      view.unmount();
+
+      for (const role of ["manager", "employee"] as const) {
+        const deniedView = renderRoutes(path, makeUser(role));
         await waitFor(() => {
-          expect(
-            screen.getByText("Раздел отключён: серверное API ещё не реализовано"),
-          ).toBeInTheDocument();
+          expect(screen.getByRole("heading", { name: "Нет доступа" })).toBeInTheDocument();
         });
-        view.unmount();
+        deniedView.unmount();
       }
     }
 
@@ -181,7 +187,7 @@ describe("RBAC-маршрутизация и домашние редиректы
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "Сотрудники" })).toBeInTheDocument();
     });
-    expect(screen.queryByRole("link", { name: /Импорт из файла/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Импорт из файла/i })).toBeInTheDocument();
   });
 
   it("ForbiddenPage без авторизованного пользователя отправляет на /login", async () => {

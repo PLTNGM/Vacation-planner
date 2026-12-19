@@ -3,10 +3,16 @@ import { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { useSelectedYear } from "@/app/providers/useSelectedYear";
+import { useToast } from "@/app/providers/useToast";
 import { useAllControlGroupsQuery } from "@/entities/control-group";
 import { useAllEmployeesQuery } from "@/entities/employee";
 import { useAllVacationRequestsQuery } from "@/entities/vacation-request";
-import { buildMonitoringData, MonitorKpiTile, MonitoringCard } from "@/features/dashboard";
+import {
+  buildMonitoringData,
+  CampaignsSideCard,
+  MonitorKpiTile,
+  MonitoringCard,
+} from "@/features/dashboard";
 import { isApiError } from "@/shared/api/errors";
 import { formatNumber, pluralize } from "@/shared/lib/format";
 import { Button } from "@/shared/ui";
@@ -18,6 +24,7 @@ import { Button } from "@/shared/ui";
  */
 export function AdminDashboardPage() {
   const navigate = useNavigate();
+  const { notify } = useToast();
   const { selectedYear } = useSelectedYear();
 
   const employeesQuery = useAllEmployeesQuery({ status: "active" });
@@ -65,9 +72,9 @@ export function AdminDashboardPage() {
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="text-h1 font-bold text-ink">Обзор</h1>
+          <h1 className="text-h1 font-bold text-ink">Мониторинг кампании</h1>
           <p className="mt-2 text-body text-muted">
-            Сводка по активным сотрудникам, контрольным группам и заявкам на отпуск за {selectedYear} год
+            Кампания {selectedYear} · приём пожеланий до 31 октября · согласование до 15 ноября
           </p>
         </div>
 
@@ -127,6 +134,26 @@ export function AdminDashboardPage() {
       </section>
 
       <div className="mt-4 flex min-h-0 flex-1 gap-4">
+        <CampaignsSideCard
+          selectedYear={selectedYear}
+          summary={monitoring.summary}
+          onCreate={() => navigate("/admin/campaigns/new")}
+          onSelect={(year) => {
+            if (year === selectedYear) {
+              navigate("/admin/campaigns/preview");
+            } else {
+              navigate("/admin/campaigns");
+            }
+          }}
+          onRemind={() =>
+            notify({
+              title: "Рассылка напоминаний пока не подключена",
+              description: `Без активных заявок за ${selectedYear} год: ${summary.withoutActiveRequestsCount}`,
+              tone: "info",
+            })
+          }
+        />
+
         <MonitoringCard
           selectedYear={selectedYear}
           rows={monitoring.rows}
