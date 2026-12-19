@@ -84,7 +84,7 @@ describe("DictionariesPage", () => {
     fetchMock.mockReset();
   });
 
-  it("загружает список ролей с API, скрывает неподдержанные вкладки и фильтрует по названию и описанию", async () => {
+  it("загружает список ролей с API, отображает все три вкладки и фильтрует роли по названию и описанию", async () => {
     let resolveRoles!: (value: Response) => void;
     fetchMock.mockImplementationOnce(
       () =>
@@ -95,9 +95,9 @@ describe("DictionariesPage", () => {
 
     renderDictionariesPage();
 
-    expect(screen.queryByRole("tab", { name: "Подразделения" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("tab", { name: "Должности" })).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Роли в команде" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Подразделения" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Должности" })).toBeInTheDocument();
     expect(screen.getByLabelText("Загрузка списка ролей")).toBeInTheDocument();
 
     resolveRoles(jsonResponse(sampleRoles));
@@ -118,6 +118,14 @@ describe("DictionariesPage", () => {
     await userEvent.clear(search);
     await userEvent.type(search, "несуществующая");
     expect(screen.getByText("Роли не найдены")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("tab", { name: "Подразделения" }));
+    expect(screen.getByRole("heading", { name: "Подразделения" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Добавить подразделение" })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("tab", { name: "Должности" }));
+    expect(screen.getByRole("heading", { name: "Должности" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Добавить должность" })).toBeInTheDocument();
   });
 
   it("показывает ошибку загрузки и позволяет повторить запрос", async () => {

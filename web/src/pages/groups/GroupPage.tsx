@@ -1,9 +1,10 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useContext, useMemo, useState } from "react";
 
 import { useNavigate, useParams } from "react-router-dom";
 
 import { useAuth } from "@/app/providers/useAuth";
 import { useToast } from "@/app/providers/useToast";
+import { YearContext } from "@/app/providers/year-context";
 import {
   useArchiveControlGroupMutation,
   useControlGroupQuery,
@@ -59,6 +60,8 @@ function GroupDetailView({ groupId }: { groupId: number }) {
   const navigate = useNavigate();
   const { user } = useAuth();
   const { notify } = useToast();
+  const yearContext = useContext(YearContext);
+  const campaignYear = yearContext?.selectedYear ?? new Date().getFullYear();
   const isAdmin = user?.systemRole === "admin";
 
   const groupQuery = useControlGroupQuery(groupId);
@@ -282,6 +285,7 @@ function GroupDetailView({ groupId }: { groupId: number }) {
             isActive={group.is_active}
             membersCount={members.length}
             rolesCount={roleSummary.length}
+            campaignYear={campaignYear}
           />
 
           <GroupRolesMatrix roleSummary={roleSummary} members={members} />

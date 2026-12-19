@@ -269,7 +269,7 @@ describe("AdminDashboardPage", () => {
     fetchMock.mockReset();
   });
 
-  it("загружает реальные агрегаты за выбранный год, считает KPI, убирает CampaignsSideCard и перезапрашивает заявки при смене года", async () => {
+  it("загружает реальные агрегаты за выбранный год, считает KPI, отображает CampaignsSideCard на реальных данных и перезапрашивает заявки при смене года", async () => {
     const requestedUrls: string[] = [];
 
     fetchMock.mockImplementation((input) => {
@@ -318,10 +318,10 @@ describe("AdminDashboardPage", () => {
       expect(screen.getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
     });
 
-    // Моковая карточка кампаний и напоминание удалены
-    expect(screen.queryByText(/Напомнить/)).not.toBeInTheDocument();
-    expect(screen.queryByText("Текущая кампания")).not.toBeInTheDocument();
-    expect(screen.queryByText("Сроки кампании")).not.toBeInTheDocument();
+    // Карточка кампаний отображается и опирается на реальную сводку за выбранный год
+    expect(screen.getByText("Текущая кампания")).toBeInTheDocument();
+    expect(screen.getByText("Сроки кампании")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Напомнить 2 сотрудникам/ })).toBeInTheDocument();
 
     // Проверка KPI-плиток за 2026 год
     const kpiSection = screen.getByRole("region", { name: "Сводные показатели" });

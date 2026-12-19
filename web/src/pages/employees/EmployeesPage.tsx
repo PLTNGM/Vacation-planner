@@ -1,4 +1,4 @@
-import { Plus, Users } from "lucide-react";
+import { Plus, Upload, Users } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -175,6 +175,13 @@ export function EmployeesPage() {
 
         {isAdmin ? (
           <div className="flex flex-wrap items-center gap-2">
+            <Link
+              to="/admin/employees/import"
+              className={buttonClassName({ variant: "secondary" })}
+            >
+              <Upload aria-hidden size={16} strokeWidth={1.5} />
+              Импорт из файла
+            </Link>
             <Link to="/admin/employees/new" className={buttonClassName()}>
               <Plus aria-hidden size={16} strokeWidth={2} />
               Новый сотрудник

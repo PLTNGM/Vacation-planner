@@ -35,19 +35,18 @@ function renderSidebar(systemRole: SystemRole | null) {
 }
 
 describe("AdminSidebar", () => {
-  it("показывает администратору все разделы без «Кампаний» и без мок-карточки кампании", () => {
+  it("показывает администратору все разделы, включая «Кампании»", () => {
     renderSidebar("admin");
 
     expect(screen.getByRole("link", { name: "Обзор" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Кампании" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Сотрудники" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Контрольные группы" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Производственный календарь" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Справочники" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Отчёты" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Пользователи и доступы" })).toBeInTheDocument();
-
-    expect(screen.queryByRole("link", { name: "Кампании" })).not.toBeInTheDocument();
-    expect(screen.queryByText(/Текущая кампания/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Текущая кампания/i)).toBeInTheDocument();
   });
 
   it("показывает руководителю только доступные разделы", () => {
@@ -60,8 +59,8 @@ describe("AdminSidebar", () => {
     expect(screen.getByRole("link", { name: "Отчёты" })).toBeInTheDocument();
 
     expect(screen.queryByRole("link", { name: "Обзор" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Кампании" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Пользователи и доступы" })).not.toBeInTheDocument();
-    expect(screen.queryByText(/Текущая кампания/i)).not.toBeInTheDocument();
   });
 
   it("показывает сотруднику только группы и производственный календарь", () => {
@@ -71,10 +70,10 @@ describe("AdminSidebar", () => {
     expect(screen.getByRole("link", { name: "Производственный календарь" })).toBeInTheDocument();
 
     expect(screen.queryByRole("link", { name: "Обзор" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Кампании" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Сотрудники" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Справочники" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Отчёты" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Пользователи и доступы" })).not.toBeInTheDocument();
-    expect(screen.queryByText(/Текущая кампания/i)).not.toBeInTheDocument();
   });
 });

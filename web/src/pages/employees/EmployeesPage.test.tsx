@@ -249,6 +249,7 @@ describe("EmployeesPage", () => {
     expect(screen.queryByText("Учётная запись")).not.toBeInTheDocument();
     expect(screen.queryByText("Без учётной записи")).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Новый сотрудник/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Импорт из файла/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Действия:/ })).not.toBeInTheDocument();
   });
 
