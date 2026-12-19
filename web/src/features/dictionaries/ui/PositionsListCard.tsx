@@ -1,8 +1,11 @@
-import type { PositionRecord } from "@/mocks/dictionaries";
+import type { PositionRecord } from "../model/dictionaries-data";
 import { cn } from "@/shared/lib/cn";
 import { CountBadge, RowActionsMenu, SearchInput, StatusChip } from "@/shared/ui";
 
-const GRID = "grid grid-cols-[minmax(0,1.4fr)_140px_minmax(0,0.9fr)_44px] items-center gap-x-4";
+const ADMIN_GRID =
+  "grid grid-cols-[minmax(0,1.4fr)_140px_minmax(0,0.9fr)_44px] items-center gap-x-4";
+const READONLY_GRID =
+  "grid grid-cols-[minmax(0,1.4fr)_140px_minmax(0,0.9fr)] items-center gap-x-4";
 
 type PositionsListCardProps = {
   positions: PositionRecord[];
@@ -29,9 +32,10 @@ export function PositionsListCard({
   onDelete,
 }: PositionsListCardProps) {
   const activeCount = positions.filter((item) => item.status === "active").length;
+  const gridClass = canManage ? ADMIN_GRID : READONLY_GRID;
 
   return (
-    <section className="flex min-h-0 flex-col rounded-card border border-line bg-surface">
+    <section className="flex min-h-0 min-w-0 flex-col rounded-card border border-line bg-surface">
       <header className="flex shrink-0 flex-wrap items-start justify-between gap-4 px-6 pt-5">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
@@ -53,7 +57,7 @@ export function PositionsListCard({
 
       <div className="scrollbar-subtle mt-[22px] flex min-h-0 flex-1 flex-col overflow-y-auto">
         <div
-          className={`${GRID} mx-6 shrink-0 border-b border-line-soft pb-2 text-table-head font-bold whitespace-nowrap text-faint uppercase`}
+          className={`${gridClass} mx-6 shrink-0 border-b border-line-soft pb-2 text-table-head font-bold whitespace-nowrap text-faint uppercase`}
         >
           <span>Должность</span>
           <span>Сотрудников</span>
@@ -69,9 +73,14 @@ export function PositionsListCard({
               <li
                 key={position.id}
                 className={cn(
-                  "mx-6 grid h-[68px] grid-cols-[minmax(0,1.4fr)_140px_minmax(0,0.9fr)_44px] items-center gap-x-4 border-b border-line-soft transition-colors last:border-b-0",
-                  canManage && "cursor-pointer",
-                  selectedId === position.id ? "bg-surface-soft" : canManage && "hover:bg-surface-soft",
+                  "mx-6 h-[68px] border-b border-line-soft transition-colors last:border-b-0",
+                  gridClass,
+                  canManage ? "cursor-pointer" : "",
+                  canManage && selectedId === position.id
+                    ? "bg-surface-soft"
+                    : canManage
+                      ? "hover:bg-surface-soft"
+                      : "",
                 )}
                 onClick={canManage ? () => onEdit(position) : undefined}
               >

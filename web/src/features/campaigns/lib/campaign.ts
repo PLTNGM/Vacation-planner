@@ -1,4 +1,18 @@
-const MONTHS = [
+import type { CampaignDraft } from "../model/campaign-data";
+
+export type CampaignDatesErrors = {
+  wishTo?: string;
+  approveTo?: string;
+};
+
+type ParsedDate = {
+  day: number;
+  month: number;
+  year: number;
+  utcMs: number;
+};
+
+const MONTHS_GENITIVE = [
   "января",
   "февраля",
   "марта",
@@ -11,81 +25,85 @@ const MONTHS = [
   "октября",
   "ноября",
   "декабря",
-];
+] as const;
 
-/** Разбирает строку ДД.ММ.ГГГГ в день (UTC), либо null при неверной дате. */
-export function parseRuDate(value: string): number | null {
+const MS_PER_DAY = 86_400_000;
+
+function parseDisplayDate(value: string): ParsedDate | null {
   const match = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(value.trim());
   if (!match) return null;
+
   const day = Number(match[1]);
   const month = Number(match[2]);
   const year = Number(match[3]);
-  const time = Date.UTC(year, month - 1, day);
-  const date = new Date(time);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+
+  const utcMs = Date.UTC(year, month - 1, day);
+  const check = new Date(utcMs);
   if (
-    date.getUTCFullYear() !== year ||
-    date.getUTCMonth() !== month - 1 ||
-    date.getUTCDate() !== day
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
   ) {
     return null;
   }
-  return time;
+
+  return { day, month, year, utcMs };
 }
 
-/** Количество календарных дней между датами включительно. */
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+/** Количество дней в диапазоне включительно; null, если даты некорректны или порядок нарушен. */
 export function inclusiveDays(from: string, to: string): number | null {
-  const start = parseRuDate(from);
-  const end = parseRuDate(to);
-  if (start === null || end === null) return null;
-  return Math.round((end - start) / 86_400_000) + 1;
+  const start = parseDisplayDate(from);
+  const end = parseDisplayDate(to);
+  if (!start || !end || end.utcMs < start.utcMs) return null;
+  return Math.round((end.utcMs - start.utcMs) / MS_PER_DAY) + 1;
 }
 
-/** «31.10.2026» → «31 октября 2026». */
+/** Форматирует дату «ДД.ММ.ГГГГ» в вид «31 октября 2026». */
 export function formatLongDate(value: string): string {
-  const match = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(value.trim());
-  if (!match) return value;
-  const month = MONTHS[Number(match[2]) - 1] ?? "";
-  return `${Number(match[1])} ${month} ${match[3]}`.trim();
+  const parsed = parseDisplayDate(value);
+  if (!parsed) return value || "—";
+  return `${parsed.day} ${MONTHS_GENITIVE[parsed.month - 1]} ${parsed.year}`;
 }
 
-/** «01.10.2026» + «31.10.2026» → «01.10 — 31.10.2026» (год один раз, если совпадает). */
+/** Форматирует диапазон дат кампании (например, «01.10 — 31.10.2026»). */
 export function formatRange(from: string, to: string): string {
-  const start = /^(\d{2}\.\d{2})\.(\d{4})$/.exec(from.trim());
-  const end = /^(\d{2}\.\d{2})\.(\d{4})$/.exec(to.trim());
-  if (!start || !end) return `${from} — ${to}`;
-  return start[2] === end[2] ? `${start[1]} — ${end[1]}.${end[2]}` : `${from} — ${to}`;
+  const start = parseDisplayDate(from);
+  const end = parseDisplayDate(to);
+  if (!start || !end) return `${from || "—"} — ${to || "—"}`;
+
+  if (start.year === end.year) {
+    return `${pad2(start.day)}.${pad2(start.month)} — ${pad2(end.day)}.${pad2(end.month)}.${end.year}`;
+  }
+  return `${from} — ${to}`;
 }
 
-export type CampaignDatesErrors = {
-  wishTo?: string;
-  approveTo?: string;
-};
-
-/** Проверка дат кампании: формат, порядок начала/окончания. */
-export function validateCampaignDates(draft: {
-  wishFrom: string;
-  wishTo: string;
-  approveFrom: string;
-  approveTo: string;
-}): CampaignDatesErrors {
+/** Проверяет корректность и порядок дат этапов кампании. */
+export function validateCampaignDates(
+  draft: Pick<CampaignDraft, "wishFrom" | "wishTo" | "approveFrom" | "approveTo">,
+): CampaignDatesErrors {
   const errors: CampaignDatesErrors = {};
+  const wishFrom = parseDisplayDate(draft.wishFrom);
+  const wishTo = parseDisplayDate(draft.wishTo);
+  const approveFrom = parseDisplayDate(draft.approveFrom);
+  const approveTo = parseDisplayDate(draft.approveTo);
 
-  if (
-    parseRuDate(draft.wishFrom) === null ||
-    parseRuDate(draft.wishTo) === null
-  ) {
+  if (!wishFrom || !wishTo) {
     errors.wishTo = "Укажите даты приёма пожеланий в формате ДД.ММ.ГГГГ";
-  } else if ((parseRuDate(draft.wishTo) ?? 0) < (parseRuDate(draft.wishFrom) ?? 0)) {
-    errors.wishTo = "Дата окончания приёма не может быть раньше даты начала";
+  } else if (wishTo.utcMs < wishFrom.utcMs) {
+    errors.wishTo = "Дата окончания приёма не может быть раньше начала";
   }
 
-  if (
-    parseRuDate(draft.approveFrom) === null ||
-    parseRuDate(draft.approveTo) === null
-  ) {
+  if (!approveFrom || !approveTo) {
     errors.approveTo = "Укажите даты согласования в формате ДД.ММ.ГГГГ";
-  } else if ((parseRuDate(draft.approveTo) ?? 0) < (parseRuDate(draft.approveFrom) ?? 0)) {
-    errors.approveTo = "Дата окончания согласования не может быть раньше даты начала";
+  } else if (approveTo.utcMs < approveFrom.utcMs) {
+    errors.approveTo = "Дата окончания согласования не может быть раньше начала";
+  } else if (wishTo && approveFrom.utcMs < wishTo.utcMs) {
+    errors.approveTo = "Согласование не может начинаться раньше окончания приёма";
   }
 
   return errors;

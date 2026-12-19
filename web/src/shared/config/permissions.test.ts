@@ -21,9 +21,9 @@ describe("RBAC permissions & navigation matrix", () => {
     expect(getWorkspaceTitleForRole(null)).toBe("Планирование отпусков");
   });
 
-  it("фильтрует пункты навигации по иерархии ролей и не содержит /admin/campaigns", () => {
+  it("фильтрует пункты навигации по иерархии ролей (включая /admin/campaigns для admin)", () => {
     const paths = adminNavigation.map((item) => item.to);
-    expect(paths).not.toContain("/admin/campaigns");
+    expect(paths).toContain("/admin/campaigns");
 
     const employeePaths = adminNavigation
       .filter((item) => hasRole("employee", item.role))
@@ -46,6 +46,7 @@ describe("RBAC permissions & navigation matrix", () => {
       .map((item) => item.to);
     expect(adminPaths).toEqual([
       "/admin",
+      "/admin/campaigns",
       "/admin/employees",
       "/admin/groups",
       "/admin/calendar",

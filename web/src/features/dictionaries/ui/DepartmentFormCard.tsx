@@ -1,7 +1,7 @@
 import { Info } from "lucide-react";
 import { useEffect, useRef, type FormEvent } from "react";
 
-import type { DepartmentRecord } from "@/mocks/dictionaries";
+import type { DepartmentRecord } from "../model/dictionaries-data";
 import { cn } from "@/shared/lib/cn";
 import { Button, Switch } from "@/shared/ui";
 

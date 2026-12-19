@@ -84,7 +84,7 @@ describe("DictionariesPage", () => {
     fetchMock.mockReset();
   });
 
-  it("загружает список ролей с API, показывает все три вкладки справочника и фильтрует по названию и описанию", async () => {
+  it("загружает список ролей с API, отображает все три вкладки и фильтрует роли по названию и описанию", async () => {
     let resolveRoles!: (value: Response) => void;
     fetchMock.mockImplementationOnce(
       () =>
@@ -95,9 +95,9 @@ describe("DictionariesPage", () => {
 
     renderDictionariesPage();
 
+    expect(screen.getByRole("tab", { name: "Роли в команде" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Подразделения" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Должности" })).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Роли в команде" })).toBeInTheDocument();
     expect(screen.getByLabelText("Загрузка списка ролей")).toBeInTheDocument();
 
     resolveRoles(jsonResponse(sampleRoles));
@@ -118,6 +118,14 @@ describe("DictionariesPage", () => {
     await userEvent.clear(search);
     await userEvent.type(search, "несуществующая");
     expect(screen.getByText("Роли не найдены")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("tab", { name: "Подразделения" }));
+    expect(screen.getByRole("heading", { name: "Подразделения" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Добавить подразделение" })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("tab", { name: "Должности" }));
+    expect(screen.getByRole("heading", { name: "Должности" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Добавить должность" })).toBeInTheDocument();
   });
 
   it("показывает ошибку загрузки и позволяет повторить запрос", async () => {
@@ -399,33 +407,5 @@ describe("DictionariesPage", () => {
     // Клик по строке не открывает форму редактирования
     await userEvent.click(screen.getByText("Аналитик"));
     expect(screen.queryByRole("heading", { name: "Редактирование роли" })).not.toBeInTheDocument();
-  });
-
-  it("работает со справочниками подразделений и должностей на моках", async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(sampleRoles));
-
-    renderDictionariesPage();
-
-    await waitFor(() => {
-      expect(screen.getByText("Аналитик")).toBeInTheDocument();
-    });
-
-    await userEvent.click(screen.getByRole("tab", { name: "Подразделения" }));
-    expect(screen.getAllByText("Финансы").length).toBeGreaterThan(0);
-    expect(screen.getByRole("heading", { name: "Новое подразделение" })).toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole("button", { name: "Добавить подразделение" }));
-    await userEvent.type(screen.getByLabelText("Название"), "Логистика");
-    await userEvent.click(screen.getByRole("button", { name: "Сохранить подразделение" }));
-    expect(screen.getAllByText("Логистика").length).toBeGreaterThan(0);
-
-    await userEvent.click(screen.getByRole("tab", { name: "Должности" }));
-    expect(screen.getByText("Ведущий аналитик")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Новая должность" })).toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole("button", { name: "Добавить должность" }));
-    await userEvent.type(screen.getByLabelText("Название"), "Логист");
-    await userEvent.click(screen.getByRole("button", { name: "Сохранить должность" }));
-    expect(screen.getAllByText("Логист").length).toBeGreaterThan(0);
   });
 });

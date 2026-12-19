@@ -1,6 +1,6 @@
-import type { ImportPreview } from "@/mocks/employee-import";
+import type { ImportPreview } from "../model/import-data";
 
-/** Импорт применяется целиком: строки с ошибками в запись не попадают. */
-export function importedRows(preview: ImportPreview): number {
-  return preview.totalRows - preview.errorRows;
+/** Количество строк, которые попадут в импорт (новые + обновляемые). */
+export function importedRows(preview: Pick<ImportPreview, "newRows" | "updatedRows">): number {
+  return preview.newRows + preview.updatedRows;
 }
