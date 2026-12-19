@@ -8,7 +8,7 @@ import type {
   GanttVacationBarResponse,
   VacationRequestStatus,
 } from "@/shared/api/types";
-import { addDays, daysInclusive, formatDateRu } from "@/shared/lib/date";
+import { addDays, daysInclusive, formatDateRu, toCalendarDate } from "@/shared/lib/date";
 
 export type GanttScale = "year" | "quarter" | "month";
 export type GanttStatusFilter = "all" | "approved" | "pending";
@@ -259,6 +259,14 @@ export function dateFromTimelineRatio(range: GanttVisibleRange, ratio: number): 
   const clamped = Math.min(0.9999, Math.max(0, ratio));
   const offset = Math.floor(clamped * range.totalDays);
   return addDays(range.start, offset);
+}
+
+/** Позиция линии «Сегодня» в процентах от видимой шкалы; null — сегодня вне периода. */
+export function getTodayPosition(range: GanttVisibleRange): number | null {
+  const today = toCalendarDate(new Date());
+  if (today < range.start || today > range.end) return null;
+  const offset = daysInclusive(range.start, today) - 1;
+  return (offset / range.totalDays) * 100;
 }
 
 export function shiftAnchorMonth(

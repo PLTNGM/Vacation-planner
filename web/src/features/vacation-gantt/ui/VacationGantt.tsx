@@ -37,6 +37,7 @@ import {
   getCollisionSeverityLabel,
   getHolidayMarkers,
   getTimelineSegments,
+  getTodayPosition,
   getVacationBarTitle,
   getVisibleRange,
   shiftAnchorMonth,
@@ -103,6 +104,109 @@ function DetailRow({ label, value }: { label: string; value: string }) {
       <span className="text-right font-semibold text-ink">{value}</span>
     </div>
   );
+}
+
+function TodayLine({
+  leftPercent,
+  withDot = false,
+  labelVisible = false,
+  onHoverChange,
+}: {
+  leftPercent: number;
+  withDot?: boolean;
+  labelVisible?: boolean;
+  onHoverChange?: (hovered: boolean) => void;
+}) {
+  return (
+    <span
+      onMouseEnter={onHoverChange ? () => onHoverChange(true) : undefined}
+      onMouseLeave={onHoverChange ? () => onHoverChange(false) : undefined}
+      title="Сегодня"
+      style={{ left: `${leftPercent}%` }}
+      className="pointer-events-auto absolute inset-y-0 z-[6] w-3 -translate-x-1/2 cursor-default"
+    >
+      <span
+        aria-hidden
+        className="absolute inset-y-0 left-1/2 w-[2px] -translate-x-1/2 bg-accent"
+      />
+      {withDot && !labelVisible ? (
+        <span
+          aria-hidden
+          style={{ left: "50%" }}
+          className="absolute top-0 h-2.5 w-2.5 -translate-x-1/2 rounded-full border border-surface bg-accent shadow-sm"
+        />
+      ) : null}
+      {labelVisible ? (
+        <span
+          role="tooltip"
+          className="absolute top-1 left-1/2 z-40 -translate-x-1/2 rounded-[5px] bg-ink px-2 py-1 text-[10.5px] leading-[13px] font-semibold whitespace-nowrap text-onDark shadow-sm"
+        >
+          Сегодня
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+function DayHoverHighlight({
+  offset,
+  totalDays,
+  scale,
+}: {
+  offset: number | null;
+  totalDays: number;
+  scale: GanttScale;
+}) {
+  if (scale !== "quarter" || offset === null || totalDays <= 0) return null;
+  const widthPercent = 100 / totalDays;
+  return (
+    <span
+      aria-hidden
+      style={{ left: `${(offset / totalDays) * 100}%`, width: `${widthPercent}%` }}
+      className="pointer-events-none absolute inset-y-0 z-[5] border-x border-accent bg-accent/15"
+    />
+  );
+}
+
+function MonthHoverHighlight({
+  segments,
+  hoveredKey,
+  scale,
+}: {
+  segments: readonly { key: string; widthPercent: number }[];
+  hoveredKey: string | null;
+  scale: GanttScale;
+}) {
+  if (scale === "month" || !hoveredKey) return null;
+  let offset = 0;
+  for (const segment of segments) {
+    if (segment.key === hoveredKey) {
+      return (
+        <span
+          aria-hidden
+          style={{ left: `${offset}%`, width: `${segment.widthPercent}%` }}
+          className="pointer-events-none absolute inset-y-0 z-[4] border-x border-accent bg-accent/10"
+        />
+      );
+    }
+    offset += segment.widthPercent;
+  }
+  return null;
+}
+
+function monthKeyAtRatio(
+  segments: readonly { key: string; widthPercent: number }[],
+  ratio: number,
+): string | null {
+  const target = Math.min(0.9999, Math.max(0, ratio)) * 100;
+  let offset = 0;
+  for (const segment of segments) {
+    if (target >= offset && target < offset + segment.widthPercent) {
+      return segment.key;
+    }
+    offset += segment.widthPercent;
+  }
+  return segments[segments.length - 1]?.key ?? null;
 }
 
 function ComplianceBlock({ member }: { member: GanttMemberResponse }) {
@@ -365,6 +469,9 @@ export function VacationGantt({ year }: { year: number }) {
   const [anchorMonth, setAnchorMonth] = useState(0);
   const [selection, setSelection] = useState<GanttSelection>(null);
   const [hoveredCollision, setHoveredCollision] = useState<HoveredCollision>(null);
+  const [todayHovered, setTodayHovered] = useState(false);
+  const [hoveredMonthKey, setHoveredMonthKey] = useState<string | null>(null);
+  const [hoveredDayOffset, setHoveredDayOffset] = useState<number | null>(null);
 
   const effectiveGroupFilter =
     groupFilter !== "all" && !groups.some((group) => group.id === groupFilter)
@@ -393,6 +500,7 @@ export function VacationGantt({ year }: { year: number }) {
     () => getHolidayMarkers(holidays, range),
     [holidays, range],
   );
+  const todayPercent = useMemo(() => getTodayPosition(range), [range]);
 
   const ganttGroups = ganttQueries.data;
   const firstDataMonth = useMemo(() => {
@@ -426,6 +534,25 @@ export function VacationGantt({ year }: { year: number }) {
     if (rect.width <= 0) return;
     const ratio = (event.clientX - rect.left) / rect.width;
     setSelection({ type: "date", date: dateFromTimelineRatio(range, ratio) });
+  };
+
+  const handleTrackHover = (event: MouseEvent<HTMLDivElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const ratio = Math.min(0.9999, Math.max(0, (event.clientX - rect.left) / rect.width));
+    if (scale === "quarter") {
+      setHoveredDayOffset(Math.floor(ratio * range.totalDays));
+    } else {
+      setHoveredDayOffset(null);
+    }
+    if (scale !== "month") {
+      setHoveredMonthKey(monthKeyAtRatio(segments, ratio));
+    }
+  };
+
+  const handleTimelineLeave = () => {
+    if (scale !== "month") setHoveredMonthKey(null);
+    setHoveredDayOffset(null);
   };
 
   const showCollisionTooltip = (
@@ -523,6 +650,8 @@ export function VacationGantt({ year }: { year: number }) {
                   type="button"
                   aria-pressed={active}
                   onClick={() => {
+                    setHoveredMonthKey(null);
+                    setHoveredDayOffset(null);
                     setScale(item);
                     if (item === "year") {
                       setAnchorMonth(0);
@@ -655,7 +784,11 @@ export function VacationGantt({ year }: { year: number }) {
                 >
                   Сотрудник
                 </div>
-                <div className="relative flex min-w-0 flex-1">
+                <div
+                  className="relative flex min-w-0 flex-1"
+                  onMouseMove={handleTrackHover}
+                  onMouseLeave={handleTimelineLeave}
+                >
                   {segments.map((segment) => (
                     <div
                       key={segment.key}
@@ -663,8 +796,8 @@ export function VacationGantt({ year }: { year: number }) {
                       title={segment.holidayTitle}
                       className={cn(
                         "flex h-full flex-col items-center justify-center border-r border-line-soft text-[10px] leading-[12px] font-semibold last:border-r-0",
-                        segment.isWeekend || segment.isHoliday
-                          ? "bg-surface-soft text-muted"
+                        segment.isWeekend
+                          ? "bg-[#EDE9DC]/60 text-muted"
                           : "text-ink-soft",
                         segment.isHoliday && "bg-accent-soft text-ink",
                       )}
@@ -692,6 +825,24 @@ export function VacationGantt({ year }: { year: number }) {
                       ))}
                     </div>
                   ) : null}
+                  <MonthHoverHighlight
+                    segments={segments}
+                    hoveredKey={hoveredMonthKey}
+                    scale={scale}
+                  />
+                  <DayHoverHighlight
+                    offset={hoveredDayOffset}
+                    totalDays={range.totalDays}
+                    scale={scale}
+                  />
+                  {todayPercent !== null ? (
+                    <TodayLine
+                      leftPercent={todayPercent}
+                      withDot
+                      labelVisible={todayHovered}
+                      onHoverChange={setTodayHovered}
+                    />
+                  ) : null}
                 </div>
               </div>
 
@@ -710,7 +861,11 @@ export function VacationGantt({ year }: { year: number }) {
                         {!group.is_active ? " · архив" : ""}
                       </span>
                     </div>
-                    <div className="relative min-w-0 flex-1">
+                    <div
+                      className="relative min-w-0 flex-1"
+                      onMouseMove={handleTrackHover}
+                      onMouseLeave={handleTimelineLeave}
+                    >
                       <div aria-hidden className="pointer-events-none absolute inset-0 flex">
                         {segments.map((segment) => (
                           <div
@@ -720,6 +875,22 @@ export function VacationGantt({ year }: { year: number }) {
                           />
                         ))}
                       </div>
+                      <MonthHoverHighlight
+                        segments={segments}
+                        hoveredKey={hoveredMonthKey}
+                        scale={scale}
+                      />
+                      <DayHoverHighlight
+                        offset={hoveredDayOffset}
+                        totalDays={range.totalDays}
+                        scale={scale}
+                      />
+                      {todayPercent !== null ? (
+                        <TodayLine
+                          leftPercent={todayPercent}
+                          onHoverChange={setTodayHovered}
+                        />
+                      ) : null}
                     </div>
                   </div>
 
@@ -735,7 +906,11 @@ export function VacationGantt({ year }: { year: number }) {
                           {group.collisions.length}
                         </span>
                       </div>
-                      <div className="relative min-w-0 flex-1">
+                      <div
+                        className="relative min-w-0 flex-1"
+                        onMouseMove={handleTrackHover}
+                        onMouseLeave={handleTimelineLeave}
+                      >
                         {group.collisions.map((collision, index) => {
                           const position = getBarPosition(
                             collision.start_date,
@@ -771,12 +946,28 @@ export function VacationGantt({ year }: { year: number }) {
                                 width: `max(${position.widthPercent}%, 12px)`,
                               }}
                               className={cn(
-                                "absolute top-1/2 h-[18px] -translate-y-1/2 cursor-pointer rounded-[5px] border border-white/70 shadow-sm transition hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+                                "absolute top-1/2 z-10 h-[18px] -translate-y-1/2 cursor-pointer rounded-[5px] border border-white/70 shadow-sm transition hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
                                 getCollisionBarClass(collision.severity),
                               )}
                             />
                           );
                         })}
+                        <MonthHoverHighlight
+                          segments={segments}
+                          hoveredKey={hoveredMonthKey}
+                          scale={scale}
+                        />
+                        <DayHoverHighlight
+                          offset={hoveredDayOffset}
+                          totalDays={range.totalDays}
+                          scale={scale}
+                        />
+                        {todayPercent !== null ? (
+                          <TodayLine
+                            leftPercent={todayPercent}
+                            onHoverChange={setTodayHovered}
+                          />
+                        ) : null}
                       </div>
                     </div>
                   ) : null}
@@ -789,7 +980,28 @@ export function VacationGantt({ year }: { year: number }) {
                       >
                         Нет сотрудников в группе
                       </div>
-                      <div className="relative min-w-0 flex-1" />
+                      <div
+                        className="relative min-w-0 flex-1"
+                        onMouseMove={handleTrackHover}
+                        onMouseLeave={handleTimelineLeave}
+                      >
+                        <MonthHoverHighlight
+                          segments={segments}
+                          hoveredKey={hoveredMonthKey}
+                          scale={scale}
+                        />
+                        <DayHoverHighlight
+                          offset={hoveredDayOffset}
+                          totalDays={range.totalDays}
+                          scale={scale}
+                        />
+                        {todayPercent !== null ? (
+                          <TodayLine
+                            leftPercent={todayPercent}
+                            onHoverChange={setTodayHovered}
+                          />
+                        ) : null}
+                      </div>
                     </div>
                   ) : (
                     group.members.map((member) => {
@@ -840,6 +1052,8 @@ export function VacationGantt({ year }: { year: number }) {
                           <div
                             className="relative min-w-0 flex-1 cursor-crosshair"
                             onClick={handleTrackClick}
+                            onMouseMove={handleTrackHover}
+                            onMouseLeave={handleTimelineLeave}
                           >
                             <div
                               aria-hidden
@@ -851,12 +1065,28 @@ export function VacationGantt({ year }: { year: number }) {
                                   style={{ width: `${segment.widthPercent}%` }}
                                   className={cn(
                                     "h-full border-r border-line-soft last:border-r-0",
-                                    segment.isWeekend && "bg-page/50",
+                                    segment.isWeekend && "bg-[#EDE9DC]/60",
                                     segment.isHoliday && "bg-accent-soft/50",
                                   )}
                                 />
                               ))}
                             </div>
+                            <MonthHoverHighlight
+                              segments={segments}
+                              hoveredKey={hoveredMonthKey}
+                              scale={scale}
+                            />
+                            <DayHoverHighlight
+                              offset={hoveredDayOffset}
+                              totalDays={range.totalDays}
+                              scale={scale}
+                            />
+                            {todayPercent !== null ? (
+                              <TodayLine
+                                leftPercent={todayPercent}
+                                onHoverChange={setTodayHovered}
+                              />
+                            ) : null}
 
                             {member.vacations.map((vacation) => {
                               const position = getBarPosition(

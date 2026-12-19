@@ -570,8 +570,17 @@ describe("AdminDashboardPage", () => {
     expect(within(detailsPanel).getByText("Коллизия взаимозаменяемости")).toBeInTheDocument();
     expect(within(detailsPanel).getByText("Подтверждена")).toBeInTheDocument();
 
+    const todayMarkers = screen.getAllByTitle("Сегодня");
+    expect(todayMarkers.length).toBeGreaterThan(0);
+    await userEvent.hover(todayMarkers[0]);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent("Сегодня");
+    await userEvent.unhover(todayMarkers[0]);
+
     await userEvent.click(within(ganttRegion).getByRole("button", { name: "Месяц" }));
     expect(within(ganttRegion).getByText("Июнь 2026")).toBeInTheDocument();
+    const holidayCell = within(ganttRegion).getByTitle("День России");
+    expect(holidayCell.className).toContain("bg-accent-soft");
+    expect(screen.queryByTitle("Сегодня")).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("tab", { name: "Обзор" }));
     await waitFor(() => {
