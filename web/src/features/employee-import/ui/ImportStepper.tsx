@@ -16,16 +16,25 @@ type ImportStepperProps = {
 /**
  * Шаги импорта (A3): файл → проверка → импорт. Пройденные шаги помечены
  * тёмным кругом с жёлтой галочкой, текущий — жёлтым кругом с номером.
+ * Текущий шаг отмечен `aria-current="step"` для тестов и скринридеров.
  */
 export function ImportStepper({ steps, current }: ImportStepperProps) {
   return (
-    <ol className="grid h-[72px] grid-cols-3 rounded-card border border-line bg-surface">
+    <ol
+      aria-label="Шаги импорта"
+      className="grid h-[72px] grid-cols-3 rounded-card border border-line bg-surface"
+    >
       {steps.map((step, index) => {
         const done = index < current;
         const active = index === current;
 
         return (
-          <li key={step.title} className="relative pl-6 pt-3.5">
+          <li
+            key={step.title}
+            aria-current={active ? "step" : undefined}
+            data-state={done ? "done" : active ? "active" : "pending"}
+            className="relative pl-6 pt-3.5"
+          >
             {index < steps.length - 1 ? (
               <span
                 aria-hidden

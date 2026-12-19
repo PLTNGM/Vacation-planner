@@ -13,7 +13,7 @@ type ImportModeCardProps = {
  */
 export function ImportModeCard({ options, value, onChange }: ImportModeCardProps) {
   return (
-    <fieldset className="h-[226px] shrink-0 rounded-card border border-line bg-surface px-6 pt-5">
+    <fieldset className="h-[210px] shrink-0 rounded-card border border-line bg-surface px-6 pt-5">
       <legend className="sr-only">Режим импорта</legend>
 
       <p className="text-[16px] font-bold leading-[19px] text-ink">Режим импорта</p>

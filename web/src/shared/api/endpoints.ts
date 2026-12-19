@@ -56,4 +56,7 @@ export const endpoints = {
     adjustments: (employeeId: number | string) =>
       `/employees/${employeeId}/vacation-balance/adjustments`,
   },
+  reports: {
+    vacationScheduleXlsx: "/reports/vacation-schedule.xlsx",
+  },
 } as const;

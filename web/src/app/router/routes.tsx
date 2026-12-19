@@ -15,6 +15,8 @@ import { GroupsPage } from "@/pages/groups/GroupsPage";
 import { LoginPage } from "@/pages/login/LoginPage";
 import { NotFoundPage } from "@/pages/not-found/NotFoundPage";
 import { PlaceholderPage } from "@/pages/placeholder/PlaceholderPage";
+import { ExportPreviewPage } from "@/pages/reports/ExportPreviewPage";
+import { ReportsPage } from "@/pages/reports/ReportsPage";
 import { AppShell } from "@/widgets/app-shell";
 
 import { RequireAuth } from "./guards/RequireAuth";
@@ -125,10 +127,15 @@ export const routes: RouteObject[] = [
         path: "reports",
         element: (
           <RequireRole role="manager">
-            <PlaceholderPage
-              title="Отчёты и выгрузка"
-              subtitle="Параметры выгрузки и предпросмотр формы Т-7 (A10)"
-            />
+            <ReportsPage />
+          </RequireRole>
+        ),
+      },
+      {
+        path: "reports/export/preview",
+        element: (
+          <RequireRole role="manager">
+            <ExportPreviewPage />
           </RequireRole>
         ),
       },
