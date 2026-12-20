@@ -32,11 +32,11 @@ export type NavItem = {
  */
 export const adminNavigation: NavItem[] = [
   { to: "/admin", label: "Обзор", icon: LayoutDashboard, role: "admin", end: true },
+  { to: "/admin/dictionaries", label: "Справочники", icon: BookOpen, role: "manager" },
   { to: "/admin/campaigns", label: "Кампании", icon: Megaphone, role: "admin" },
   { to: "/admin/employees", label: "Сотрудники", icon: Users, role: "manager" },
   { to: "/admin/groups", label: "Контрольные группы", icon: Layers, role: "employee" },
   { to: "/admin/calendar", label: "Производственный календарь", icon: Calendar, role: "employee" },
-  { to: "/admin/dictionaries", label: "Справочники", icon: BookOpen, role: "manager" },
   { to: "/admin/reports", label: "Отчёты", icon: ChartColumn, role: "manager" },
   { to: "/admin/access", label: "Пользователи и доступы", icon: ShieldCheck, role: "admin" },
 ];

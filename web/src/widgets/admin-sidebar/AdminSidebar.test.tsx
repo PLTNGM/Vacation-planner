@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
@@ -47,6 +47,13 @@ describe("AdminSidebar", () => {
     expect(screen.getByRole("link", { name: "Отчёты" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Пользователи и доступы" })).toBeInTheDocument();
     expect(screen.getByText(/Текущая кампания/i)).toBeInTheDocument();
+
+    // «Справочники» идут сразу после «Обзора»
+    const nav = screen.getByRole("navigation", { name: "Разделы" });
+    const links = within(nav)
+      .getAllByRole("link")
+      .map((link) => link.textContent?.trim());
+    expect(links.slice(0, 3)).toEqual(["Обзор", "Справочники", "Кампании"]);
   });
 
   it("показывает руководителю только доступные разделы", () => {
