@@ -7,6 +7,7 @@ ComplianceRuleCode = Literal[
     "annual_quota_distribution",
     "non_working_days_only",
     "unverified_calendar_years",
+    "max_vacation_periods",
 ]
 ComplianceCheckStatus = Literal["ok", "violation", "not_applicable"]
 ComplianceCheckSeverity = Literal["info", "warning"]
