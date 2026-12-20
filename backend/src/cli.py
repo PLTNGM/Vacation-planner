@@ -175,7 +175,8 @@ async def async_main(argv: Sequence[str] | None = None) -> int:
             f"БД заполнена (год {summary.year}): "
             f"ролей={summary.roles_count}, сотрудников={summary.employees_count}, "
             f"групп={summary.control_groups_count}, назначений={summary.assignments_count}, "
-            f"заявок={summary.vacation_requests_count}, уведомлений={summary.notifications_count}"
+            f"заявок={summary.vacation_requests_count}, уведомлений={summary.notifications_count}, "
+            f"кампаний={summary.campaigns_count}"
         )
         print("Учётные записи для входа:")
         for acc in summary.accounts:
