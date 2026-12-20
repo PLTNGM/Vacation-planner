@@ -1,10 +1,11 @@
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 
 from src.models.calendar import MAX_YEAR, MIN_YEAR
 from src.models.planning_campaign import CampaignEventType, CampaignStatus
+from src.schemas.calendar import CalendarYearMetaResponse
 from src.schemas.common import normalize_optional_text
 from src.schemas.vacations import validate_year_range
 
@@ -108,3 +109,96 @@ class CampaignListResponse(BaseModel):
     total: int
     limit: int
     offset: int
+
+
+class CampaignPublicResponse(BaseModel):
+    """Нечувствительная сводка активной кампании планирования для публичного экрана входа."""
+
+    id: int
+    year: int
+    status: Literal["active"]
+    intake_start_date: date
+    intake_end_date: date
+    approval_start_date: date
+    approval_end_date: date
+
+
+class CurrentPublicCampaignResponse(BaseModel):
+    """Ответ публичного эндпоинта активной кампании планирования."""
+
+    campaign: CampaignPublicResponse | None
+
+
+class CampaignCurrentResponse(BaseModel):
+    """Текущая активная кампания планирования с серверными агрегатами прогресса."""
+
+    id: int
+    year: int
+    status: Literal["active"]
+    intake_start_date: date
+    intake_end_date: date
+    approval_start_date: date
+    approval_end_date: date
+    min_continuous_days: int
+    max_periods: int
+    active_employees_total: int
+    active_groups_total: int
+    filled_employees_count: int
+    progress_percent: float
+
+
+class CurrentCampaignResponse(BaseModel):
+    """Ответ эндпоинта текущей активной кампании планирования."""
+
+    campaign: CampaignCurrentResponse | None
+
+
+class CampaignPreviewGroupItem(BaseModel):
+    """Срез готовности активной контрольной группы при предпросмотре публикации."""
+
+    id: int
+    name: str
+    active_members_count: int
+    roles_count: int
+
+
+CampaignPreviewWarningCode = Literal["calendar_not_loaded", "unassigned_employees"]
+
+
+class CampaignPreviewWarning(BaseModel):
+    """Неблокирующее предупреждение готовности кампании к публикации."""
+
+    code: CampaignPreviewWarningCode
+    message: str
+    count: int | None = None
+
+
+class CampaignPreviewResponse(BaseModel):
+    """Сводка готовности кампании планирования к публикации."""
+
+    campaign: CampaignDetailResponse
+    active_employees_total: int
+    active_groups_total: int
+    roles_count: int
+    unassigned_employees_count: int
+    calendar_loaded: bool
+    calendar_edition: CalendarYearMetaResponse | None
+    groups: list[CampaignPreviewGroupItem]
+    other_active_campaign_year: int | None
+    can_publish: bool
+    blocking_reasons: list[str]
+    warnings: list[CampaignPreviewWarning]
+
+
+class CampaignLifecycleActionRequest(BaseModel):
+    """Опциональное тело действий жизненного цикла кампании (публикация или завершение)."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    comment: str | None = Field(default=None, max_length=500)
+
+    @field_validator("comment", mode="before")
+    @classmethod
+    def _normalize_comment(cls, value: object) -> object:
+        """Преобразует пустой комментарий в None."""
+        return normalize_optional_text(value)

@@ -1,16 +1,18 @@
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 
 from fastapi import HTTPException, status
-from sqlalchemy import ColumnElement, String, and_, case, cast, func, select
+from sqlalchemy import ColumnElement, String, and_, case, cast, exists, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 
 from src.models.account import Account, SystemRole
+from src.models.calendar import CalendarYear
 from src.models.control_group import ControlGroup
 from src.models.employee import Employee
+from src.models.group_role_assignment import GroupRoleAssignment
 from src.models.planning_campaign import (
     CampaignEventType,
     CampaignStatus,
@@ -19,13 +21,22 @@ from src.models.planning_campaign import (
 )
 from src.models.vacation_request import VacationRequest, VacationRequestStatus
 from src.routers._helpers import escape_like_pattern
+from src.schemas.calendar import CalendarYearMetaResponse
 from src.schemas.campaigns import (
     CampaignCreate,
+    CampaignCurrentResponse,
     CampaignDetailResponse,
     CampaignEventResponse,
+    CampaignLifecycleActionRequest,
     CampaignListResponse,
+    CampaignPreviewGroupItem,
+    CampaignPreviewResponse,
+    CampaignPreviewWarning,
+    CampaignPublicResponse,
     CampaignResponse,
     CampaignUpdate,
+    CurrentCampaignResponse,
+    CurrentPublicCampaignResponse,
 )
 from src.schemas.errors import ValidationErrorItem, validation_error_item
 
@@ -365,13 +376,8 @@ def campaign_to_detail_response(
     )
 
 
-async def get_campaign_detail(
-    db: AsyncSession,
-    campaign_id: int,
-    *,
-    viewer: Account,
-) -> CampaignDetailResponse:
-    """Возвращает детальную карточку кампании планирования с историей событий или 404."""
+async def _get_campaign_with_events_or_404(db: AsyncSession, campaign_id: int) -> PlanningCampaign:
+    """Загружает кампанию планирования со всеми событиями и акторами или выбрасывает 404 Not Found."""
     stmt = (
         select(PlanningCampaign)
         .options(
@@ -386,6 +392,17 @@ async def get_campaign_detail(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Кампания планирования с id={campaign_id} не найдена",
         )
+    return campaign
+
+
+async def get_campaign_detail(
+    db: AsyncSession,
+    campaign_id: int,
+    *,
+    viewer: Account,
+) -> CampaignDetailResponse:
+    """Возвращает детальную карточку кампании планирования с историей событий или 404."""
+    campaign = await _get_campaign_with_events_or_404(db, campaign_id)
     aggregates = (await fetch_campaign_progress_aggregates(db, [campaign.year]))[campaign.year]
     return campaign_to_detail_response(campaign, aggregates=aggregates, viewer=viewer)
 
@@ -563,7 +580,7 @@ async def update_campaign(
             await db.commit()
         except IntegrityError as exc:
             await db.rollback()
-            await ensure_campaign_year_available(db, new_year, exclude_campaign_id=campaign.id)
+            await ensure_campaign_year_available(db, new_year, exclude_campaign_id=campaign_id)
             raise exc
         await db.refresh(campaign)
 
@@ -581,3 +598,307 @@ async def delete_campaign(db: AsyncSession, campaign_id: int) -> None:
         )
     await db.delete(campaign)
     await db.commit()
+
+
+async def _get_active_campaign(db: AsyncSession) -> PlanningCampaign | None:
+    """Возвращает единственную активную кампанию планирования или None."""
+    stmt = select(PlanningCampaign).where(PlanningCampaign.status == CampaignStatus.ACTIVE).limit(1)
+    return (await db.execute(stmt)).scalar_one_or_none()
+
+
+async def get_public_current_campaign(db: AsyncSession) -> CurrentPublicCampaignResponse:
+    """Возвращает нечувствительную сводку текущей активной кампании для экрана входа."""
+    campaign = await _get_active_campaign(db)
+    if campaign is None:
+        return CurrentPublicCampaignResponse(campaign=None)
+    return CurrentPublicCampaignResponse(
+        campaign=CampaignPublicResponse(
+            id=campaign.id,
+            year=campaign.year,
+            status="active",
+            intake_start_date=campaign.intake_start_date,
+            intake_end_date=campaign.intake_end_date,
+            approval_start_date=campaign.approval_start_date,
+            approval_end_date=campaign.approval_end_date,
+        )
+    )
+
+
+async def get_current_campaign(db: AsyncSession) -> CurrentCampaignResponse:
+    """Возвращает текущую активную кампанию с серверными агрегатами прогресса."""
+    campaign = await _get_active_campaign(db)
+    if campaign is None:
+        return CurrentCampaignResponse(campaign=None)
+    aggregates = (await fetch_campaign_progress_aggregates(db, [campaign.year]))[campaign.year]
+    return CurrentCampaignResponse(
+        campaign=CampaignCurrentResponse(
+            id=campaign.id,
+            year=campaign.year,
+            status="active",
+            intake_start_date=campaign.intake_start_date,
+            intake_end_date=campaign.intake_end_date,
+            approval_start_date=campaign.approval_start_date,
+            approval_end_date=campaign.approval_end_date,
+            min_continuous_days=campaign.min_continuous_days,
+            max_periods=campaign.max_periods,
+            active_employees_total=aggregates.active_employees_total,
+            active_groups_total=aggregates.active_groups_total,
+            filled_employees_count=aggregates.filled_employees_count,
+            progress_percent=aggregates.progress_percent,
+        )
+    )
+
+
+async def _get_other_active_campaign_year(
+    db: AsyncSession,
+    *,
+    exclude_campaign_id: int,
+) -> int | None:
+    """Возвращает год другой активной кампании планирования или None."""
+    return (
+        await db.execute(
+            select(PlanningCampaign.year)
+            .where(
+                PlanningCampaign.status == CampaignStatus.ACTIVE,
+                PlanningCampaign.id != exclude_campaign_id,
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+
+async def get_campaign_preview(
+    db: AsyncSession,
+    campaign_id: int,
+    *,
+    viewer: Account,
+) -> CampaignPreviewResponse:
+    """Вычисляет срез готовности системы и предупреждения для публикации кампании."""
+    campaign = await _get_campaign_with_events_or_404(db, campaign_id)
+    aggregates = (await fetch_campaign_progress_aggregates(db, [campaign.year]))[campaign.year]
+    campaign_detail = campaign_to_detail_response(campaign, aggregates=aggregates, viewer=viewer)
+
+    active_groups_stmt = (
+        select(ControlGroup)
+        .where(ControlGroup.is_active.is_(True))
+        .order_by(func.lower(ControlGroup.name).asc(), ControlGroup.id.asc())
+    )
+    active_groups = (await db.execute(active_groups_stmt)).scalars().all()
+    active_groups_total = len(active_groups)
+    active_employees_total = aggregates.active_employees_total
+
+    stats_by_group: dict[int, tuple[int, int]] = {}
+    if active_groups:
+        group_ids = [group.id for group in active_groups]
+        group_stats_stmt = (
+            select(
+                GroupRoleAssignment.control_group_id,
+                func.count(func.distinct(GroupRoleAssignment.employee_id)),
+                func.count(func.distinct(GroupRoleAssignment.role_id)),
+            )
+            .join(Employee, Employee.id == GroupRoleAssignment.employee_id)
+            .where(
+                GroupRoleAssignment.control_group_id.in_(group_ids),
+                Employee.is_active.is_(True),
+            )
+            .group_by(GroupRoleAssignment.control_group_id)
+        )
+        stats_by_group = {
+            int(group_id): (int(members_cnt), int(roles_cnt))
+            for group_id, members_cnt, roles_cnt in (await db.execute(group_stats_stmt)).all()
+        }
+
+    groups_items = [
+        CampaignPreviewGroupItem(
+            id=group.id,
+            name=group.name,
+            active_members_count=stats_by_group.get(group.id, (0, 0))[0],
+            roles_count=stats_by_group.get(group.id, (0, 0))[1],
+        )
+        for group in active_groups
+    ]
+
+    roles_count = int(
+        (
+            await db.execute(
+                select(func.count(func.distinct(GroupRoleAssignment.role_id)))
+                .select_from(GroupRoleAssignment)
+                .join(Employee, Employee.id == GroupRoleAssignment.employee_id)
+                .join(ControlGroup, ControlGroup.id == GroupRoleAssignment.control_group_id)
+                .where(Employee.is_active.is_(True), ControlGroup.is_active.is_(True))
+            )
+        ).scalar_one()
+    )
+
+    assigned_in_active_group = (
+        select(GroupRoleAssignment.employee_id)
+        .join(ControlGroup, ControlGroup.id == GroupRoleAssignment.control_group_id)
+        .where(
+            GroupRoleAssignment.employee_id == Employee.id,
+            ControlGroup.is_active.is_(True),
+        )
+    )
+    unassigned_employees_count = int(
+        (
+            await db.execute(
+                select(func.count(Employee.id)).where(
+                    Employee.is_active.is_(True),
+                    ~exists(assigned_in_active_group),
+                )
+            )
+        ).scalar_one()
+    )
+
+    calendar_year = (await db.execute(select(CalendarYear).where(CalendarYear.year == campaign.year))).scalar_one_or_none()
+    calendar_loaded = calendar_year is not None
+    calendar_edition = CalendarYearMetaResponse.model_validate(calendar_year) if calendar_year is not None else None
+
+    other_active_campaign_year = await _get_other_active_campaign_year(db, exclude_campaign_id=campaign.id)
+
+    blocking_reasons: list[str] = []
+    if campaign.status != CampaignStatus.DRAFT:
+        blocking_reasons.append("Опубликовать можно только кампанию в статусе черновика")
+    if other_active_campaign_year is not None:
+        blocking_reasons.append(
+            f"Уже существует активная кампания за {other_active_campaign_year} год. Завершите её перед публикацией новой"
+        )
+    if active_groups_total == 0:
+        blocking_reasons.append("В системе нет ни одной активной контрольной группы")
+    if active_employees_total == 0:
+        blocking_reasons.append("В системе нет ни одного активного сотрудника")
+
+    warnings: list[CampaignPreviewWarning] = []
+    if not calendar_loaded:
+        warnings.append(
+            CampaignPreviewWarning(
+                code="calendar_not_loaded",
+                message=f"Производственный календарь за {campaign.year} год ещё не загружен",
+                count=None,
+            )
+        )
+    if unassigned_employees_count > 0:
+        warnings.append(
+            CampaignPreviewWarning(
+                code="unassigned_employees",
+                message=f"Не назначены в активные контрольные группы: {unassigned_employees_count} активных сотрудников",
+                count=unassigned_employees_count,
+            )
+        )
+
+    return CampaignPreviewResponse(
+        campaign=campaign_detail,
+        active_employees_total=active_employees_total,
+        active_groups_total=active_groups_total,
+        roles_count=roles_count,
+        unassigned_employees_count=unassigned_employees_count,
+        calendar_loaded=calendar_loaded,
+        calendar_edition=calendar_edition,
+        groups=groups_items,
+        other_active_campaign_year=other_active_campaign_year,
+        can_publish=len(blocking_reasons) == 0,
+        blocking_reasons=blocking_reasons,
+        warnings=warnings,
+    )
+
+
+async def publish_campaign(
+    db: AsyncSession,
+    campaign_id: int,
+    payload: CampaignLifecycleActionRequest,
+    *,
+    current_account: Account,
+) -> CampaignResponse:
+    """Публикует кампанию планирования (draft -> active) и фиксирует событие published."""
+    campaign = await _lock_campaign_or_404(db, campaign_id, load_responsible=True)
+    if campaign.status != CampaignStatus.DRAFT:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Опубликовать можно только кампанию в статусе черновика",
+        )
+
+    other_active_year = await _get_other_active_campaign_year(db, exclude_campaign_id=campaign.id)
+    if other_active_year is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Уже существует активная кампания за {other_active_year} год. Завершите её перед публикацией новой",
+        )
+
+    aggregates = (await fetch_campaign_progress_aggregates(db, [campaign.year]))[campaign.year]
+    if aggregates.active_groups_total == 0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Невозможно опубликовать кампанию: в системе нет ни одной активной контрольной группы",
+        )
+    if aggregates.active_employees_total == 0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Невозможно опубликовать кампанию: в системе нет ни одного активного сотрудника",
+        )
+
+    campaign.status = CampaignStatus.ACTIVE
+    campaign.published_at = datetime.now(UTC)
+    db.add(
+        PlanningCampaignEvent(
+            campaign_id=campaign.id,
+            event_type=CampaignEventType.PUBLISHED,
+            actor_account_id=current_account.id,
+            comment=payload.comment,
+            changes={},
+        )
+    )
+    try:
+        await db.flush()
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        concurrent_active_year = await _get_other_active_campaign_year(db, exclude_campaign_id=campaign_id)
+        if concurrent_active_year is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Уже существует активная кампания за {concurrent_active_year} год. Завершите её перед публикацией новой"
+                ),
+            ) from exc
+        if "uq_planning_campaigns_single_active" in str(exc):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Уже существует другая активная кампания. Завершите её перед публикацией новой",
+            ) from exc
+        raise
+    await db.refresh(campaign)
+    refreshed_aggregates = (await fetch_campaign_progress_aggregates(db, [campaign.year]))[campaign.year]
+    return campaign_to_response(campaign, aggregates=refreshed_aggregates, viewer=current_account)
+
+
+async def complete_campaign(
+    db: AsyncSession,
+    campaign_id: int,
+    payload: CampaignLifecycleActionRequest,
+    *,
+    current_account: Account,
+) -> CampaignResponse:
+    """Завершает активную кампанию планирования (active -> done) и фиксирует событие completed."""
+    campaign = await _lock_campaign_or_404(db, campaign_id, load_responsible=True)
+    if campaign.status != CampaignStatus.ACTIVE:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Завершить можно только активную кампанию",
+        )
+
+    now = datetime.now(UTC)
+    campaign.status = CampaignStatus.DONE
+    campaign.completed_at = max(now, campaign.published_at) if campaign.published_at is not None else now
+    db.add(
+        PlanningCampaignEvent(
+            campaign_id=campaign.id,
+            event_type=CampaignEventType.COMPLETED,
+            actor_account_id=current_account.id,
+            comment=payload.comment,
+            changes={},
+        )
+    )
+    await db.flush()
+    await db.commit()
+    await db.refresh(campaign)
+    aggregates = (await fetch_campaign_progress_aggregates(db, [campaign.year]))[campaign.year]
+    return campaign_to_response(campaign, aggregates=aggregates, viewer=current_account)
