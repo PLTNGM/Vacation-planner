@@ -1,14 +1,69 @@
-import { useContext } from "react";
-import { NavLink } from "react-router-dom";
+import { Link, NavLink } from "react-router-dom";
 
 import { useAuth } from "@/app/providers/useAuth";
-import { YearContext } from "@/app/providers/year-context";
+import { CAMPAIGN_STATUS_META, useCurrentCampaignQuery } from "@/entities/campaign";
+import type { CampaignCurrentResponse } from "@/shared/api/types";
 import { adminNavigation } from "@/shared/config/navigation";
 import { hasRole } from "@/shared/config/permissions";
 import { cn } from "@/shared/lib/cn";
-import { StatusChip } from "@/shared/ui";
+import { formatDateRu, parseCalendarDate } from "@/shared/lib/date";
+import { daysWord, formatNumber } from "@/shared/lib/format";
+import { buttonClassName, StatusChip } from "@/shared/ui";
 
-function CampaignCard({ year }: { year: number }) {
+function getLocalTodayIso(now: Date = new Date()): string {
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function getIntakeDeadlineLabel(intakeEndDate: string): string {
+  const today = parseCalendarDate(getLocalTodayIso());
+  const endDate = parseCalendarDate(intakeEndDate);
+  const diffDays = Math.round((endDate.getTime() - today.getTime()) / 86_400_000);
+
+  if (diffDays < 0) {
+    return "Приём пожеланий завершён";
+  }
+  if (diffDays === 0) {
+    return "Дедлайн сегодня";
+  }
+  return `Дедлайн через ${diffDays} ${daysWord(diffDays)}`;
+}
+
+function CampaignCard({
+  campaign,
+  canManageCampaigns,
+}: {
+  campaign: CampaignCurrentResponse | null;
+  canManageCampaigns: boolean;
+}) {
+  if (!campaign) {
+    return (
+      <div className="mt-auto rounded-button border border-line bg-surface-soft p-3.5">
+        <p className="text-[9.5px] font-bold tracking-[0.08em] text-faint uppercase">
+          Текущая кампания
+        </p>
+        <p className="mt-1.5 text-cell font-semibold text-ink">Активная кампания не запущена</p>
+        {canManageCampaigns ? (
+          <Link
+            to="/admin/campaigns"
+            className={buttonClassName({
+              variant: "secondary",
+              fullWidth: true,
+              className: "mt-2.5 h-8 text-micro",
+            })}
+          >
+            Перейти к кампаниям
+          </Link>
+        ) : null}
+      </div>
+    );
+  }
+
+  const statusMeta = CAMPAIGN_STATUS_META[campaign.status];
+  const progressWidth = Math.min(100, Math.max(0, campaign.progress_percent));
+
   return (
     <div className="mt-auto rounded-button border border-line bg-surface-soft p-3.5">
       <div className="flex items-start justify-between gap-2">
@@ -16,33 +71,39 @@ function CampaignCard({ year }: { year: number }) {
           <p className="text-[9.5px] font-bold tracking-[0.08em] text-faint uppercase">
             Текущая кампания
           </p>
-          <p className="text-kpi font-bold text-ink">{year}</p>
+          <p className="text-kpi font-bold text-ink">{campaign.year}</p>
         </div>
-        <StatusChip tone="accent" size="compact">
-          Активна
+        <StatusChip tone={statusMeta.tone} size="compact">
+          {statusMeta.label}
         </StatusChip>
       </div>
 
-      <p className="mt-1 text-micro text-muted">Приём пожеланий до 31 октября</p>
+      <p className="mt-1 text-micro text-muted">
+        Приём пожеланий до {formatDateRu(campaign.intake_end_date)}
+      </p>
 
       <div className="mt-2 h-1.5 overflow-hidden rounded-dot bg-line-muted">
-        <div className="h-full rounded-dot bg-accent" style={{ width: "88.3%" }} />
+        <div className="h-full rounded-dot bg-accent" style={{ width: `${progressWidth}%` }} />
       </div>
 
       <div className="mt-1 flex items-center justify-between gap-2 text-micro">
-        <span className="font-medium text-ink-soft">189 из 214 заполнили</span>
-        <span className="font-bold text-ink">88,3%</span>
+        <span className="font-medium text-ink-soft">
+          {campaign.filled_employees_count} из {campaign.active_employees_total} заполнили
+        </span>
+        <span className="font-bold text-ink">{formatNumber(campaign.progress_percent)}%</span>
       </div>
 
-      <p className="mt-1 text-micro font-semibold text-ink">Дедлайн через 12 дней</p>
+      <p className="mt-1 text-micro font-semibold text-ink">
+        {getIntakeDeadlineLabel(campaign.intake_end_date)}
+      </p>
     </div>
   );
 }
 
 export function AdminSidebar() {
   const { user } = useAuth();
-  const yearContext = useContext(YearContext);
-  const year = yearContext?.selectedYear ?? new Date().getFullYear();
+  const { data } = useCurrentCampaignQuery({ enabled: Boolean(user) });
+  const campaign = data?.campaign ?? null;
   const items = adminNavigation.filter((item) => hasRole(user?.systemRole, item.role));
 
   return (
@@ -81,7 +142,10 @@ export function AdminSidebar() {
         ))}
       </nav>
 
-      <CampaignCard year={year} />
+      <CampaignCard
+        campaign={campaign}
+        canManageCampaigns={user?.systemRole === "admin"}
+      />
     </aside>
   );
 }

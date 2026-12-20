@@ -24,7 +24,10 @@ function YearConsumer() {
   );
 }
 
-function renderWithYearProvider(user: AuthUser | null) {
+function renderWithYearProvider(
+  user: AuthUser | null,
+  options?: { defaultYear?: number; enabled?: boolean },
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -39,12 +42,43 @@ function renderWithYearProvider(user: AuthUser | null) {
       }}
     >
       <QueryClientProvider client={client}>
-        <YearProvider>
+        <YearProvider defaultYear={options?.defaultYear} enabled={options?.enabled}>
           <YearConsumer />
         </YearProvider>
       </QueryClientProvider>
     </AuthContext.Provider>,
   );
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function makeCampaign(year: number, status: "draft" | "active" | "done" = "active") {
+  return {
+    id: year,
+    year,
+    status,
+    intake_start_date: `${year - 1}-10-01`,
+    intake_end_date: `${year - 1}-10-31`,
+    approval_start_date: `${year - 1}-11-01`,
+    approval_end_date: `${year - 1}-11-15`,
+    min_continuous_days: 14,
+    max_periods: 3,
+    responsible_account_id: 1,
+    responsible_display_name: "Админ",
+    active_employees_total: 10,
+    active_groups_total: 2,
+    filled_employees_count: 5,
+    progress_percent: 50,
+    published_at: status === "draft" ? null : `${year - 1}-09-25T10:00:00Z`,
+    completed_at: status === "done" ? `${year - 1}-11-20T10:00:00Z` : null,
+    created_at: `${year - 1}-09-01T10:00:00Z`,
+    updated_at: `${year - 1}-09-25T10:00:00Z`,
+  };
 }
 
 describe("YearProvider и useSelectedYear", () => {
@@ -60,20 +94,59 @@ describe("YearProvider и useSelectedYear", () => {
     fetchMock.mockReset();
   });
 
-  it("загружает доступные годы из /api/v1/calendar?year=<currentYear>, объединяет с [currentYear, currentYear+1] и позволяет сменить год", async () => {
-    fetchMock.mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          years: [
-            { year: currentYear + 1, xml_date: null, lang: "ru", country: "ru", imported_at: "2026-01-01T00:00:00Z" },
-            { year: currentYear - 1, xml_date: null, lang: "ru", country: "ru", imported_at: "2025-01-01T00:00:00Z" },
-            { year: currentYear, xml_date: null, lang: "ru", country: "ru", imported_at: "2026-01-01T00:00:00Z" },
-          ],
-          days: [],
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    );
+  it("объединяет годы календаря и кампаний, а при наличии активной кампании устанавливает её год по умолчанию", async () => {
+    fetchMock.mockImplementation((input) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/v1/calendar") {
+        expect(url.searchParams.get("year")).toBe(String(currentYear));
+        return Promise.resolve(
+          jsonResponse({
+            years: [
+              { year: currentYear + 1, xml_date: null, lang: "ru", country: "ru", imported_at: "2026-01-01T00:00:00Z" },
+              { year: currentYear - 1, xml_date: null, lang: "ru", country: "ru", imported_at: "2025-01-01T00:00:00Z" },
+              { year: currentYear, xml_date: null, lang: "ru", country: "ru", imported_at: "2026-01-01T00:00:00Z" },
+            ],
+            days: [],
+          }),
+        );
+      }
+      if (url.pathname === "/api/v1/campaigns/current") {
+        return Promise.resolve(
+          jsonResponse({
+            campaign: {
+              id: 2,
+              year: currentYear + 1,
+              status: "active",
+              intake_start_date: `${currentYear}-10-01`,
+              intake_end_date: `${currentYear}-10-31`,
+              approval_start_date: `${currentYear}-11-01`,
+              approval_end_date: `${currentYear}-11-15`,
+              min_continuous_days: 14,
+              max_periods: 3,
+              active_employees_total: 10,
+              active_groups_total: 2,
+              filled_employees_count: 5,
+              progress_percent: 50,
+            },
+          }),
+        );
+      }
+      if (url.pathname === "/api/v1/campaigns") {
+        return Promise.resolve(
+          jsonResponse({
+            items: [
+              makeCampaign(currentYear + 2, "draft"),
+              makeCampaign(currentYear + 1, "active"),
+              makeCampaign(currentYear - 2, "done"),
+            ],
+            total: 3,
+            limit: 200,
+            offset: 0,
+          }),
+        );
+      }
+      throw new Error(`Unexpected request: ${url.pathname}${url.search}`);
+    });
 
     renderWithYearProvider({
       id: 1,
@@ -83,22 +156,167 @@ describe("YearProvider и useSelectedYear", () => {
       systemRole: "admin",
     });
 
-    expect(screen.getByTestId("selected")).toHaveTextContent(String(currentYear));
+    await waitFor(() => {
+      expect(screen.getByTestId("selected")).toHaveTextContent(String(currentYear + 1));
+    });
 
     await waitFor(() => {
       expect(screen.getByTestId("available")).toHaveTextContent(
-        `${currentYear - 1},${currentYear},${currentYear + 1}`,
+        `${currentYear - 2},${currentYear - 1},${currentYear},${currentYear + 1},${currentYear + 2}`,
       );
     });
+    expect(screen.getByTestId("loading")).toHaveTextContent("false");
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(String(fetchMock.mock.calls[0]?.[0])).toContain(`/api/v1/calendar?year=${currentYear}`);
+    await userEvent.click(screen.getByRole("button", { name: `Выбрать ${currentYear}` }));
+    expect(screen.getByTestId("selected")).toHaveTextContent(String(currentYear));
+  });
+
+  it("сохраняет ручной выбор года при отложенной загрузке активной кампании и использует currentYear при campaign === null", async () => {
+    let resolveCurrentCampaign!: (value: Response) => void;
+    const deferredCurrentCampaign = new Promise<Response>((resolve) => {
+      resolveCurrentCampaign = resolve;
+    });
+
+    fetchMock.mockImplementation((input) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/v1/calendar") {
+        return Promise.resolve(jsonResponse({ years: [], days: [] }));
+      }
+      if (url.pathname === "/api/v1/campaigns/current") {
+        return deferredCurrentCampaign;
+      }
+      if (url.pathname === "/api/v1/campaigns") {
+        return Promise.resolve(jsonResponse({ items: [], total: 0, limit: 200, offset: 0 }));
+      }
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    });
+
+    const user: AuthUser = {
+      id: 1,
+      employeeId: 10,
+      name: "Админ",
+      email: "admin@company.ru",
+      systemRole: "admin",
+    };
+
+    const view = renderWithYearProvider(user);
+    expect(screen.getByTestId("selected")).toHaveTextContent(String(currentYear));
 
     await userEvent.click(screen.getByRole("button", { name: `Выбрать ${currentYear + 1}` }));
     expect(screen.getByTestId("selected")).toHaveTextContent(String(currentYear + 1));
+
+    resolveCurrentCampaign(
+      jsonResponse({
+        campaign: {
+          id: 9,
+          year: currentYear - 1,
+          status: "active",
+          intake_start_date: `${currentYear - 2}-10-01`,
+          intake_end_date: `${currentYear - 2}-10-31`,
+          approval_start_date: `${currentYear - 2}-11-01`,
+          approval_end_date: `${currentYear - 2}-11-15`,
+          min_continuous_days: 14,
+          max_periods: 3,
+          active_employees_total: 10,
+          active_groups_total: 2,
+          filled_employees_count: 5,
+          progress_percent: 50,
+        },
+      }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("loading")).toHaveTextContent("false");
+    });
+    expect(screen.getByTestId("selected")).toHaveTextContent(String(currentYear + 1));
+    view.unmount();
+
+    // При campaign === null остаётся currentYear
+    fetchMock.mockImplementation((input) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/v1/calendar") {
+        return Promise.resolve(jsonResponse({ years: [], days: [] }));
+      }
+      if (url.pathname === "/api/v1/campaigns/current") {
+        return Promise.resolve(jsonResponse({ campaign: null }));
+      }
+      if (url.pathname === "/api/v1/campaigns") {
+        return Promise.resolve(jsonResponse({ items: [], total: 0, limit: 200, offset: 0 }));
+      }
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    });
+
+    renderWithYearProvider(user);
+    await waitFor(() => {
+      expect(screen.getByTestId("loading")).toHaveTextContent("false");
+    });
+    expect(screen.getByTestId("selected")).toHaveTextContent(String(currentYear));
   });
 
-  it("не запрашивает календарь без авторизации и отдаёт годы по умолчанию", () => {
+  it("учитывает defaultYear приоритетнее активной кампании и включает selectedYear в availableYears", async () => {
+    const customDefaultYear = currentYear - 3;
+
+    fetchMock.mockImplementation((input) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/v1/calendar") {
+        return Promise.resolve(jsonResponse({ years: [], days: [] }));
+      }
+      if (url.pathname === "/api/v1/campaigns/current") {
+        return Promise.resolve(
+          jsonResponse({
+            campaign: {
+              id: 4,
+              year: currentYear + 2,
+              status: "active",
+              intake_start_date: `${currentYear + 1}-10-01`,
+              intake_end_date: `${currentYear + 1}-10-31`,
+              approval_start_date: `${currentYear + 1}-11-01`,
+              approval_end_date: `${currentYear + 1}-11-15`,
+              min_continuous_days: 14,
+              max_periods: 3,
+              active_employees_total: 10,
+              active_groups_total: 2,
+              filled_employees_count: 5,
+              progress_percent: 50,
+            },
+          }),
+        );
+      }
+      if (url.pathname === "/api/v1/campaigns") {
+        return Promise.resolve(
+          jsonResponse({
+            items: [makeCampaign(currentYear + 2, "active")],
+            total: 1,
+            limit: 200,
+            offset: 0,
+          }),
+        );
+      }
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    });
+
+    renderWithYearProvider(
+      {
+        id: 1,
+        employeeId: 10,
+        name: "Админ",
+        email: "admin@company.ru",
+        systemRole: "admin",
+      },
+      { defaultYear: customDefaultYear },
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("loading")).toHaveTextContent("false");
+    });
+
+    expect(screen.getByTestId("selected")).toHaveTextContent(String(customDefaultYear));
+    expect(screen.getByTestId("available")).toHaveTextContent(
+      `${customDefaultYear},${customDefaultYear + 1},${currentYear + 2}`,
+    );
+  });
+
+  it("не запрашивает календарь и кампании без авторизации и отдаёт годы по умолчанию", () => {
     renderWithYearProvider(null);
 
     expect(fetchMock).not.toHaveBeenCalled();

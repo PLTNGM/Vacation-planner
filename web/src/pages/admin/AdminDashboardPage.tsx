@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 
 import { useSelectedYear } from "@/app/providers/useSelectedYear";
 import { useToast } from "@/app/providers/useToast";
+import { useAllCampaignsQuery } from "@/entities/campaign";
 import { useAllControlGroupsQuery } from "@/entities/control-group";
 import { useAllEmployeesQuery } from "@/entities/employee";
 import { useAllVacationRequestsQuery } from "@/entities/vacation-request";
@@ -17,8 +18,28 @@ import {
 } from "@/features/dashboard";
 import { VacationGantt } from "@/features/vacation-gantt";
 import { isApiError } from "@/shared/api/errors";
+import type { CampaignResponse } from "@/shared/api/types";
+import { formatDateShort } from "@/shared/lib/date";
 import { formatNumber, pluralize } from "@/shared/lib/format";
 import { Button } from "@/shared/ui";
+
+function getHeaderSubtitle(
+  view: DashboardView,
+  selectedYear: number,
+  selectedCampaign: CampaignResponse | null,
+  isCampaignsPending: boolean,
+): string {
+  if (view === "gantt") {
+    return `Диаграмма Ганта по контрольным группам и заявкам за ${selectedYear} год`;
+  }
+  if (selectedCampaign) {
+    return `Кампания ${selectedCampaign.year} · приём пожеланий ${formatDateShort(selectedCampaign.intake_start_date)} – ${formatDateShort(selectedCampaign.intake_end_date)} · согласование ${formatDateShort(selectedCampaign.approval_start_date)} – ${formatDateShort(selectedCampaign.approval_end_date)}`;
+  }
+  if (isCampaignsPending) {
+    return `Кампания ${selectedYear}`;
+  }
+  return `Кампания на ${selectedYear} год не создана`;
+}
 
 /**
  * A9 · Обзор (`/admin`).
@@ -28,7 +49,7 @@ import { Button } from "@/shared/ui";
 export function AdminDashboardPage() {
   const navigate = useNavigate();
   const { notify } = useToast();
-  const { selectedYear } = useSelectedYear();
+  const { selectedYear, setSelectedYear } = useSelectedYear();
   const [searchParams, setSearchParams] = useSearchParams();
   const view: DashboardView = searchParams.get("view") === "gantt" ? "gantt" : "overview";
 
@@ -44,11 +65,20 @@ export function AdminDashboardPage() {
 
   const employeesQuery = useAllEmployeesQuery({ status: "active" });
   const controlGroupsQuery = useAllControlGroupsQuery({ status: "active" });
+  const campaignsQuery = useAllCampaignsQuery();
   const vacationRequestsQuery = useAllVacationRequestsQuery({
     date_from: `${selectedYear}-01-01`,
     date_to: `${selectedYear}-12-31`,
   });
 
+  const campaigns = useMemo(
+    () => campaignsQuery.data?.items ?? [],
+    [campaignsQuery.data?.items],
+  );
+  const selectedCampaign = useMemo(
+    () => campaigns.find((item) => item.year === selectedYear) ?? null,
+    [campaigns, selectedYear],
+  );
   const employees = useMemo(
     () => employeesQuery.data?.items ?? [],
     [employeesQuery.data?.items],
@@ -77,6 +107,7 @@ export function AdminDashboardPage() {
   const retryAll = () => {
     void employeesQuery.refetch();
     void controlGroupsQuery.refetch();
+    void campaignsQuery.refetch();
     void vacationRequestsQuery.refetch();
   };
 
@@ -89,9 +120,7 @@ export function AdminDashboardPage() {
         <div className="min-w-0">
           <h1 className="text-h1 font-bold text-ink">Мониторинг кампании</h1>
           <p className="mt-2 text-body text-muted">
-            {view === "gantt"
-              ? `Диаграмма Ганта по контрольным группам и заявкам за ${selectedYear} год`
-              : `Кампания ${selectedYear} · приём пожеланий до 31 октября · согласование до 15 ноября`}
+            {getHeaderSubtitle(view, selectedYear, selectedCampaign, campaignsQuery.isPending)}
           </p>
         </div>
 
@@ -162,15 +191,10 @@ export function AdminDashboardPage() {
           <div className="mt-4 flex min-h-0 flex-1 gap-4">
             <CampaignsSideCard
               selectedYear={selectedYear}
+              campaigns={campaigns}
               summary={monitoring.summary}
               onCreate={() => navigate("/admin/campaigns/new")}
-              onSelect={(year) => {
-                if (year === selectedYear) {
-                  navigate("/admin/campaigns/preview");
-                } else {
-                  navigate("/admin/campaigns");
-                }
-              }}
+              onSelect={setSelectedYear}
               onRemind={() =>
                 notify({
                   title: "Рассылка напоминаний пока не подключена",
