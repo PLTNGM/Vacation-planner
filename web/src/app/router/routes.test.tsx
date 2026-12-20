@@ -68,23 +68,100 @@ describe("RBAC-маршрутизация и домашние редиректы
   beforeEach(() => {
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue(
-        new Response(
-          JSON.stringify({
-            items: [],
-            total: 0,
-            unread_count: 0,
-            limit: 20,
-            offset: 0,
-            years: [],
-            days: [],
-          }),
-          {
-            status: 200,
-            headers: { "Content-Type": "application/json" },
-          },
-        ),
-      ),
+      vi.fn((input) => {
+        const url = new URL(String(input), "http://localhost");
+
+        if (url.pathname === "/api/v1/campaigns/12/preview") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                campaign: {
+                  id: 12,
+                  year: 2027,
+                  status: "draft",
+                  intake_start_date: "2026-10-01",
+                  intake_end_date: "2026-10-31",
+                  approval_start_date: "2026-11-01",
+                  approval_end_date: "2026-11-15",
+                  min_continuous_days: 14,
+                  max_periods: 3,
+                  responsible_account_id: 1,
+                  responsible_display_name: "Тестовый пользователь",
+                  active_employees_total: 0,
+                  active_groups_total: 0,
+                  filled_employees_count: 0,
+                  progress_percent: 0,
+                  published_at: null,
+                  completed_at: null,
+                  created_at: "2026-09-01T00:00:00Z",
+                  updated_at: "2026-09-01T00:00:00Z",
+                  events: [],
+                },
+                active_employees_total: 0,
+                active_groups_total: 0,
+                roles_count: 0,
+                unassigned_employees_count: 0,
+                calendar_loaded: false,
+                calendar_edition: null,
+                groups: [],
+                other_active_campaign_year: null,
+                can_publish: false,
+                blocking_reasons: [],
+                warnings: [],
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            ),
+          );
+        }
+
+        if (url.pathname === "/api/v1/campaigns/12") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                id: 12,
+                year: 2027,
+                status: "draft",
+                intake_start_date: "2026-10-01",
+                intake_end_date: "2026-10-31",
+                approval_start_date: "2026-11-01",
+                approval_end_date: "2026-11-15",
+                min_continuous_days: 14,
+                max_periods: 3,
+                responsible_account_id: 1,
+                responsible_display_name: "Тестовый пользователь",
+                active_employees_total: 0,
+                active_groups_total: 0,
+                filled_employees_count: 0,
+                progress_percent: 0,
+                published_at: null,
+                completed_at: null,
+                created_at: "2026-09-01T00:00:00Z",
+                updated_at: "2026-09-01T00:00:00Z",
+                events: [],
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            ),
+          );
+        }
+
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [],
+              total: 0,
+              unread_count: 0,
+              limit: 20,
+              offset: 0,
+              years: [],
+              days: [],
+            }),
+            {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            },
+          ),
+        );
+      }),
     );
   });
 
@@ -163,7 +240,8 @@ describe("RBAC-маршрутизация и домашние редиректы
     const adminRoutes: Array<[string, string]> = [
       ["/admin/campaigns", "Кампании"],
       ["/admin/campaigns/new", "Новая кампания"],
-      ["/admin/campaigns/preview", "Предпросмотр кампании 2027"],
+      ["/admin/campaigns/12", "Кампания 2027"],
+      ["/admin/campaigns/12/preview", "Предпросмотр кампании 2027"],
       ["/admin/employees/import", "Импорт сотрудников"],
     ];
 
