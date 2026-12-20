@@ -6,7 +6,6 @@ import type {
   CampaignDetailResponse,
   CampaignLifecycleActionRequest,
   CampaignListParams,
-  CampaignListResponse,
   CampaignPreviewResponse,
   CampaignResponse,
   CampaignUpdate,
@@ -23,7 +22,6 @@ import {
   getCurrentCampaign,
   getPublicCurrentCampaign,
   listAllCampaigns,
-  listCampaigns,
   publishCampaign,
   updateCampaign,
 } from "./api";
@@ -61,18 +59,6 @@ export function useCurrentCampaignQuery(options?: { enabled?: boolean }) {
   return useQuery<CurrentCampaignResponse>({
     queryKey: campaignKeys.current(),
     queryFn: ({ signal }) => getCurrentCampaign(signal),
-    enabled: options?.enabled ?? true,
-  });
-}
-
-/** Запрос пагинированного списка кампаний планирования. */
-export function useCampaignsQuery(
-  params: CampaignListParams = {},
-  options?: { enabled?: boolean },
-) {
-  return useQuery<CampaignListResponse>({
-    queryKey: campaignKeys.list(params),
-    queryFn: ({ signal }) => listCampaigns(params, signal),
     enabled: options?.enabled ?? true,
   });
 }

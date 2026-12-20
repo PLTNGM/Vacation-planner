@@ -12,12 +12,13 @@ import type {
   CampaignResponse,
 } from "@/shared/api/types";
 
+import * as campaignEntity from "./index";
 import {
   campaignKeys,
+  listCampaigns,
   useAllCampaignsQuery,
   useCampaignPreviewQuery,
   useCampaignQuery,
-  useCampaignsQuery,
   useCompleteCampaignMutation,
   useCreateCampaignMutation,
   useCurrentCampaignQuery,
@@ -152,19 +153,14 @@ describe("entities/campaign queries", () => {
     expect(campaignKeys.current()).toEqual(["campaigns", "current"]);
   });
 
-  it("useCampaignsQuery передаёт параметры фильтрации и пагинации, а useAllCampaignsQuery догружает все страницы", async () => {
+  it("useAllCampaignsQuery вызывает listCampaigns с фильтрами и догружает все страницы, а неиспользуемый useCampaignsQuery удалён", async () => {
+    expect(typeof listCampaigns).toBe("function");
+    expect(Object.keys(campaignEntity)).not.toContain("useCampaignsQuery");
+
     const campaign2026 = makeCampaign({ id: 1, year: 2026, status: "active" });
-    const campaign2025 = makeCampaign({ id: 2, year: 2025, status: "done" });
+    const campaign2026Extra = makeCampaign({ id: 2, year: 2026, status: "active" });
 
     fetchMock
-      .mockResolvedValueOnce(
-        jsonResponse({
-          items: [campaign2026],
-          total: 1,
-          limit: 10,
-          offset: 0,
-        }),
-      )
       .mockResolvedValueOnce(
         jsonResponse({
           items: [campaign2026],
@@ -175,7 +171,7 @@ describe("entities/campaign queries", () => {
       )
       .mockResolvedValueOnce(
         jsonResponse({
-          items: [campaign2025],
+          items: [campaign2026Extra],
           total: 2,
           limit: 200,
           offset: 1,
@@ -185,24 +181,20 @@ describe("entities/campaign queries", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const wrapper = createWrapper(queryClient);
 
-    const { result: listResult } = renderHook(
-      () => useCampaignsQuery({ status: "active", q: "2026", limit: 10, offset: 0 }),
+    const { result: allResult } = renderHook(
+      () => useAllCampaignsQuery({ status: "active", q: "2026" }),
       { wrapper },
     );
 
-    await waitFor(() => expect(listResult.current.isSuccess).toBe(true));
-    expect(fetchMock.mock.calls[0]?.[0]).toBe(
-      "/api/v1/campaigns?status=active&q=2026&limit=10&offset=0",
-    );
-    expect(listResult.current.data?.items).toEqual([campaign2026]);
-
-    const { result: allResult } = renderHook(() => useAllCampaignsQuery({}), { wrapper });
-
     await waitFor(() => expect(allResult.current.isSuccess).toBe(true));
-    expect(fetchMock.mock.calls[1]?.[0]).toBe("/api/v1/campaigns?limit=200&offset=0");
-    expect(fetchMock.mock.calls[2]?.[0]).toBe("/api/v1/campaigns?limit=200&offset=1");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "/api/v1/campaigns?status=active&q=2026&limit=200&offset=0",
+    );
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(
+      "/api/v1/campaigns?status=active&q=2026&limit=200&offset=1",
+    );
     expect(allResult.current.data).toEqual({
-      items: [campaign2026, campaign2025],
+      items: [campaign2026, campaign2026Extra],
       total: 2,
     });
   });

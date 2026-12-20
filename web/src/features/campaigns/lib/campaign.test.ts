@@ -14,6 +14,7 @@ import {
   getInitials,
   inclusiveDays,
   isoToDisplayDate,
+  parsePositiveCampaignId,
   validateCampaignDates,
   validateCampaignForm,
 } from "./campaign";
@@ -39,7 +40,18 @@ describe("features/campaigns lib/campaign", () => {
 
     expect(formatLongDate("31.10.2026")).toBe("31 октября 2026");
     expect(formatLongDate("2026-11-15")).toBe("15 ноября 2026");
+    expect(formatLongDate("2026-02-30")).toBe("2026-02-30");
     expect(formatLongDate("")).toBe("—");
+
+    expect(parsePositiveCampaignId("12")).toBe(12);
+    expect(parsePositiveCampaignId("1")).toBe(1);
+    expect(parsePositiveCampaignId("0")).toBeUndefined();
+    expect(parsePositiveCampaignId("-3")).toBeUndefined();
+    expect(parsePositiveCampaignId("1.5")).toBeUndefined();
+    expect(parsePositiveCampaignId("12abc")).toBeUndefined();
+    expect(parsePositiveCampaignId("invalid")).toBeUndefined();
+    expect(parsePositiveCampaignId("")).toBeUndefined();
+    expect(parsePositiveCampaignId(undefined)).toBeUndefined();
 
     expect(formatRange("01.10.2026", "31.10.2026")).toBe("01.10 — 31.10.2026");
     expect(formatRange("2026-10-01", "2026-10-31")).toBe("01.10 — 31.10.2026");

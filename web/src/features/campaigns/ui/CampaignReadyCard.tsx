@@ -2,6 +2,7 @@ import { AlertCircle, AlertTriangle, Check } from "lucide-react";
 
 import { CAMPAIGN_STATUS_META } from "@/entities/campaign";
 import type { CampaignPreviewResponse } from "@/shared/api/types";
+import { cn } from "@/shared/lib/cn";
 import { Button } from "@/shared/ui";
 
 import { formatLongDate, formatShortDateFromIso, inclusiveDays } from "../lib/campaign";
@@ -111,7 +112,7 @@ export function CampaignReadyCard({
             )}
             <div className="min-w-0">
               <p className="text-[12.5px] leading-[15px] font-medium text-ink">{check.title}</p>
-              <p className="mt-1 text-[10.5px] leading-[13px] text-faint">{check.sub}</p>
+              <p className="mt-1 text-[10.5px] leading-[13px] text-muted">{check.sub}</p>
             </div>
           </li>
         ))}
@@ -157,7 +158,12 @@ export function CampaignReadyCard({
         >
           {isPublishing ? "Публикация..." : "Опубликовать кампанию"}
         </Button>
-        <p className="mt-3 text-[10.5px] leading-[13px] text-faint">
+        <p
+          className={cn(
+            "mt-3 text-[10.5px] leading-[13px]",
+            preview.can_publish ? "text-faint" : "text-danger",
+          )}
+        >
           {preview.can_publish
             ? "Кампания станет активной сразу после публикации"
             : preview.blocking_reasons[0] ?? "Публикация недоступна"}

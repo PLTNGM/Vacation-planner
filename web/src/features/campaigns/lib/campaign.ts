@@ -1,5 +1,5 @@
 import type { CampaignCreate, CampaignResponse, CampaignUpdate } from "@/shared/api/types";
-import { formatDateShort, isCalendarDate } from "@/shared/lib/date";
+import { formatDateRu, formatDateShort, isCalendarDate } from "@/shared/lib/date";
 
 import type { CampaignDraft } from "../model/campaign-data";
 
@@ -23,21 +23,6 @@ type ParsedDate = {
   year: number;
   utcMs: number;
 };
-
-const MONTHS_GENITIVE = [
-  "января",
-  "февраля",
-  "марта",
-  "апреля",
-  "мая",
-  "июня",
-  "июля",
-  "августа",
-  "сентября",
-  "октября",
-  "ноября",
-  "декабря",
-] as const;
 
 const MS_PER_DAY = 86_400_000;
 const MIN_CAMPAIGN_YEAR = 1900;
@@ -118,11 +103,21 @@ export function inclusiveDays(from: string, to: string): number | null {
   return Math.round((end.utcMs - start.utcMs) / MS_PER_DAY) + 1;
 }
 
+/** Разбирает строковый параметр маршрута в положительный целочисленный ID кампании. */
+export function parsePositiveCampaignId(rawId: string | undefined): number | undefined {
+  if (!rawId) return undefined;
+  const trimmed = rawId.trim();
+  if (!/^\d+$/.test(trimmed)) return undefined;
+  const parsed = Number(trimmed);
+  return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : undefined;
+}
+
 /** Форматирует дату «ДД.ММ.ГГГГ» или «YYYY-MM-DD» в вид «31 октября 2026». */
 export function formatLongDate(value: string): string {
-  const parsed = parseFlexibleDate(value);
-  if (!parsed) return value.trim() || "—";
-  return `${parsed.day} ${MONTHS_GENITIVE[parsed.month - 1]} ${parsed.year}`;
+  const trimmed = value.trim();
+  if (!trimmed) return "—";
+  const isoDate = isCalendarDate(trimmed) ? trimmed : displayToIsoDate(trimmed);
+  return isoDate ? formatDateRu(isoDate) : trimmed;
 }
 
 /** Форматирует диапазон дат кампании (например, «01.10 — 31.10.2026»). */

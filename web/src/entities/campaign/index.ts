@@ -24,7 +24,6 @@ export {
   useAllCampaignsQuery,
   useCampaignPreviewQuery,
   useCampaignQuery,
-  useCampaignsQuery,
   useCompleteCampaignMutation,
   useCreateCampaignMutation,
   useCurrentCampaignQuery,

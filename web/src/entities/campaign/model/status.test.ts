@@ -10,7 +10,7 @@ import {
 describe("entities/campaign status and audit mappings", () => {
   it("сопоставляет все статусы кампании с русскими подписями и тонами StatusChip", () => {
     expect(CAMPAIGN_STATUS_META).toEqual({
-      draft: { label: "Черновик", tone: "outline" },
+      draft: { label: "Черновик", tone: "accentSoft" },
       active: { label: "Активна", tone: "accent" },
       done: { label: "Завершена", tone: "muted" },
     });
@@ -41,6 +41,7 @@ describe("entities/campaign status and audit mappings", () => {
     expect(getCampaignTrackedFieldLabel("min_continuous_days")).toBe(
       "Минимальная непрерывная часть",
     );
+    expect(getCampaignTrackedFieldLabel("max_periods")).toBe("Максимум заявок за год");
     expect(getCampaignTrackedFieldLabel("custom_field")).toBe("custom_field");
     expect(getCampaignTrackedFieldLabel("toString")).toBe("toString");
   });

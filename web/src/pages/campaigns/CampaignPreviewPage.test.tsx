@@ -230,11 +230,13 @@ describe("CampaignPreviewPage", () => {
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Опубликовать кампанию" })).toBeDisabled();
     });
-    expect(
-      screen.getAllByText(
-        /Уже существует активная кампания за 2027 год. Завершите её перед публикацией новой/,
-      ).length,
-    ).toBeGreaterThan(0);
+    const blockingFooter = screen.getByText(
+      "Уже существует активная кампания за 2027 год. Завершите её перед публикацией новой",
+      { selector: "p" },
+    );
+    expect(blockingFooter).toHaveClass("text-danger");
+    expect(blockingFooter).not.toHaveClass("text-faint");
+    expect(screen.getByText("Создайте хотя бы одну активную группу")).toHaveClass("text-muted");
     expect(
       screen.getByText(/В системе нет ни одной активной контрольной группы/),
     ).toBeInTheDocument();

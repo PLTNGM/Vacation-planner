@@ -2,17 +2,12 @@ import { useCallback, useMemo, useState } from "react";
 
 import { useNavigate } from "react-router-dom";
 
-import { useToast } from "@/app/providers/useToast";
-import {
-  useAllCampaignsQuery,
-  useCompleteCampaignMutation,
-  useDeleteCampaignMutation,
-  usePublishCampaignMutation,
-} from "@/entities/campaign";
+import { useAllCampaignsQuery } from "@/entities/campaign";
 import {
   CampaignPublishModal,
   CampaignsListCard,
   type CampaignStatusFilter,
+  useCampaignLifecycleActions,
 } from "@/features/campaigns";
 import { isApiError } from "@/shared/api/errors";
 import type { CampaignListParams, CampaignResponse } from "@/shared/api/types";
@@ -27,7 +22,6 @@ import { Button, ConfirmModal } from "@/shared/ui";
  */
 export function CampaignsPage() {
   const navigate = useNavigate();
-  const { notify } = useToast();
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<CampaignStatusFilter>("all");
   const [campaignToPublish, setCampaignToPublish] = useState<CampaignResponse | null>(null);
@@ -50,10 +44,14 @@ export function CampaignsPage() {
 
   const allCampaignsQuery = useAllCampaignsQuery();
   const filteredCampaignsQuery = useAllCampaignsQuery(filterParams);
-
-  const publishMutation = usePublishCampaignMutation();
-  const completeMutation = useCompleteCampaignMutation();
-  const deleteMutation = useDeleteCampaignMutation();
+  const {
+    publishCampaign,
+    completeCampaign,
+    deleteCampaign,
+    isPublishing,
+    isCompleting,
+    isDeleting,
+  } = useCampaignLifecycleActions();
 
   const allCampaigns = useMemo(
     () => allCampaignsQuery.data?.items ?? [],
@@ -77,60 +75,25 @@ export function CampaignsPage() {
 
   const handleConfirmPublish = async () => {
     if (!campaignToPublish) return;
-    const target = campaignToPublish;
-    try {
-      await publishMutation.mutateAsync({ campaignId: target.id });
+    const ok = await publishCampaign(campaignToPublish);
+    if (ok) {
       setCampaignToPublish(null);
-      notify({
-        title: `Кампания ${target.year} опубликована`,
-        description: "Сотрудники теперь могут планировать отпуска на этот год",
-        tone: "success",
-      });
-    } catch (error) {
-      notify({
-        title: "Не удалось опубликовать кампанию",
-        description: isApiError(error) ? error.message : "Попробуйте повторить позже",
-        tone: "error",
-      });
     }
   };
 
   const handleConfirmComplete = async () => {
     if (!campaignToComplete) return;
-    const target = campaignToComplete;
-    try {
-      await completeMutation.mutateAsync({ campaignId: target.id });
+    const ok = await completeCampaign(campaignToComplete);
+    if (ok) {
       setCampaignToComplete(null);
-      notify({
-        title: `Кампания ${target.year} завершена`,
-        description: "Кампания переведена в режим только для чтения",
-        tone: "success",
-      });
-    } catch (error) {
-      notify({
-        title: "Не удалось завершить кампанию",
-        description: isApiError(error) ? error.message : "Попробуйте повторить позже",
-        tone: "error",
-      });
     }
   };
 
   const handleConfirmDelete = async () => {
     if (!campaignToDelete) return;
-    const target = campaignToDelete;
-    try {
-      await deleteMutation.mutateAsync(target.id);
+    const ok = await deleteCampaign(campaignToDelete);
+    if (ok) {
       setCampaignToDelete(null);
-      notify({
-        title: `Черновик ${target.year} удалён`,
-        tone: "success",
-      });
-    } catch (error) {
-      notify({
-        title: "Не удалось удалить черновик",
-        description: isApiError(error) ? error.message : "Попробуйте повторить позже",
-        tone: "error",
-      });
     }
   };
 
@@ -148,16 +111,16 @@ export function CampaignsPage() {
     : undefined;
 
   const closePublishModal = useCallback(() => {
-    setCampaignToPublish(null);
-  }, []);
+    if (!isPublishing) setCampaignToPublish(null);
+  }, [isPublishing]);
 
   const closeCompleteModal = useCallback(() => {
-    if (!completeMutation.isPending) setCampaignToComplete(null);
-  }, [completeMutation.isPending]);
+    if (!isCompleting) setCampaignToComplete(null);
+  }, [isCompleting]);
 
   const closeDeleteModal = useCallback(() => {
-    if (!deleteMutation.isPending) setCampaignToDelete(null);
-  }, [deleteMutation.isPending]);
+    if (!isDeleting) setCampaignToDelete(null);
+  }, [isDeleting]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
@@ -195,7 +158,7 @@ export function CampaignsPage() {
         <CampaignPublishModal
           year={String(campaignToPublish.year)}
           employees={campaignToPublish.active_employees_total}
-          isLoading={publishMutation.isPending}
+          isLoading={isPublishing}
           onClose={closePublishModal}
           onConfirm={() => {
             void handleConfirmPublish();
@@ -210,7 +173,7 @@ export function CampaignsPage() {
         }
         description="После завершения кампания станет доступна только для чтения."
         confirmLabel="Завершить"
-        isLoading={completeMutation.isPending}
+        isLoading={isCompleting}
         onConfirm={handleConfirmComplete}
         onCancel={closeCompleteModal}
       />
@@ -224,7 +187,7 @@ export function CampaignsPage() {
         }
         description="Черновик и история его событий будут удалены без возможности восстановления."
         confirmLabel="Удалить"
-        isLoading={deleteMutation.isPending}
+        isLoading={isDeleting}
         onConfirm={handleConfirmDelete}
         onCancel={closeDeleteModal}
       />

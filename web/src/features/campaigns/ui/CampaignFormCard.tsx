@@ -54,7 +54,7 @@ export function CampaignFormCard({
               }
               className={cn(NUMERIC_INPUT, errors.year && "border-danger")}
             />
-            <span className="text-[10px] leading-[12px] text-faint">{calendarHint}</span>
+            <span className="text-[10px] leading-[12px] text-muted">{calendarHint}</span>
           </span>
           {errors.year ? <span className="text-micro text-danger">{errors.year}</span> : null}
         </label>

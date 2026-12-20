@@ -303,6 +303,7 @@ describe("CampaignCreatePage", () => {
     await waitFor(() => {
       expect(screen.getByText("Календарь за 2028 год загружен")).toBeInTheDocument();
     });
+    expect(screen.getByText("Календарь за 2028 год загружен")).toHaveClass("text-muted");
 
     // Попытка сохранить без дат -> клиентская валидация, POST не уходит
     await userEvent.click(screen.getByRole("button", { name: "Сохранить черновик" }));
@@ -760,5 +761,84 @@ describe("CampaignCreatePage", () => {
       expect(screen.getByText("Список кампаний")).toBeInTheDocument();
     });
     expect(requests).toContainEqual({ method: "POST", path: "/api/v1/campaigns/15/publish" });
+  });
+
+  it("показывает ошибку при некорректном ID и позволяет повторить загрузку при сбое", async () => {
+    let shouldFail = true;
+
+    fetchMock.mockImplementation((input) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/v1/campaigns/33") {
+        if (shouldFail) {
+          return Promise.resolve(jsonResponse({ detail: "Сервис недоступен" }, 500));
+        }
+        return Promise.resolve(
+          jsonResponse({
+            id: 33,
+            year: 2028,
+            status: "draft",
+            intake_start_date: "2027-10-01",
+            intake_end_date: "2027-10-31",
+            approval_start_date: "2027-11-01",
+            approval_end_date: "2027-11-15",
+            min_continuous_days: 14,
+            max_periods: 3,
+            responsible_account_id: 2,
+            responsible_display_name: "Морозова Елена",
+            active_employees_total: 10,
+            active_groups_total: 2,
+            filled_employees_count: 0,
+            progress_percent: 0,
+            published_at: null,
+            completed_at: null,
+            created_at: "2027-09-01T10:00:00Z",
+            updated_at: "2027-09-01T10:00:00Z",
+            events: [],
+          }),
+        );
+      }
+      if (url.pathname === "/api/v1/accounts" || url.pathname === "/api/v1/campaigns/33/preview") {
+        return Promise.resolve(
+          jsonResponse({
+            items: activeAdmins,
+            total: activeAdmins.length,
+            limit: 200,
+            offset: 0,
+            active_employees_total: 10,
+            active_groups_total: 2,
+            roles_count: 2,
+            unassigned_employees_count: 0,
+            calendar_loaded: true,
+            calendar_edition: null,
+            groups: [],
+            other_active_campaign_year: null,
+            can_publish: true,
+            blocking_reasons: [],
+            warnings: [],
+          }),
+        );
+      }
+      if (url.pathname === "/api/v1/calendar") {
+        return Promise.resolve(jsonResponse({ years: [], days: [] }));
+      }
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    });
+
+    const invalidView = renderCampaignCreatePage("/admin/campaigns/invalid");
+    expect(screen.getByText("Кампания не найдена")).toBeInTheDocument();
+    expect(screen.getByText("Некорректный идентификатор кампании.")).toBeInTheDocument();
+    invalidView.unmount();
+
+    renderCampaignCreatePage("/admin/campaigns/33");
+    await waitFor(() => {
+      expect(screen.getByText("Не удалось загрузить кампанию")).toBeInTheDocument();
+    });
+    expect(screen.getByText("Сервис недоступен")).toBeInTheDocument();
+
+    shouldFail = false;
+    await userEvent.click(screen.getByRole("button", { name: "Повторить" }));
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Кампания 2028" })).toBeInTheDocument();
+    });
   });
 });

@@ -1,5 +1,6 @@
-import { CAMPAIGN_STATUS_META } from "@/entities/campaign";
+import { CAMPAIGN_STATUS_META, type CampaignStatusMeta } from "@/entities/campaign";
 import type { CampaignStatus } from "@/shared/api/types";
+import { cn } from "@/shared/lib/cn";
 import { Button, StatusChip } from "@/shared/ui";
 
 import { formatLongDate } from "../lib/campaign";
@@ -14,6 +15,92 @@ type CampaignPublishCardProps = {
   onPublish?: () => void;
   onComplete?: () => void;
 };
+
+type LifecycleSummaryStatus = Exclude<CampaignStatus, "draft">;
+
+const LIFECYCLE_SUMMARY_CONFIG: Record<
+  LifecycleSummaryStatus,
+  {
+    title: string;
+    description: string;
+    intakeLabel: string;
+    note: string;
+    pushNoteBottom: boolean;
+  }
+> = {
+  active: {
+    title: "Управление кампанией",
+    description: "Кампания активна. Сотрудники подают пожелания, руководители согласуют график.",
+    intakeLabel: "Дедлайн приёма",
+    note: "Изменения параметров активной кампании требуют подтверждения и фиксируются в истории",
+    pushNoteBottom: false,
+  },
+  done: {
+    title: "Завершённая кампания",
+    description: "Кампания переведена в архив и доступна только для чтения.",
+    intakeLabel: "Окончание приёма",
+    note: "Редактирование и повторная публикация завершённой кампании недоступны",
+    pushNoteBottom: true,
+  },
+};
+
+function renderLifecycleSummaryCard({
+  status,
+  statusMeta,
+  formattedWishTo,
+  formattedApproveTo,
+  isSubmitting,
+  onComplete,
+}: {
+  status: LifecycleSummaryStatus;
+  statusMeta: CampaignStatusMeta;
+  formattedWishTo: string;
+  formattedApproveTo: string;
+  isSubmitting: boolean;
+  onComplete?: () => void;
+}) {
+  const config = LIFECYCLE_SUMMARY_CONFIG[status];
+
+  return (
+    <section className="flex flex-1 flex-col rounded-card border border-line bg-surface px-6 pt-5 pb-5">
+      <div className="flex items-center justify-between gap-4">
+        <h2 className="text-[16px] leading-5 font-bold text-ink">{config.title}</h2>
+        <StatusChip tone={statusMeta.tone} className="min-w-[96px]">
+          {statusMeta.label}
+        </StatusChip>
+      </div>
+
+      <p className="mt-3 text-[11.5px] leading-[14px] text-ink-soft">{config.description}</p>
+
+      <div className="mt-4 border-t border-line" />
+
+      <p className="mt-4 text-[10.5px] leading-[13px] text-muted">{config.intakeLabel}</p>
+      <p className="mt-1 text-[12px] leading-[15px] font-semibold text-ink">{formattedWishTo}</p>
+
+      <p className="mt-3 text-[10.5px] leading-[13px] text-muted">Окончание согласования</p>
+      <p className="mt-1 text-[12px] leading-[15px] font-semibold text-ink">
+        {formattedApproveTo}
+      </p>
+
+      <p
+        className={cn(
+          config.pushNoteBottom ? "mt-auto pt-4" : "mt-3",
+          "text-[10px] leading-[12px] text-faint",
+        )}
+      >
+        {config.note}
+      </p>
+
+      {status === "active" && onComplete ? (
+        <div className="mt-auto pt-4">
+          <Button variant="secondary" fullWidth onClick={onComplete} disabled={isSubmitting}>
+            Завершить кампанию
+          </Button>
+        </div>
+      ) : null}
+    </section>
+  );
+}
 
 /** Правая нижняя карточка A8 «Публикация / Жизненный цикл». */
 export function CampaignPublishCard({
@@ -30,78 +117,15 @@ export function CampaignPublishCard({
   const formattedWishTo = formatLongDate(wishTo);
   const formattedApproveTo = approveTo ? formatLongDate(approveTo) : "—";
 
-  if (status === "active") {
-    return (
-      <section className="flex flex-1 flex-col rounded-card border border-line bg-surface px-6 pt-5 pb-5">
-        <div className="flex items-center justify-between gap-4">
-          <h2 className="text-[16px] leading-5 font-bold text-ink">Управление кампанией</h2>
-          <StatusChip tone={statusMeta.tone} className="min-w-[96px]">
-            {statusMeta.label}
-          </StatusChip>
-        </div>
-
-        <p className="mt-3 text-[11.5px] leading-[14px] text-ink-soft">
-          Кампания активна. Сотрудники подают пожелания, руководители согласуют график.
-        </p>
-
-        <div className="mt-4 border-t border-line" />
-
-        <p className="mt-4 text-[10.5px] leading-[13px] text-muted">Дедлайн приёма</p>
-        <p className="mt-1 text-[12px] leading-[15px] font-semibold text-ink">
-          {formattedWishTo}
-        </p>
-
-        <p className="mt-3 text-[10.5px] leading-[13px] text-muted">Окончание согласования</p>
-        <p className="mt-1 text-[12px] leading-[15px] font-semibold text-ink">
-          {formattedApproveTo}
-        </p>
-
-        <p className="mt-3 text-[10px] leading-[12px] text-faint">
-          Изменения параметров активной кампании требуют подтверждения и фиксируются в истории
-        </p>
-
-        {onComplete ? (
-          <div className="mt-auto pt-4">
-            <Button variant="secondary" fullWidth onClick={onComplete} disabled={isSubmitting}>
-              Завершить кампанию
-            </Button>
-          </div>
-        ) : null}
-      </section>
-    );
-  }
-
-  if (status === "done") {
-    return (
-      <section className="flex flex-1 flex-col rounded-card border border-line bg-surface px-6 pt-5 pb-5">
-        <div className="flex items-center justify-between gap-4">
-          <h2 className="text-[16px] leading-5 font-bold text-ink">Завершённая кампания</h2>
-          <StatusChip tone={statusMeta.tone} className="min-w-[96px]">
-            {statusMeta.label}
-          </StatusChip>
-        </div>
-
-        <p className="mt-3 text-[11.5px] leading-[14px] text-ink-soft">
-          Кампания переведена в архив и доступна только для чтения.
-        </p>
-
-        <div className="mt-4 border-t border-line" />
-
-        <p className="mt-4 text-[10.5px] leading-[13px] text-muted">Окончание приёма</p>
-        <p className="mt-1 text-[12px] leading-[15px] font-semibold text-ink">
-          {formattedWishTo}
-        </p>
-
-        <p className="mt-3 text-[10.5px] leading-[13px] text-muted">Окончание согласования</p>
-        <p className="mt-1 text-[12px] leading-[15px] font-semibold text-ink">
-          {formattedApproveTo}
-        </p>
-
-        <p className="mt-auto pt-4 text-[10px] leading-[12px] text-faint">
-          Редактирование и повторная публикация завершённой кампании недоступны
-        </p>
-      </section>
-    );
+  if (status !== "draft") {
+    return renderLifecycleSummaryCard({
+      status,
+      statusMeta,
+      formattedWishTo,
+      formattedApproveTo,
+      isSubmitting,
+      onComplete,
+    });
   }
 
   const bullets = [

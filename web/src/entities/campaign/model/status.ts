@@ -8,7 +8,7 @@ export type CampaignStatusMeta = {
 
 /** Единый источник истины по статусам кампании планирования: подпись и тон StatusChip. */
 export const CAMPAIGN_STATUS_META: Record<CampaignStatus, CampaignStatusMeta> = {
-  draft: { label: "Черновик", tone: "outline" },
+  draft: { label: "Черновик", tone: "accentSoft" },
   active: { label: "Активна", tone: "accent" },
   done: { label: "Завершена", tone: "muted" },
 };
@@ -39,7 +39,7 @@ export const CAMPAIGN_TRACKED_FIELD_LABELS: Record<CampaignTrackedField, string>
   approval_start_date: "Начало согласования",
   approval_end_date: "Окончание согласования",
   min_continuous_days: "Минимальная непрерывная часть",
-  max_periods: "Максимум периодов",
+  max_periods: "Максимум заявок за год",
   responsible_account_id: "Ответственный администратор",
 };
 
