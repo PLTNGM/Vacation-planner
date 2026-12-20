@@ -33,6 +33,10 @@ export const endpoints = {
     list: "/roles",
     detail: (id: number | string) => `/roles/${id}`,
   },
+  departments: {
+    list: "/departments",
+    detail: (id: number | string) => `/departments/${id}`,
+  },
   controlGroups: {
     list: "/control-groups",
     detail: (id: number | string) => `/control-groups/${id}`,

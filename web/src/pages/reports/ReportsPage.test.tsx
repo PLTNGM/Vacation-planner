@@ -177,6 +177,32 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
           jsonResponse({ items: employees, total: employees.length, limit: 200, offset: 0 }),
         );
       }
+      if (url.pathname === "/api/v1/departments") {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              id: 1,
+              name: "ИТ",
+              parent_id: null,
+              is_active: true,
+              employees_count: 1,
+              children_count: 0,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+            {
+              id: 2,
+              name: "Финансы",
+              parent_id: null,
+              is_active: true,
+              employees_count: 2,
+              children_count: 0,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+          ]),
+        );
+      }
       if (url.pathname === "/api/v1/control-groups") {
         return Promise.resolve(
           jsonResponse({ items: groups, total: groups.length, limit: 200, offset: 0 }),

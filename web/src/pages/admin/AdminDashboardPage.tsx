@@ -6,6 +6,7 @@ import { useSelectedYear } from "@/app/providers/useSelectedYear";
 import { useToast } from "@/app/providers/useToast";
 import { useAllCampaignsQuery } from "@/entities/campaign";
 import { useAllControlGroupsQuery } from "@/entities/control-group";
+import { useDepartmentsQuery } from "@/entities/department";
 import { useAllEmployeesQuery } from "@/entities/employee";
 import { useAllVacationRequestsQuery } from "@/entities/vacation-request";
 import {
@@ -64,6 +65,7 @@ export function AdminDashboardPage() {
   };
 
   const employeesQuery = useAllEmployeesQuery({ status: "active" });
+  const departmentsQuery = useDepartmentsQuery("all");
   const controlGroupsQuery = useAllControlGroupsQuery({ status: "active" });
   const campaignsQuery = useAllCampaignsQuery();
   const vacationRequestsQuery = useAllVacationRequestsQuery({
@@ -89,6 +91,14 @@ export function AdminDashboardPage() {
   );
   const activeEmployeesTotal = employeesQuery.data?.total ?? employees.length;
   const activeGroupsTotal = controlGroupsQuery.data?.total ?? 0;
+
+  const departments = useMemo(
+    () =>
+      (departmentsQuery.data ?? [])
+        .map((department) => department.name)
+        .sort((a, b) => a.localeCompare(b, "ru")),
+    [departmentsQuery.data],
+  );
 
   const monitoring = useMemo(
     () =>
@@ -207,7 +217,7 @@ export function AdminDashboardPage() {
             <MonitoringCard
               selectedYear={selectedYear}
               rows={monitoring.rows}
-              departments={monitoring.departments}
+              departments={departments}
               summary={monitoring.summary}
               isLoading={isLoading}
               isError={isError}

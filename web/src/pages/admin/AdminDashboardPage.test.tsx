@@ -580,6 +580,52 @@ describe("AdminDashboardPage", () => {
           jsonResponse({ items: sampleEmployees, total: 4, limit: 200, offset: 0 }),
         );
       }
+      if (url.pathname === "/api/v1/departments") {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              id: 1,
+              name: "HR",
+              parent_id: null,
+              is_active: true,
+              employees_count: 1,
+              children_count: 0,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+            {
+              id: 2,
+              name: "ИТ",
+              parent_id: null,
+              is_active: true,
+              employees_count: 1,
+              children_count: 0,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+            {
+              id: 3,
+              name: "Разработка",
+              parent_id: null,
+              is_active: true,
+              employees_count: 1,
+              children_count: 0,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+            {
+              id: 4,
+              name: "Финансы",
+              parent_id: null,
+              is_active: true,
+              employees_count: 1,
+              children_count: 0,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+          ]),
+        );
+      }
       if (url.pathname === "/api/v1/control-groups") {
         return Promise.resolve(
           jsonResponse({ items: sampleGroups, total: 2, limit: 200, offset: 0 }),
@@ -719,6 +765,52 @@ describe("AdminDashboardPage", () => {
           jsonResponse({ items: employeesWithNullDept, total: 5, limit: 200, offset: 0 }),
         );
       }
+      if (url.pathname === "/api/v1/departments") {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              id: 1,
+              name: "HR",
+              parent_id: null,
+              is_active: true,
+              employees_count: 1,
+              children_count: 0,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+            {
+              id: 2,
+              name: "ИТ",
+              parent_id: null,
+              is_active: true,
+              employees_count: 1,
+              children_count: 0,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+            {
+              id: 3,
+              name: "Разработка",
+              parent_id: null,
+              is_active: true,
+              employees_count: 1,
+              children_count: 0,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+            {
+              id: 4,
+              name: "Финансы",
+              parent_id: null,
+              is_active: true,
+              employees_count: 1,
+              children_count: 0,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+          ]),
+        );
+      }
       if (url.pathname === "/api/v1/control-groups") {
         return Promise.resolve(
           jsonResponse({ items: sampleGroups, total: 2, limit: 200, offset: 0 }),
@@ -754,10 +846,12 @@ describe("AdminDashboardPage", () => {
 
     // Динамический список подразделений без null/пустых значений
     const departmentSelect = screen.getByLabelText("Подразделение");
-    const options = within(departmentSelect)
-      .getAllByRole("option")
-      .map((opt) => opt.textContent);
-    expect(options).toEqual(["Все подразделения", "ИТ", "Разработка", "Финансы", "HR"]);
+    await waitFor(() => {
+      const options = within(departmentSelect)
+        .getAllByRole("option")
+        .map((opt) => opt.textContent);
+      expect(options).toEqual(["Все подразделения", "ИТ", "Разработка", "Финансы", "HR"]);
+    });
 
     // Фильтрация по чипам статусов и проверка счётчиков
     const chipApproved = screen.getByRole("button", { name: /Согласовано/ });
@@ -807,6 +901,52 @@ describe("AdminDashboardPage", () => {
       if (url.pathname === "/api/v1/employees") {
         return Promise.resolve(
           jsonResponse({ items: sampleEmployees, total: 4, limit: 200, offset: 0 }),
+        );
+      }
+      if (url.pathname === "/api/v1/departments") {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              id: 1,
+              name: "HR",
+              parent_id: null,
+              is_active: true,
+              employees_count: 1,
+              children_count: 0,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+            {
+              id: 2,
+              name: "ИТ",
+              parent_id: null,
+              is_active: true,
+              employees_count: 1,
+              children_count: 0,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+            {
+              id: 3,
+              name: "Разработка",
+              parent_id: null,
+              is_active: true,
+              employees_count: 1,
+              children_count: 0,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+            {
+              id: 4,
+              name: "Финансы",
+              parent_id: null,
+              is_active: true,
+              employees_count: 1,
+              children_count: 0,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+          ]),
         );
       }
       if (url.pathname === "/api/v1/control-groups") {
@@ -932,6 +1072,52 @@ describe("AdminDashboardPage", () => {
       if (url.pathname === "/api/v1/employees") {
         return Promise.resolve(
           jsonResponse({ items: sampleEmployees, total: 4, limit: 200, offset: 0 }),
+        );
+      }
+      if (url.pathname === "/api/v1/departments") {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              id: 1,
+              name: "HR",
+              parent_id: null,
+              is_active: true,
+              employees_count: 1,
+              children_count: 0,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+            {
+              id: 2,
+              name: "ИТ",
+              parent_id: null,
+              is_active: true,
+              employees_count: 1,
+              children_count: 0,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+            {
+              id: 3,
+              name: "Разработка",
+              parent_id: null,
+              is_active: true,
+              employees_count: 1,
+              children_count: 0,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+            {
+              id: 4,
+              name: "Финансы",
+              parent_id: null,
+              is_active: true,
+              employees_count: 1,
+              children_count: 0,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+          ]),
         );
       }
       if (url.pathname === "/api/v1/control-groups") {

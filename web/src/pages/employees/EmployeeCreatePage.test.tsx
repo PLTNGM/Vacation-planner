@@ -200,6 +200,32 @@ describe("EmployeeCreatePage", () => {
       if (url.pathname === "/api/v1/roles" && method === "GET") {
         return Promise.resolve(jsonResponse(rolesResponse));
       }
+      if (url.pathname === "/api/v1/departments" && method === "GET") {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              id: 1,
+              name: "Аналитика",
+              parent_id: null,
+              is_active: true,
+              employees_count: 1,
+              children_count: 0,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+            {
+              id: 2,
+              name: "Разработка",
+              parent_id: null,
+              is_active: true,
+              employees_count: 2,
+              children_count: 0,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+          ]),
+        );
+      }
       if (url.pathname === "/api/v1/employees" && method === "POST") {
         const payload = body as Record<string, unknown>;
         return Promise.resolve(
@@ -463,6 +489,32 @@ describe("EmployeeCreatePage", () => {
       if (url.pathname === "/api/v1/roles" && method === "GET") {
         return Promise.resolve(jsonResponse(rolesResponse));
       }
+      if (url.pathname === "/api/v1/departments" && method === "GET") {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              id: 1,
+              name: "Аналитика",
+              parent_id: null,
+              is_active: true,
+              employees_count: 1,
+              children_count: 0,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+            {
+              id: 2,
+              name: "Разработка",
+              parent_id: null,
+              is_active: true,
+              employees_count: 2,
+              children_count: 0,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+          ]),
+        );
+      }
       if (url.pathname === "/api/v1/employees" && method === "POST") {
         const payload = body as Record<string, unknown>;
         if (payload.email === "abramov@company.ru") {
@@ -565,6 +617,32 @@ describe("EmployeeCreatePage", () => {
       }
       if (url.pathname === "/api/v1/roles" && method === "GET") {
         return Promise.resolve(jsonResponse(rolesResponse));
+      }
+      if (url.pathname === "/api/v1/departments" && method === "GET") {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              id: 1,
+              name: "Аналитика",
+              parent_id: null,
+              is_active: true,
+              employees_count: 1,
+              children_count: 0,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+            {
+              id: 2,
+              name: "Разработка",
+              parent_id: null,
+              is_active: true,
+              employees_count: 2,
+              children_count: 0,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+          ]),
+        );
       }
       if (url.pathname === "/api/v1/employees" && method === "POST") {
         return Promise.resolve(

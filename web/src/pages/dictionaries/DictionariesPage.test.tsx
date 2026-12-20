@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AuthContext, type AuthUser } from "@/app/providers/auth-context";
 import { ToastProvider } from "@/app/providers/ToastProvider";
-import type { RoleResponse } from "@/shared/api/types";
+import type { DepartmentResponse, RoleResponse } from "@/shared/api/types";
 
 import { DictionariesPage } from "./DictionariesPage";
 
@@ -73,6 +73,39 @@ const sampleRoles: RoleResponse[] = [
   },
 ];
 
+const sampleDepartments: DepartmentResponse[] = [
+  {
+    id: 10,
+    name: "ИТ",
+    parent_id: null,
+    is_active: true,
+    employees_count: 0,
+    children_count: 1,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  },
+  {
+    id: 11,
+    name: "Разработка",
+    parent_id: 10,
+    is_active: true,
+    employees_count: 3,
+    children_count: 0,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  },
+  {
+    id: 12,
+    name: "Пустой отдел",
+    parent_id: null,
+    is_active: true,
+    employees_count: 0,
+    children_count: 0,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  },
+];
+
 describe("DictionariesPage", () => {
   const fetchMock = vi.fn<typeof fetch>();
 
@@ -87,12 +120,15 @@ describe("DictionariesPage", () => {
 
   it("загружает список ролей с API, отображает все три вкладки и фильтрует роли по названию и описанию", async () => {
     let resolveRoles!: (value: Response) => void;
-    fetchMock.mockImplementationOnce(
-      () =>
-        new Promise<Response>((resolve) => {
-          resolveRoles = resolve;
-        }),
-    );
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url.includes("/departments")) {
+        return Promise.resolve(jsonResponse(sampleDepartments));
+      }
+      return new Promise<Response>((resolve) => {
+        resolveRoles = resolve;
+      });
+    });
 
     renderDictionariesPage();
 
@@ -130,9 +166,18 @@ describe("DictionariesPage", () => {
   });
 
   it("показывает ошибку загрузки и позволяет повторить запрос", async () => {
-    fetchMock
-      .mockResolvedValueOnce(jsonResponse({ detail: "Сервер временно недоступен" }, 500))
-      .mockResolvedValueOnce(jsonResponse(sampleRoles));
+    let roleCalls = 0;
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url.includes("/departments")) {
+        return Promise.resolve(jsonResponse(sampleDepartments));
+      }
+      roleCalls += 1;
+      if (roleCalls === 1) {
+        return Promise.resolve(jsonResponse({ detail: "Сервер временно недоступен" }, 500));
+      }
+      return Promise.resolve(jsonResponse(sampleRoles));
+    });
 
     renderDictionariesPage();
 
@@ -155,6 +200,9 @@ describe("DictionariesPage", () => {
       const url = String(input);
       const method = init?.method ?? "GET";
 
+      if (url.includes("/departments") && method === "GET") {
+        return Promise.resolve(jsonResponse(sampleDepartments));
+      }
       if (url.endsWith("/roles") && method === "GET") {
         return Promise.resolve(jsonResponse(rolesState));
       }
@@ -254,6 +302,9 @@ describe("DictionariesPage", () => {
       const url = String(input);
       const method = init?.method ?? "GET";
 
+      if (url.includes("/departments") && method === "GET") {
+        return Promise.resolve(jsonResponse(sampleDepartments));
+      }
       if (url.endsWith("/roles") && method === "GET") {
         return Promise.resolve(jsonResponse(rolesState));
       }
@@ -317,6 +368,9 @@ describe("DictionariesPage", () => {
       const url = String(input);
       const method = init?.method ?? "GET";
 
+      if (url.includes("/departments") && method === "GET") {
+        return Promise.resolve(jsonResponse(sampleDepartments));
+      }
       if (url.endsWith("/roles") && method === "GET") {
         return Promise.resolve(jsonResponse(rolesState));
       }
@@ -385,7 +439,13 @@ describe("DictionariesPage", () => {
   });
 
   it("скрывает форму и кнопки мутаций в режиме только чтения для manager", async () => {
-    fetchMock.mockResolvedValueOnce(jsonResponse(sampleRoles));
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url.includes("/departments")) {
+        return Promise.resolve(jsonResponse(sampleDepartments));
+      }
+      return Promise.resolve(jsonResponse(sampleRoles));
+    });
 
     renderDictionariesPage(
       makeAdminUser({
@@ -408,5 +468,131 @@ describe("DictionariesPage", () => {
     // Клик по строке не открывает форму редактирования
     await userEvent.click(screen.getByText("Аналитик"));
     expect(screen.queryByRole("heading", { name: "Редактирование роли" })).not.toBeInTheDocument();
+  });
+
+  it("работает со справочником подразделений через /api/v1/departments (CRUD, архивация, удаление и 409/422)", async () => {
+    let deptsState: DepartmentResponse[] = sampleDepartments.map((item) => ({ ...item }));
+
+    fetchMock.mockImplementation((input, init) => {
+      const url = new URL(String(input), "http://localhost");
+      const method = init?.method ?? "GET";
+
+      if (url.pathname === "/api/v1/roles" && method === "GET") {
+        return Promise.resolve(jsonResponse(sampleRoles));
+      }
+      if (url.pathname === "/api/v1/departments" && method === "GET") {
+        return Promise.resolve(jsonResponse(deptsState));
+      }
+      if (url.pathname === "/api/v1/departments" && method === "POST") {
+        const body = JSON.parse(String(init?.body)) as {
+          name: string;
+          parent_id: number | null;
+          is_active: boolean;
+        };
+        if (body.name === "ИТ") {
+          return Promise.resolve(
+            jsonResponse({ detail: "Подразделение с названием 'ИТ' уже существует" }, 409),
+          );
+        }
+        const created: DepartmentResponse = {
+          id: 99,
+          name: body.name,
+          parent_id: body.parent_id,
+          is_active: body.is_active,
+          employees_count: 0,
+          children_count: 0,
+          created_at: "2026-01-02T00:00:00Z",
+          updated_at: "2026-01-02T00:00:00Z",
+        };
+        deptsState.push(created);
+        return Promise.resolve(jsonResponse(created, 201));
+      }
+      const patchMatch = /^\/api\/v1\/departments\/(\d+)$/.exec(url.pathname);
+      if (patchMatch && method === "PATCH") {
+        const id = Number(patchMatch[1]);
+        const body = JSON.parse(String(init?.body)) as {
+          name?: string;
+          parent_id?: number | null;
+          is_active?: boolean;
+        };
+        const current = deptsState.find((d) => d.id === id)!;
+        const updated: DepartmentResponse = {
+          ...current,
+          ...(body.name !== undefined ? { name: body.name } : {}),
+          ...(body.parent_id !== undefined ? { parent_id: body.parent_id } : {}),
+          ...(body.is_active !== undefined ? { is_active: body.is_active } : {}),
+        };
+        deptsState = deptsState.map((d) => (d.id === id ? updated : d));
+        return Promise.resolve(jsonResponse(updated));
+      }
+      if (patchMatch && method === "DELETE") {
+        const id = Number(patchMatch[1]);
+        if (id === 10) {
+          return Promise.resolve(
+            jsonResponse(
+              { detail: "Нельзя удалить подразделение 'ИТ': у него есть дочерние подразделения: 1" },
+              409,
+            ),
+          );
+        }
+        deptsState = deptsState.filter((d) => d.id !== id);
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      throw new Error(`Unexpected request: ${method} ${url.pathname}`);
+    });
+
+    renderDictionariesPage();
+
+    await userEvent.click(screen.getByRole("tab", { name: "Подразделения" }));
+    await waitFor(() => {
+      expect(within(screen.getByRole("list")).getByText("Разработка")).toBeInTheDocument();
+    });
+
+    // 409 при дубле имени
+    const nameInput = screen.getByLabelText("Название");
+    await userEvent.type(nameInput, "ИТ");
+    await userEvent.click(screen.getByRole("button", { name: "Сохранить подразделение" }));
+    await waitFor(() => {
+      expect(
+        screen.getByText("Подразделение с названием 'ИТ' уже существует"),
+      ).toBeInTheDocument();
+    });
+
+    // Успешное создание
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, "Финансы");
+    await userEvent.click(screen.getByRole("button", { name: "Сохранить подразделение" }));
+    await waitFor(() => {
+      expect(screen.getByText("Подразделение добавлено")).toBeInTheDocument();
+    });
+    await waitFor(() => {
+      expect(within(screen.getByRole("list")).getByText("Финансы")).toBeInTheDocument();
+    });
+
+    // Удаление подразделения с сотрудниками -> архивирование (PATCH is_active: false)
+    await userEvent.click(screen.getByRole("button", { name: "Действия: Разработка" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Удалить" }));
+    await waitFor(() => {
+      expect(screen.getByText("Подразделение перенесено в архив")).toBeInTheDocument();
+    });
+
+    // Удаление подразделения с дочерним -> ошибка 409
+    await userEvent.click(screen.getByRole("button", { name: "Действия: ИТ" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Удалить" }));
+    await waitFor(() => {
+      expect(screen.getByText("Нельзя удалить подразделение")).toBeInTheDocument();
+    });
+
+    // Удаление свободного подразделения -> ConfirmModal + DELETE 204
+    await userEvent.click(screen.getByRole("button", { name: "Действия: Пустой отдел" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Удалить" }));
+    const dialog = screen.getByRole("dialog");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Удалить" }));
+    await waitFor(() => {
+      expect(screen.getByText("Подразделение удалено")).toBeInTheDocument();
+    });
+    await waitFor(() => {
+      expect(within(screen.getByRole("list")).queryByText("Пустой отдел")).not.toBeInTheDocument();
+    });
   });
 });

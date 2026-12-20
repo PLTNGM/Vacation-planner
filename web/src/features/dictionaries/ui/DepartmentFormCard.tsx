@@ -1,22 +1,29 @@
 import { Info } from "lucide-react";
 import { useEffect, useRef, type FormEvent } from "react";
 
-import type { DepartmentRecord } from "../model/dictionaries-data";
+import type { DepartmentResponse } from "@/shared/api/types";
 import { cn } from "@/shared/lib/cn";
 import { Button, Switch } from "@/shared/ui";
 
 export type DepartmentFormValues = {
-  id: string | null;
+  id: number | null;
   name: string;
   parentId: string;
   active: boolean;
 };
 
+export type DepartmentFormFieldErrors = {
+  name?: string;
+  parent_id?: string;
+};
+
 type DepartmentFormCardProps = {
   values: DepartmentFormValues;
-  departments: DepartmentRecord[];
+  departments: DepartmentResponse[];
   usedEmployees: number;
   error?: string;
+  fieldErrors?: DepartmentFormFieldErrors;
+  isSubmitting?: boolean;
   /** Меняется при нажатии «Добавить подразделение» — фокус в поле названия. */
   focusKey?: number;
   onChange: (patch: Partial<DepartmentFormValues>) => void;
@@ -29,6 +36,8 @@ export function DepartmentFormCard({
   departments,
   usedEmployees,
   error,
+  fieldErrors = {},
+  isSubmitting = false,
   focusKey,
   onChange,
   onSubmit,
@@ -41,8 +50,11 @@ export function DepartmentFormCard({
 
   const isEdit = values.id !== null;
   const parentOptions = departments.filter(
-    (item) => item.status === "active" && item.id !== values.id,
+    (item) =>
+      item.id !== values.id &&
+      (item.is_active || (values.parentId !== "" && String(item.id) === values.parentId)),
   );
+  const nameError = fieldErrors.name ?? error;
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -70,13 +82,13 @@ export function DepartmentFormCard({
           value={values.name}
           onChange={(event) => onChange({ name: event.target.value })}
           placeholder="Например, «Финансы»"
-          aria-invalid={error ? true : undefined}
+          aria-invalid={nameError ? true : undefined}
           className={cn(
             "h-11 w-full rounded-control border bg-surface px-3.5 text-[13px] text-ink placeholder:text-faint focus:border-accent focus:outline-none",
-            error ? "border-danger" : "border-line",
+            nameError ? "border-danger" : "border-line",
           )}
         />
-        {error ? <span className="text-micro text-danger">{error}</span> : null}
+        {nameError ? <span className="text-micro text-danger">{nameError}</span> : null}
       </label>
 
       <label className="mt-4 flex flex-col gap-1.5">
@@ -86,15 +98,22 @@ export function DepartmentFormCard({
         <select
           value={values.parentId}
           onChange={(event) => onChange({ parentId: event.target.value })}
-          className="h-11 w-full rounded-control border border-line bg-surface px-3.5 text-[13px] text-ink focus:border-accent focus:outline-none"
+          aria-invalid={fieldErrors.parent_id ? true : undefined}
+          className={cn(
+            "h-11 w-full rounded-control border bg-surface px-3.5 text-[13px] text-ink focus:border-accent focus:outline-none",
+            fieldErrors.parent_id ? "border-danger" : "border-line",
+          )}
         >
           <option value="">Нет — верхний уровень</option>
           {parentOptions.map((item) => (
-            <option key={item.id} value={item.id}>
+            <option key={item.id} value={String(item.id)}>
               {item.name}
             </option>
           ))}
         </select>
+        {fieldErrors.parent_id ? (
+          <span className="text-micro text-danger">{fieldErrors.parent_id}</span>
+        ) : null}
       </label>
 
       <div className="mt-6 border-t border-line pt-4">
@@ -123,7 +142,7 @@ export function DepartmentFormCard({
       </div>
 
       <div className="mt-auto pt-6">
-        <Button type="submit" fullWidth>
+        <Button type="submit" fullWidth disabled={isSubmitting}>
           Сохранить подразделение
         </Button>
       </div>

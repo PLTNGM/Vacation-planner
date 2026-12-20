@@ -2,6 +2,7 @@ import { useMemo } from "react";
 
 import { useControlGroupQuery } from "@/entities/control-group";
 import { useAllControlGroupsQuery } from "@/entities/control-group";
+import { useDepartmentsQuery } from "@/entities/department";
 import { useAllEmployeesQuery } from "@/entities/employee";
 import { useAllVacationRequestsQuery } from "@/entities/vacation-request";
 import { isApiError } from "@/shared/api/errors";
@@ -11,6 +12,7 @@ import { buildReportDataset, type ReportFilters } from "./report";
 /** Загружает сотрудников, группы и заявки года и строит предпросмотр выгрузки. */
 export function useReportData(filters: ReportFilters) {
   const employeesQuery = useAllEmployeesQuery({ status: "all" });
+  const departmentsQuery = useDepartmentsQuery("all");
   const groupsQuery = useAllControlGroupsQuery({ status: "all" });
   const requestsQuery = useAllVacationRequestsQuery({
     date_from: `${filters.year}-01-01`,
@@ -35,14 +37,10 @@ export function useReportData(filters: ReportFilters) {
     [requestsQuery.data?.items],
   );
 
-  const departments = useMemo(() => {
-    const names = new Set<string>();
-    for (const employee of employees) {
-      const department = employee.department?.trim();
-      if (department) names.add(department);
-    }
-    return Array.from(names).sort((left, right) => left.localeCompare(right, "ru"));
-  }, [employees]);
+  const departments = useMemo(
+    () => (departmentsQuery.data ?? []).map((department) => department.name),
+    [departmentsQuery.data],
+  );
 
   const groupMemberIds = useMemo(() => {
     if (filters.controlGroupId == null) return undefined;

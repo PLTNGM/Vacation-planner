@@ -9,6 +9,7 @@ import {
   useAllControlGroupsQuery,
   useSetGroupMemberRolesMutation,
 } from "@/entities/control-group";
+import { useDepartmentsQuery } from "@/entities/department";
 import { useAllEmployeesQuery, useCreateEmployeeMutation } from "@/entities/employee";
 import { useRolesQuery } from "@/entities/role";
 import {
@@ -92,6 +93,7 @@ export function EmployeeCreatePage() {
   const employee = useEmployeeForm();
 
   const employeesQuery = useAllEmployeesQuery({ status: "all" });
+  const departmentsQuery = useDepartmentsQuery("active");
   const groupsQuery = useAllControlGroupsQuery({ status: "active" });
   const rolesQuery = useRolesQuery();
 
@@ -123,16 +125,10 @@ export function EmployeeCreatePage() {
     setPipelineProgress(next);
   }, []);
 
-  const departments = useMemo(() => {
-    const unique = new Set<string>();
-    for (const item of employeesQuery.data?.items ?? []) {
-      const value = item.department?.trim();
-      if (value) {
-        unique.add(value);
-      }
-    }
-    return Array.from(unique).sort((a, b) => a.localeCompare(b, "ru"));
-  }, [employeesQuery.data?.items]);
+  const departments = useMemo(
+    () => (departmentsQuery.data ?? []).map((item) => item.name),
+    [departmentsQuery.data],
+  );
 
   const positions = useMemo(() => {
     const unique = new Set<string>();

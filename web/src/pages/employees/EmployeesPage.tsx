@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { useAuth } from "@/app/providers/useAuth";
 import { useToast } from "@/app/providers/useToast";
 import { useAllAccountsQuery } from "@/entities/account";
+import { useDepartmentsQuery } from "@/entities/department";
 import {
   useAllEmployeesQuery,
   useArchiveEmployeeMutation,
@@ -72,6 +73,7 @@ export function EmployeesPage() {
     q: normalizedQuery || undefined,
   });
   const allEmployeesQuery = useAllEmployeesQuery({ status: "all" });
+  const departmentsQuery = useDepartmentsQuery("active");
 
   const accountsQuery = useAllAccountsQuery({}, { enabled: isAdmin });
   const updateEmployeeMutation = useUpdateEmployeeMutation();
@@ -93,16 +95,10 @@ export function EmployeesPage() {
     [allEmployees],
   );
 
-  const uniqueDepartments = useMemo(() => {
-    const set = new Set<string>();
-    for (const employee of allEmployees) {
-      const value = employee.department?.trim();
-      if (value) {
-        set.add(value);
-      }
-    }
-    return Array.from(set).sort((a, b) => a.localeCompare(b, "ru"));
-  }, [allEmployees]);
+  const uniqueDepartments = useMemo(
+    () => (departmentsQuery.data ?? []).map((item) => item.name),
+    [departmentsQuery.data],
+  );
 
   const uniquePositions = useMemo(() => {
     const set = new Set<string>();

@@ -1,34 +1,5 @@
 export type DictionaryStatus = "active" | "archived";
 
-export type DepartmentRecord = {
-  id: string;
-  name: string;
-  parentId: string | null;
-  employees: number;
-  status: DictionaryStatus;
-};
-
-export const defaultDepartmentRecords: DepartmentRecord[] = [
-  { id: "d-finance", name: "Финансы", parentId: null, employees: 48, status: "active" },
-  { id: "d-it", name: "ИТ", parentId: null, employees: 86, status: "active" },
-  {
-    id: "d-reporting",
-    name: "Отчётность",
-    parentId: "d-finance",
-    employees: 32,
-    status: "active",
-  },
-  { id: "d-hr", name: "HR", parentId: null, employees: 14, status: "active" },
-  { id: "d-support", name: "Поддержка", parentId: "d-it", employees: 34, status: "active" },
-  {
-    id: "d-old-analytics",
-    name: "Аналитика (архив)",
-    parentId: null,
-    employees: 0,
-    status: "archived",
-  },
-];
-
 export type PositionRecord = {
   id: string;
   name: string;
