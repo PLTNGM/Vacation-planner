@@ -71,43 +71,49 @@ export function EmployeesPage() {
     status: statusFilter,
     q: normalizedQuery || undefined,
   });
+  const allEmployeesQuery = useAllEmployeesQuery({ status: "all" });
 
   const accountsQuery = useAllAccountsQuery({}, { enabled: isAdmin });
   const updateEmployeeMutation = useUpdateEmployeeMutation();
   const archiveEmployeeMutation = useArchiveEmployeeMutation();
 
   const employees = useMemo(() => employeesQuery.data?.items ?? [], [employeesQuery.data?.items]);
-  const totalEmployees = employeesQuery.data?.total ?? employees.length;
+  const allEmployees = useMemo(
+    () => allEmployeesQuery.data?.items ?? employees,
+    [allEmployeesQuery.data?.items, employees],
+  );
+  const totalEmployees =
+    allEmployeesQuery.data?.total ?? employeesQuery.data?.total ?? employees.length;
   const activeCount = useMemo(
-    () => employees.filter((employee) => employee.is_active).length,
-    [employees],
+    () => allEmployees.filter((employee) => employee.is_active).length,
+    [allEmployees],
   );
   const archivedCount = useMemo(
-    () => employees.filter((employee) => !employee.is_active).length,
-    [employees],
+    () => allEmployees.filter((employee) => !employee.is_active).length,
+    [allEmployees],
   );
 
   const uniqueDepartments = useMemo(() => {
     const set = new Set<string>();
-    for (const employee of employees) {
+    for (const employee of allEmployees) {
       const value = employee.department?.trim();
       if (value) {
         set.add(value);
       }
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b, "ru"));
-  }, [employees]);
+  }, [allEmployees]);
 
   const uniquePositions = useMemo(() => {
     const set = new Set<string>();
-    for (const employee of employees) {
+    for (const employee of allEmployees) {
       const value = employee.position?.trim();
       if (value) {
         set.add(value);
       }
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b, "ru"));
-  }, [employees]);
+  }, [allEmployees]);
 
   const accountByEmployeeId = useMemo(() => {
     const map = new Map<number, AccountResponse>();
@@ -173,6 +179,8 @@ export function EmployeesPage() {
     ? employeesQuery.error.message
     : undefined;
   const employeesWord = pluralize(totalEmployees, ["сотрудник", "сотрудника", "сотрудников"]);
+  const employeesFromWord =
+    totalEmployees % 10 === 1 && totalEmployees % 100 !== 11 ? "сотрудника" : "сотрудников";
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
@@ -207,7 +215,7 @@ export function EmployeesPage() {
           isAdmin ? "xl:grid-cols-4" : "xl:grid-cols-3",
         )}
       >
-        <StatTile label="Всего сотрудников" value={totalEmployees} hint="по выбранным фильтрам" />
+        <StatTile label="Всего сотрудников" value={totalEmployees} hint="в организации" />
         <StatTile label="Работают" value={activeCount} hint="активных сотрудников" />
         {isAdmin ? (
           <StatTile
@@ -249,7 +257,7 @@ export function EmployeesPage() {
         footer={
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span>
-              Показано {employees.length} из {totalEmployees} сотрудников
+              Показано {employees.length} из {totalEmployees} {employeesFromWord}
             </span>
             <span className="text-faint">
               Сотрудник может входить в несколько контрольных групп
