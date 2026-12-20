@@ -54,8 +54,8 @@
 | `id` | `INTEGER` | `PRIMARY KEY GENERATED ALWAYS AS IDENTITY` | Суррогатный первичный ключ |
 | `year` | `SMALLINT` | `NOT NULL`, `CHECK (year BETWEEN 1900 AND 2100)` | Уникальный год планирования |
 | `status` | `VARCHAR(20)` | `NOT NULL`, `DEFAULT 'draft'`, `CHECK (status IN ('draft', 'active', 'done'))` | Текущий статус кампании |
-| `intake_start_date` | `DATE` | `NOT NULL` | Дата начала приёма пожеланий |
-| `intake_end_date` | `DATE` | `NOT NULL` | Дата окончания приёма пожеланий |
+| `intake_start_date` | `DATE` | `NOT NULL` | Дата начала приёма заявок на отпуск |
+| `intake_end_date` | `DATE` | `NOT NULL` | Дата окончания приёма заявок на отпуск |
 | `approval_start_date` | `DATE` | `NOT NULL` | Дата начала согласования |
 | `approval_end_date` | `DATE` | `NOT NULL` | Дата окончания согласования |
 | `min_continuous_days` | `INTEGER` | `NOT NULL`, `DEFAULT 14`, `CHECK (min_continuous_days BETWEEN 1 AND 366)` | Минимальная длительность одной непрерывной части (в списываемых днях) |
@@ -126,7 +126,7 @@
        - `approval_start_date <= approval_end_date`;
        - `approval_start_date >= intake_end_date`;
        - `approval_end_date.year <= year`.
-     - Если передан `responsible_account_id` и он изменился — проверяется, что это активный аккаунт с `system_role == 'admin'` (`422` при нарушении).
+     - Если передан `responsible_account_id` и он изменился — проверяется, что это активная учётная запись с `system_role == 'admin'` (`422` при нарушении).
    - **Запись аудита (`updated`)**:
      - Вычисляется diff между старыми и новыми значениями полей (`year`, `intake_start_date`, `intake_end_date`, `approval_start_date`, `approval_end_date`, `min_continuous_days`, `max_periods`, `responsible_account_id`; даты сериализуются в ISO `YYYY-MM-DD`).
      - Если diff непустой (или передан непустой `comment` в статусе `active`) — добавляется запись `updated` в `planning_campaign_events` с `changes` и `comment`.
@@ -190,7 +190,7 @@
 
 ### 3.4. Сидирование (`backend/src/seed.py`)
 
-Добавляется идемпотентная функция `_seed_campaigns(session, target_year, admin_account)` (вызывается после `_seed_accounts`, в качестве ответственного берётся аккаунт `admin@vacation.local`):
+Добавляется идемпотентная функция `_seed_campaigns(session, target_year, admin_account)` (вызывается после `_seed_accounts`, в качестве ответственного берётся учётная запись `admin@vacation.local`):
 - Кампания `target_year - 1` в статусе `done`:
   - `intake`: `01.10.(target_year - 2) .. 31.10.(target_year - 2)`;
   - `approval`: `01.11.(target_year - 2) .. 15.11.(target_year - 2)`;
@@ -301,7 +301,7 @@ CampaignEventResponse:
   id: int
   event_type: CampaignEventType
   actor_account_id: int | None
-  actor_display_name: str | None               # ФИО связанного сотрудника или email аккаунта
+  actor_display_name: str | None               # ФИО связанного сотрудника или email учётной записи
   comment: str | None
   changes: dict[str, dict[str, Any]]           # {"field": {"old": ..., "new": ...}}
   created_at: datetime
@@ -317,7 +317,7 @@ CampaignResponse:
   min_continuous_days: int
   max_periods: int
   responsible_account_id: int
-  responsible_display_name: str                # ФИО связанного сотрудника или email аккаунта
+  responsible_display_name: str                # ФИО связанного сотрудника или email учётной записи
   active_employees_total: int
   active_groups_total: int
   filled_employees_count: int
@@ -366,13 +366,13 @@ CampaignPreviewResponse:
   warnings: list[CampaignPreviewWarning]
 ```
 
-**Примечание по приватности для `GET /api/v1/campaigns` и `GET /api/v1/campaigns/{id}`:** если в запросе к общему списку/карточке от `employee`/`manager` не нужно раскрывать `email` тех-админа в `responsible_display_name` / `actor_display_name`, для аккаунта без `employee_id` можно отображать `email` только для `admin`, а для `employee`/`manager` — `"Администратор системы"` (единый безопасный вариант без раскрытия служебных email).
+**Примечание по приватности для `GET /api/v1/campaigns` и `GET /api/v1/campaigns/{id}`:** если в запросе к общему списку/карточке от `employee`/`manager` не нужно раскрывать `email` тех-админа в `responsible_display_name` / `actor_display_name`, для учётной записи без `employee_id` можно отображать `email` только для `admin`, а для `employee`/`manager` — `"Администратор системы"` (единый безопасный вариант без раскрытия служебных email).
 
 ---
 
 ## 5. План последующей интеграции в `web/`
 
-Этот раздел служит готовым техническим заданием для отдельного sub-issue по `web/` (без переделки визуального дизайна и вёрстки):
+Этот раздел служит готовым техническим заданием для отдельной подзадачи по `web/` (без переделки визуального дизайна и вёрстки):
 
 1. **API-слой и сущность `web/src/entities/campaign/`**:
    - Добавить эндпоинты в `web/src/shared/api/endpoints.ts`:
@@ -399,7 +399,7 @@ CampaignPreviewResponse:
 3. **Маршруты и страницы раздела `/admin/campaigns*` (`web/src/app/router/routes.tsx`, `web/src/pages/campaigns/*`, `web/src/features/campaigns/*`)**:
    - Маршруты (по [web/structure.md](../../web/structure.md)):
      - `/admin/campaigns` (`CampaignsPage`) — список кампаний, KPI-плитки считаются из переданного списка из API (исправить баг в `CampaignsListCard.tsx`, читавший `defaultCampaigns`), поиск по году, фильтр по статусу, меню `⋮` (`Открыть`, `Предпросмотр`, `Опубликовать` для `draft`, `Завершить` для `active`, `Удалить` с `ConfirmModal` для `draft`).
-     - `/admin/campaigns/new` (`CampaignCreatePage`) — форма создания нового черновика; список администраторов подгружается из `GET /api/v1/accounts?system_role=admin&is_active=true` (по умолчанию текущий пользователь), вместо статического `ADMIN_OPTIONS`.
+     - `/admin/campaigns/new` (`CampaignCreatePage`) — форма создания нового черновика; список администраторов подгружается из `GET /api/v1/accounts?system_role=admin&is_active=true` (по умолчанию текущая учётная запись), вместо статического `ADMIN_OPTIONS`.
      - `/admin/campaigns/:campaignId` (`CampaignEditPage` или переиспользуемая `CampaignCreatePage` с режимами `create | edit`) — просмотр и редактирование существующей кампании:
        - в `draft`: редактирование всех полей, «Сохранить», «Предпросмотр», «Опубликовать», «Удалить черновик» (`ConfirmModal`);
        - в `active`: поле `year` заблокировано (`disabled`), при сохранении изменений открывается модалка подтверждения (с опциональным полем комментария причины, `confirm_active_edit: true`), доступна кнопка «Завершить кампанию» (`ConfirmModal`);

@@ -174,17 +174,36 @@ async def test_create_campaign_validation_and_duplicate_year(
         _campaign_payload(intake_end_date="2026-11-05", approval_start_date="2026-11-01"),
         _campaign_payload(year=2027, approval_end_date="2028-01-01"),
         _campaign_payload(
+            year=2100,
+            intake_start_date="2099-10-01",
+            intake_end_date="2099-10-31",
+            approval_start_date="2099-11-01",
+            approval_end_date="2101-01-01",
+        ),
+    ]
+    for bad in bad_payloads:
+        assert (await client.post("/api/v1/campaigns", json=bad)).status_code == 422
+
+    # Граничные валидные даты (включая year=1900 со стартом приёма заявок в 1899 году) + дубль года -> 409
+    boundary_1900_res = await client.post(
+        "/api/v1/campaigns",
+        json=_campaign_payload(
             year=1900,
             intake_start_date="1899-12-31",
             intake_end_date="1900-01-01",
             approval_start_date="1900-01-01",
             approval_end_date="1900-01-10",
         ),
-    ]
-    for bad in bad_payloads:
-        assert (await client.post("/api/v1/campaigns", json=bad)).status_code == 422
+    )
+    assert boundary_1900_res.status_code == 201
+    assert boundary_1900_res.json()["intake_start_date"] == "1899-12-31"
+    patch_1900_res = await client.patch(
+        f"/api/v1/campaigns/{boundary_1900_res.json()['id']}",
+        json={"intake_start_date": "1899-12-30"},
+    )
+    assert patch_1900_res.status_code == 200
+    assert patch_1900_res.json()["intake_start_date"] == "1899-12-30"
 
-    # Граничные валидные даты + дубль года -> 409
     boundary_res = await client.post(
         "/api/v1/campaigns",
         json=_campaign_payload(

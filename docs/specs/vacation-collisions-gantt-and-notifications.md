@@ -199,6 +199,7 @@ ComplianceRuleCode = Literal[
   "annual_quota_distribution",
   "non_working_days_only",
   "unverified_calendar_years",
+  "max_vacation_periods",       # при наличии кампании за год
 ]
 NotificationStatus = Literal["active", "resolved"]
 
