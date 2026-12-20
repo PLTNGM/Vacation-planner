@@ -98,6 +98,17 @@ export function EmployeesPage() {
     return Array.from(set).sort((a, b) => a.localeCompare(b, "ru"));
   }, [employees]);
 
+  const uniquePositions = useMemo(() => {
+    const set = new Set<string>();
+    for (const employee of employees) {
+      const value = employee.position?.trim();
+      if (value) {
+        set.add(value);
+      }
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, "ru"));
+  }, [employees]);
+
   const accountByEmployeeId = useMemo(() => {
     const map = new Map<number, AccountResponse>();
     for (const account of accountsQuery.data?.items ?? []) {
@@ -419,6 +430,7 @@ export function EmployeesPage() {
           key={editingEmployee.id}
           employee={editingEmployee}
           departments={uniqueDepartments}
+          positions={uniquePositions}
           onClose={closeEditModal}
         />
       ) : null}

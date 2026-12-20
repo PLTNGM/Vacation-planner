@@ -134,6 +134,17 @@ export function EmployeeCreatePage() {
     return Array.from(unique).sort((a, b) => a.localeCompare(b, "ru"));
   }, [employeesQuery.data?.items]);
 
+  const positions = useMemo(() => {
+    const unique = new Set<string>();
+    for (const item of employeesQuery.data?.items ?? []) {
+      const value = item.position?.trim();
+      if (value) {
+        unique.add(value);
+      }
+    }
+    return Array.from(unique).sort((a, b) => a.localeCompare(b, "ru"));
+  }, [employeesQuery.data?.items]);
+
   const groupOptions = useMemo<SelectOption[]>(
     () =>
       (groupsQuery.data?.items ?? []).map((group) => ({
@@ -470,6 +481,7 @@ export function EmployeeCreatePage() {
           groups={groupOptions}
           roles={roleOptions}
           departments={departments}
+          positions={positions}
           profileDisabled={profileDisabled}
           pastDaysDisabled={pastDaysDisabled}
           membershipsDisabled={membershipsDisabled}

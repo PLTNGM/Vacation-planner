@@ -365,6 +365,14 @@ describe("EmployeesPage", () => {
     const emailInput = within(dialog).getByLabelText(/Рабочий e-mail/i);
     const tabInput = within(dialog).getByLabelText(/Табельный номер/i);
 
+    const positionInput = within(dialog).getByLabelText(/Должность/i);
+    const positionList = document.getElementById(positionInput.getAttribute("list") ?? "");
+    expect(
+      Array.from(positionList?.querySelectorAll("option") ?? []).map((o) =>
+        o.getAttribute("value"),
+      ),
+    ).toEqual(["Ведущий разработчик", "Системный аналитик"]);
+
     // 409 Conflict
     await userEvent.clear(emailInput);
     await userEvent.type(emailInput, "petrova@company.ru");
