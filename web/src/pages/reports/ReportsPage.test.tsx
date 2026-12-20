@@ -137,7 +137,7 @@ function renderReports(initialEntry = "/admin/reports") {
   return render(
     <MemoryRouter initialEntries={[initialEntry]}>
       <AuthContext.Provider
-        value={{ user: makeManager(), isLoading: false, signIn: vi.fn(), signOut: vi.fn() }}
+        value={{ user: makeManager(), isLoading: false, signIn: vi.fn(), registerByInvite: vi.fn(), signOut: vi.fn() }}
       >
         <QueryClientProvider client={client}>
           <YearProvider defaultYear={2026} enabled={false}>

@@ -25,6 +25,7 @@ function renderSidebar(systemRole: SystemRole | null) {
           user,
           isLoading: false,
           signIn: vi.fn(),
+          registerByInvite: vi.fn(),
           signOut: vi.fn(),
         }}
       >

@@ -43,6 +43,7 @@ function renderGroupPage(groupId = "1", user: AuthUser = makeUser()) {
           user,
           isLoading: false,
           signIn: vi.fn(),
+          registerByInvite: vi.fn(),
           signOut: vi.fn(),
         }}
       >

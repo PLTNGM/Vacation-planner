@@ -35,6 +35,7 @@ function renderWithYearProvider(user: AuthUser | null) {
         user,
         isLoading: false,
         signIn: vi.fn(),
+        registerByInvite: vi.fn(),
         signOut: vi.fn(),
       }}
     >

@@ -15,6 +15,7 @@ import { GroupsPage } from "@/pages/groups/GroupsPage";
 import { LoginPage } from "@/pages/login/LoginPage";
 import { NotFoundPage } from "@/pages/not-found/NotFoundPage";
 import { PlaceholderPage } from "@/pages/placeholder/PlaceholderPage";
+import { RegisterPage } from "@/pages/register/RegisterPage";
 import { ExportPreviewPage } from "@/pages/reports/ExportPreviewPage";
 import { ReportsPage } from "@/pages/reports/ReportsPage";
 import { AppShell } from "@/widgets/app-shell";
@@ -27,6 +28,7 @@ import { RoleHomeRedirect } from "./guards/RoleHomeRedirect";
 export const routes: RouteObject[] = [
   { path: "/", element: <RoleHomeRedirect /> },
   { path: "/login", element: <LoginPage /> },
+  { path: "/register", element: <RegisterPage /> },
   {
     path: "/admin",
     element: (

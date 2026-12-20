@@ -55,6 +55,11 @@ export type AuthLoginRequest = {
   password: string;
 };
 
+export type AuthRegisterRequest = {
+  invite_token: string;
+  password: string;
+};
+
 export type AuthRefreshRequest = {
   refresh_token: string;
 };

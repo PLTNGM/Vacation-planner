@@ -108,6 +108,7 @@ function renderCalendarPage(user: AuthUser = makeAdminUser()) {
         user,
         isLoading: false,
         signIn: vi.fn(),
+        registerByInvite: vi.fn(),
         signOut: vi.fn(),
       }}
     >

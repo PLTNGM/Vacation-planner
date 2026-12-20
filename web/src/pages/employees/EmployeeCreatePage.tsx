@@ -1,6 +1,6 @@
 import { Check, Copy } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { useSelectedYear } from "@/app/providers/useSelectedYear";
 import { useToast } from "@/app/providers/useToast";
@@ -587,6 +587,12 @@ export function EmployeeCreatePage() {
                 {inviteModal.invite_token}
               </code>
             </div>
+            <Link
+              to={`/register?token=${encodeURIComponent(inviteModal.invite_token)}`}
+              className="text-caption font-semibold text-ink hover:underline"
+            >
+              Открыть страницу регистрации
+            </Link>
           </div>
         ) : null}
       </Modal>

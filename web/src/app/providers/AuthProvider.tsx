@@ -14,6 +14,7 @@ import type {
   AccountResponse,
   AuthLoginRequest,
   AuthLogoutRequest,
+  AuthRegisterRequest,
   AuthTokenResponse,
 } from "@/shared/api/types";
 
@@ -102,6 +103,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [queryClient],
   );
 
+  const registerByInvite = useCallback(
+    async (inviteToken: string, password: string, rememberMe: boolean) => {
+      const response = await api.post<AuthTokenResponse>(endpoints.auth.register, {
+        invite_token: inviteToken,
+        password,
+      } satisfies AuthRegisterRequest);
+
+      queryClient?.clear();
+      setAuthTokens({
+        accessToken: response.access_token,
+        refreshToken: response.refresh_token,
+        rememberMe,
+      });
+
+      const nextUser = mapAccountToAuthUser(response.account);
+      setUser(nextUser);
+      setIsLoading(false);
+      return nextUser;
+    },
+    [queryClient],
+  );
+
   const signOut = useCallback(async () => {
     const refreshToken = getRefreshToken();
     clearAuthTokens();
@@ -120,8 +143,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [queryClient]);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ user, isLoading, signIn, signOut }),
-    [user, isLoading, signIn, signOut],
+    () => ({ user, isLoading, signIn, registerByInvite, signOut }),
+    [user, isLoading, signIn, registerByInvite, signOut],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
