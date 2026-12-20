@@ -23,8 +23,8 @@ from src.models.vacation_request import VacationRequest, VacationRequestStatus
 from src.services.security import hash_password
 
 TRUNCATE_ALL_SQL = (
-    "TRUNCATE TABLE refresh_tokens, account_invites, collision_notifications, "
-    "vacation_balance_entries, vacation_requests, group_role_assignments, "
+    "TRUNCATE TABLE planning_campaign_events, planning_campaigns, refresh_tokens, account_invites, "
+    "collision_notifications, vacation_balance_entries, vacation_requests, group_role_assignments, "
     "accounts, control_groups, employees, roles, "
     "calendar_days, holidays, calendar_years RESTART IDENTITY CASCADE"
 )
