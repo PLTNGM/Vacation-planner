@@ -188,9 +188,63 @@ async function request<T>(method: string, path: string, options: RequestOptions 
   return (await response.json()) as T;
 }
 
+/** Бинарный ответ (например, .xlsx): тело + имя файла из Content-Disposition. */
+export type DownloadedFile = {
+  blob: Blob;
+  fileName: string | null;
+};
+
+async function requestFile(
+  method: string,
+  path: string,
+  options: RequestOptions = {},
+): Promise<DownloadedFile> {
+  const isPublic = isPublicAuthPath(path);
+  const usedAccessToken = isPublic ? null : getAccessToken();
+
+  let response = await performFetch(method, path, options, !isPublic);
+
+  if (response.status === 401 && !isPublic) {
+    const refreshToken = getRefreshToken();
+    if (!refreshToken) {
+      clearAuthTokens();
+      notifyUnauthorized();
+      throw await toApiError(response);
+    }
+
+    const currentAccessToken = getAccessToken();
+    if (currentAccessToken && currentAccessToken !== usedAccessToken) {
+      response = await performFetch(method, path, options, true);
+    } else {
+      await refreshAuthSession();
+      response = await performFetch(method, path, options, true);
+    }
+  }
+
+  if (!response.ok) {
+    throw await toApiError(response);
+  }
+
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const utfMatch = /filename\*=UTF-8''([^;]+)/i.exec(disposition);
+  const plainMatch = /filename="?([^";]+)"?/i.exec(disposition);
+  const rawName = utfMatch?.[1] ?? plainMatch?.[1] ?? null;
+  let fileName: string | null = null;
+  if (rawName) {
+    try {
+      fileName = decodeURIComponent(rawName.trim());
+    } catch {
+      fileName = rawName.trim();
+    }
+  }
+
+  return { blob: await response.blob(), fileName };
+}
+
 /** Тонкая обёртка над fetch. Компоненты и хуки ходят только через неё. */
 export const api = {
   get: <T>(path: string, options?: RequestOptions) => request<T>("GET", path, options),
+  getBlob: (path: string, options?: RequestOptions) => requestFile("GET", path, options),
   post: <T>(path: string, body?: unknown, options?: RequestOptions) =>
     request<T>("POST", path, { ...options, body }),
   patch: <T>(path: string, body?: unknown, options?: RequestOptions) =>

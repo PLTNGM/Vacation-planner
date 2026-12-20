@@ -42,6 +42,7 @@ function renderPreviewPage(initialEntry: string) {
           user: makeAdminUser(),
           isLoading: false,
           signIn: vi.fn(),
+          registerByInvite: vi.fn(),
           signOut: vi.fn(),
         }}
       >

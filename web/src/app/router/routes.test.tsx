@@ -49,6 +49,7 @@ function renderRoutes(initialEntry: string, user: AuthUser | null, isLoading = f
           user,
           isLoading,
           signIn: vi.fn(),
+          registerByInvite: vi.fn(),
           signOut: vi.fn(),
         }}
       >
@@ -272,7 +273,7 @@ describe("RBAC-маршрутизация и домашние редиректы
     render(
       <MemoryRouter initialEntries={["/forbidden"]}>
         <AuthContext.Provider
-          value={{ user: null, isLoading: false, signIn: vi.fn(), signOut: vi.fn() }}
+          value={{ user: null, isLoading: false, signIn: vi.fn(), registerByInvite: vi.fn(), signOut: vi.fn() }}
         >
           <LocationProbe />
           <Routes>

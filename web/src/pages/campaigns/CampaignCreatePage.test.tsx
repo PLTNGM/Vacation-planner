@@ -43,6 +43,7 @@ function renderCampaignCreatePage(initialEntry: string, user: AuthUser = makeAdm
           user,
           isLoading: false,
           signIn: vi.fn(),
+          registerByInvite: vi.fn(),
           signOut: vi.fn(),
         }}
       >

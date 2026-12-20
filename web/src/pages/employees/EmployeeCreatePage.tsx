@@ -1,6 +1,6 @@
 import { Check, Copy } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { useSelectedYear } from "@/app/providers/useSelectedYear";
 import { useToast } from "@/app/providers/useToast";
@@ -127,6 +127,17 @@ export function EmployeeCreatePage() {
     const unique = new Set<string>();
     for (const item of employeesQuery.data?.items ?? []) {
       const value = item.department?.trim();
+      if (value) {
+        unique.add(value);
+      }
+    }
+    return Array.from(unique).sort((a, b) => a.localeCompare(b, "ru"));
+  }, [employeesQuery.data?.items]);
+
+  const positions = useMemo(() => {
+    const unique = new Set<string>();
+    for (const item of employeesQuery.data?.items ?? []) {
+      const value = item.position?.trim();
       if (value) {
         unique.add(value);
       }
@@ -470,6 +481,7 @@ export function EmployeeCreatePage() {
           groups={groupOptions}
           roles={roleOptions}
           departments={departments}
+          positions={positions}
           profileDisabled={profileDisabled}
           pastDaysDisabled={pastDaysDisabled}
           membershipsDisabled={membershipsDisabled}
@@ -575,6 +587,12 @@ export function EmployeeCreatePage() {
                 {inviteModal.invite_token}
               </code>
             </div>
+            <Link
+              to={`/register?token=${encodeURIComponent(inviteModal.invite_token)}`}
+              className="text-caption font-semibold text-ink hover:underline"
+            >
+              Открыть страницу регистрации
+            </Link>
           </div>
         ) : null}
       </Modal>

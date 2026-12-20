@@ -14,6 +14,11 @@ export type AuthContextValue = {
   user: AuthUser | null;
   isLoading: boolean;
   signIn: (email: string, password: string, rememberMe: boolean) => Promise<AuthUser>;
+  registerByInvite: (
+    inviteToken: string,
+    password: string,
+    rememberMe: boolean,
+  ) => Promise<AuthUser>;
   signOut: () => Promise<void>;
 };
 

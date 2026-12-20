@@ -69,7 +69,7 @@ export function CampaignsSideCard({
         </button>
       </div>
 
-      <div className="mt-2 flex flex-col gap-[clamp(5px,0.8vh,8px)]">
+      <div className="mt-4 flex flex-col gap-[clamp(5px,0.8vh,8px)]">
         {sortedCampaigns.length > 0 ? (
           sortedCampaigns.map((campaign) => {
             const isSelected = campaign.year === selectedYear;
@@ -167,7 +167,7 @@ export function CampaignsSideCard({
       <button
         type="button"
         onClick={onRemind}
-        className="mt-[clamp(8px,1.1vh,12px)] flex h-[clamp(38px,4.4vh,44px)] w-full items-center justify-center gap-2 rounded-button bg-ink text-[12px] leading-[15px] font-bold text-onDark transition-colors hover:bg-dark-pill"
+        className="mt-[clamp(8px,1.1vh,12px)] flex h-[clamp(34px,4vh,40px)] w-full items-center justify-center gap-2 rounded-button bg-ink text-[12px] leading-[15px] font-bold text-onDark transition-colors hover:bg-dark-pill"
       >
         <Bell aria-hidden size={15} strokeWidth={1.7} />
         Напомнить {summary.withoutActiveRequestsCount} сотрудникам

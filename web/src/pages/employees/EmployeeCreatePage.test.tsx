@@ -43,6 +43,7 @@ function renderEmployeeCreatePage(user: AuthUser = makeUser()) {
           user,
           isLoading: false,
           signIn: vi.fn(),
+          registerByInvite: vi.fn(),
           signOut: vi.fn(),
         }}
       >
@@ -315,13 +316,25 @@ describe("EmployeeCreatePage", () => {
     expect(screen.queryByLabelText(/Руководитель/i)).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Дата приёма/i)).not.toBeInTheDocument();
 
-    // Проверка подсказок подразделений в datalist (дедуплицированных)
+    // Проверка подсказок подразделений и должностей в datalist (дедуплицированных)
     await waitFor(() => {
-      const options = document.querySelectorAll("datalist option");
-      expect(Array.from(options).map((o) => o.getAttribute("value"))).toEqual([
-        "Аналитика",
-        "Разработка",
-      ]);
+      const departmentInput = screen.getByLabelText(/Подразделение/i);
+      const departmentList = document.getElementById(
+        departmentInput.getAttribute("list") ?? "",
+      );
+      expect(
+        Array.from(departmentList?.querySelectorAll("option") ?? []).map((o) =>
+          o.getAttribute("value"),
+        ),
+      ).toEqual(["Аналитика", "Разработка"]);
+
+      const positionInput = screen.getByLabelText(/Должность/i);
+      const positionList = document.getElementById(positionInput.getAttribute("list") ?? "");
+      expect(
+        Array.from(positionList?.querySelectorAll("option") ?? []).map((o) =>
+          o.getAttribute("value"),
+        ),
+      ).toEqual(["Аналитик", "Инженер", "Тимлид"]);
     });
 
     // Попытка пустой отправки -> ошибки обязательных полей last_name, first_name, email

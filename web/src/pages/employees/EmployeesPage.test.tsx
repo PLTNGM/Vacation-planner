@@ -43,6 +43,7 @@ function renderEmployeesPage(user: AuthUser = makeUser()) {
           user,
           isLoading: false,
           signIn: vi.fn(),
+          registerByInvite: vi.fn(),
           signOut: vi.fn(),
         }}
       >
@@ -204,18 +205,22 @@ describe("EmployeesPage", () => {
       expect(screen.queryByText("Иванов Алексей Сергеевич")).not.toBeInTheDocument();
     });
     expect(screen.getByText("Сидоров Дмитрий Игоревич")).toBeInTheDocument();
+    // Футер показывает число отфильтрованных записей из общего количества сотрудников
+    expect(screen.getByText("Показано 1 из 3 сотрудников")).toBeInTheDocument();
 
     // Возврат к all и поиск по q
     await userEvent.selectOptions(statusSelect, "all");
     await waitFor(() => {
       expect(screen.getByText("Иванов Алексей Сергеевич")).toBeInTheDocument();
     });
+    expect(screen.getByText("Показано 3 из 3 сотрудников")).toBeInTheDocument();
 
     await userEvent.type(screen.getByPlaceholderText(/Поиск/i), "Петрова");
     await waitFor(() => {
       expect(screen.getByText("Петрова Мария")).toBeInTheDocument();
       expect(screen.queryByText("Иванов Алексей Сергеевич")).not.toBeInTheDocument();
     });
+    expect(screen.getByText("Показано 1 из 3 сотрудников")).toBeInTheDocument();
   });
 
   it("в режиме manager не запрашивает /api/v1/accounts и скрывает колонку, плитку и мутации", async () => {
@@ -364,6 +369,14 @@ describe("EmployeesPage", () => {
     const dialog = screen.getByRole("dialog");
     const emailInput = within(dialog).getByLabelText(/Рабочий e-mail/i);
     const tabInput = within(dialog).getByLabelText(/Табельный номер/i);
+
+    const positionInput = within(dialog).getByLabelText(/Должность/i);
+    const positionList = document.getElementById(positionInput.getAttribute("list") ?? "");
+    expect(
+      Array.from(positionList?.querySelectorAll("option") ?? []).map((o) =>
+        o.getAttribute("value"),
+      ),
+    ).toEqual(["Ведущий разработчик", "Системный аналитик"]);
 
     // 409 Conflict
     await userEvent.clear(emailInput);

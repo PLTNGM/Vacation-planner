@@ -34,6 +34,9 @@ export function renderWithProviders(
     signIn: async () => {
       throw new Error("signIn mock is not configured");
     },
+    registerByInvite: async () => {
+      throw new Error("registerByInvite mock is not configured");
+    },
     signOut: async () => {},
     ...authOverrides,
   };

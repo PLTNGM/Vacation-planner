@@ -240,13 +240,16 @@ export function MonitoringCard({
         <span>Статус</span>
       </div>
 
-      <div className="scrollbar-subtle mt-0.5 min-h-0 flex-1 overflow-y-auto">
+      <div className="mt-0.5 min-h-0 flex-1 overflow-hidden">
         {isLoading ? (
-          <div aria-label="Загрузка мониторинга сотрудников">
-            {Array.from({ length: 5 }).map((_, index) => (
+          <div
+            aria-label="Загрузка мониторинга сотрудников"
+            className="flex h-full flex-col"
+          >
+            {Array.from({ length: 10 }).map((_, index) => (
               <div
                 key={index}
-                className={`${GRID} h-[clamp(46px,5.55vh,60px)] border-b border-line-soft`}
+                className={`${GRID} max-h-[clamp(46px,5.55vh,60px)] min-h-0 flex-1 border-b border-line-soft`}
               >
                 <Skeleton className="h-4 w-44" />
                 <Skeleton className="h-4 w-24" />
@@ -267,7 +270,7 @@ export function MonitoringCard({
             }
           />
         ) : (
-          <ul>
+          <ul className="flex h-full flex-col">
             {pageRows.map((row) => {
                 const { employee } = row;
                 const normDays = employee.annual_vacation_days;
@@ -282,7 +285,7 @@ export function MonitoringCard({
                 return (
                   <li
                     key={employee.id}
-                    className={`${GRID} h-[clamp(46px,5.55vh,60px)] border-b border-line-soft`}
+                    className={`${GRID} max-h-[clamp(46px,5.55vh,60px)] min-h-0 flex-1 border-b border-line-soft`}
                   >
                     <span className="flex min-w-0 items-center gap-3">
                       <span

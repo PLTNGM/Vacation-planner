@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -39,6 +39,7 @@ function renderSidebar(systemRole: SystemRole | null) {
             user,
             isLoading: false,
             signIn: vi.fn(),
+            registerByInvite: vi.fn(),
             signOut: vi.fn(),
           }}
         >
@@ -81,6 +82,13 @@ describe("AdminSidebar", () => {
     expect(screen.getByRole("link", { name: "Отчёты" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Пользователи и доступы" })).toBeInTheDocument();
     expect(screen.getByText(/Текущая кампания/i)).toBeInTheDocument();
+
+    // «Справочники» идут сразу после «Обзора»
+    const nav = screen.getByRole("navigation", { name: "Разделы" });
+    const links = within(nav)
+      .getAllByRole("link")
+      .map((link) => link.textContent?.trim());
+    expect(links.slice(0, 3)).toEqual(["Обзор", "Справочники", "Кампании"]);
   });
 
   it("показывает руководителю только доступные разделы", () => {

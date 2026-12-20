@@ -42,6 +42,7 @@ function renderCampaignsPage() {
           user: makeAdminUser(),
           isLoading: false,
           signIn: vi.fn(),
+          registerByInvite: vi.fn(),
           signOut: vi.fn(),
         }}
       >

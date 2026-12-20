@@ -46,13 +46,20 @@ function toEditFormState(employee: EmployeeResponse): EditFormState {
 export type EmployeeEditModalProps = {
   employee: EmployeeResponse;
   departments: string[];
+  positions: string[];
   onClose: () => void;
 };
 
 /** Модалка редактирования основных данных и годовой нормы отпуска сотрудника (`PATCH /employees/{id}`). */
-export function EmployeeEditModal({ employee, departments, onClose }: EmployeeEditModalProps) {
+export function EmployeeEditModal({
+  employee,
+  departments,
+  positions,
+  onClose,
+}: EmployeeEditModalProps) {
   const { notify } = useToast();
   const departmentsListId = useId();
+  const positionsListId = useId();
   const updateEmployeeMutation = useUpdateEmployeeMutation();
 
   const [values, setValues] = useState<EditFormState>(() => toEditFormState(employee));
@@ -223,6 +230,7 @@ export function EmployeeEditModal({ employee, departments, onClose }: EmployeeEd
           />
           <Input
             label="Должность"
+            list={positionsListId}
             value={values.position}
             error={fieldErrors.position}
             onChange={(event) => updateField("position", event.target.value)}
@@ -232,6 +240,12 @@ export function EmployeeEditModal({ employee, departments, onClose }: EmployeeEd
         <datalist id={departmentsListId}>
           {departments.map((department) => (
             <option key={department} value={department} />
+          ))}
+        </datalist>
+
+        <datalist id={positionsListId}>
+          {positions.map((position) => (
+            <option key={position} value={position} />
           ))}
         </datalist>
 

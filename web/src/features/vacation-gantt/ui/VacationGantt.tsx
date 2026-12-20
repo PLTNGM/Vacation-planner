@@ -716,7 +716,7 @@ export function VacationGantt({ year }: { year: number }) {
           <span aria-hidden className="h-2.5 w-6 rounded-[3px] bg-[#6B768F]" />
           Согласовано
         </span>
-        <span className="flex items-center gap-1.5">
+        <span className="mr-6 flex items-center gap-1.5">
           <span
             aria-hidden
             className="h-2.5 w-6 rounded-[3px] border border-dashed border-ink/60 bg-[#6B768F]/40"

@@ -17,6 +17,7 @@ type EmployeeFormProps = {
   groups: SelectOption[];
   roles: SelectOption[];
   departments: string[];
+  positions: string[];
   disabled?: boolean;
   profileDisabled?: boolean;
   pastDaysDisabled?: boolean;
@@ -37,6 +38,7 @@ export function EmployeeForm({
   groups,
   roles,
   departments,
+  positions,
   disabled = false,
   profileDisabled = disabled,
   pastDaysDisabled = disabled,
@@ -44,6 +46,7 @@ export function EmployeeForm({
   onSubmit,
 }: EmployeeFormProps) {
   const departmentsListId = useId();
+  const positionsListId = useId();
   const {
     register,
     setValue,
@@ -120,6 +123,7 @@ export function EmployeeForm({
               <Input
                 label="Должность"
                 labelClassName={LABEL}
+                list={positionsListId}
                 placeholder="Например, ведущий аналитик"
                 disabled={profileDisabled}
                 error={errors.position?.message}
@@ -143,6 +147,12 @@ export function EmployeeForm({
             <datalist id={departmentsListId}>
               {departments.map((department) => (
                 <option key={department} value={department} />
+              ))}
+            </datalist>
+
+            <datalist id={positionsListId}>
+              {positions.map((position) => (
+                <option key={position} value={position} />
               ))}
             </datalist>
           </div>

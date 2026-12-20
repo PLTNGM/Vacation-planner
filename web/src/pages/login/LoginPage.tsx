@@ -2,7 +2,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Check, KeyRound, Lock, Mail } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
-import { Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { z } from "zod";
 
 import { useAuth } from "@/app/providers/useAuth";
@@ -237,7 +237,13 @@ export function LoginPage() {
               </div>
             ) : null}
 
-            <p className="mt-6 text-center text-micro text-faint">
+            <p className="mt-6 text-center text-micro text-muted">
+              Получили приглашение?{" "}
+              <Link to="/register" className="font-semibold text-ink hover:underline">
+                Зарегистрироваться
+              </Link>
+            </p>
+            <p className="mt-2 text-center text-micro text-faint">
               Доступ выдаёт администратор. Если пароль утерян — обратитесь в поддержку.
             </p>
             <p className="mt-2 text-center text-micro text-faint">

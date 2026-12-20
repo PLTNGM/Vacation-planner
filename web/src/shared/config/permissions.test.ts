@@ -34,10 +34,10 @@ describe("RBAC permissions & navigation matrix", () => {
       .filter((item) => hasRole("manager", item.role))
       .map((item) => item.to);
     expect(managerPaths).toEqual([
+      "/admin/dictionaries",
       "/admin/employees",
       "/admin/groups",
       "/admin/calendar",
-      "/admin/dictionaries",
       "/admin/reports",
     ]);
 
@@ -46,11 +46,11 @@ describe("RBAC permissions & navigation matrix", () => {
       .map((item) => item.to);
     expect(adminPaths).toEqual([
       "/admin",
+      "/admin/dictionaries",
       "/admin/campaigns",
       "/admin/employees",
       "/admin/groups",
       "/admin/calendar",
-      "/admin/dictionaries",
       "/admin/reports",
       "/admin/access",
     ]);
