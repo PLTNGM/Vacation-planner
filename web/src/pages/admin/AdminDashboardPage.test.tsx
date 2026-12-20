@@ -257,6 +257,73 @@ const requests2027 = [
   },
 ];
 
+const requests2025 = [
+  {
+    id: 301,
+    employee_id: 1,
+    employee_full_name: "Кузнецова Анна Ивановна",
+    start_date: "2025-07-01",
+    end_date: "2025-07-14",
+    status: "approved",
+    calendar_days: 14,
+    vacation_days: 14,
+    excluded_holidays: 0,
+    unverified_years: [],
+    comment: null,
+    reviewer_id: 99,
+    reviewer_full_name: "Админ",
+    reviewed_at: "2025-02-01T10:00:00Z",
+    decision_comment: null,
+    created_at: "2025-01-15T10:00:00Z",
+    updated_at: "2025-02-01T10:00:00Z",
+  },
+];
+
+const sampleCampaigns = [
+  {
+    id: 12,
+    year: 2026,
+    status: "active" as const,
+    intake_start_date: "2025-10-05",
+    intake_end_date: "2025-10-25",
+    approval_start_date: "2025-11-01",
+    approval_end_date: "2025-11-20",
+    min_continuous_days: 14,
+    max_periods: 3,
+    responsible_account_id: 1,
+    responsible_display_name: "Админ",
+    active_employees_total: 4,
+    active_groups_total: 2,
+    filled_employees_count: 2,
+    progress_percent: 42.6,
+    published_at: "2025-09-20T10:00:00Z",
+    completed_at: null,
+    created_at: "2025-09-01T10:00:00Z",
+    updated_at: "2025-09-20T10:00:00Z",
+  },
+  {
+    id: 11,
+    year: 2025,
+    status: "done" as const,
+    intake_start_date: "2024-10-01",
+    intake_end_date: "2024-10-20",
+    approval_start_date: "2024-11-02",
+    approval_end_date: "2024-11-18",
+    min_continuous_days: 14,
+    max_periods: 3,
+    responsible_account_id: 1,
+    responsible_display_name: "Админ",
+    active_employees_total: 4,
+    active_groups_total: 2,
+    filled_employees_count: 4,
+    progress_percent: 100,
+    published_at: "2024-09-20T10:00:00Z",
+    completed_at: "2024-11-25T10:00:00Z",
+    created_at: "2024-09-01T10:00:00Z",
+    updated_at: "2024-11-25T10:00:00Z",
+  },
+];
+
 describe("AdminDashboardPage", () => {
   const fetchMock = vi.fn<typeof fetch>();
 
@@ -292,11 +359,22 @@ describe("AdminDashboardPage", () => {
         );
       }
 
+      if (url.pathname === "/api/v1/campaigns") {
+        return Promise.resolve(
+          jsonResponse({ items: sampleCampaigns, total: sampleCampaigns.length, limit: 200, offset: 0 }),
+        );
+      }
+
       if (url.pathname === "/api/v1/vacation-requests") {
         const dateFrom = url.searchParams.get("date_from");
         const dateTo = url.searchParams.get("date_to");
         expect(url.searchParams.get("limit")).toBe("200");
 
+        if (dateFrom === "2025-01-01" && dateTo === "2025-12-31") {
+          return Promise.resolve(
+            jsonResponse({ items: requests2025, total: requests2025.length, limit: 200, offset: 0 }),
+          );
+        }
         if (dateFrom === "2026-01-01" && dateTo === "2026-12-31") {
           return Promise.resolve(
             jsonResponse({ items: requests2026, total: requests2026.length, limit: 200, offset: 0 }),
@@ -318,10 +396,31 @@ describe("AdminDashboardPage", () => {
       expect(screen.getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
     });
 
-    // Карточка кампаний отображается и опирается на реальную сводку за выбранный год
-    expect(screen.getByText("Текущая кампания")).toBeInTheDocument();
-    expect(screen.getByText("Сроки кампании")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Напомнить 2 сотрудникам/ })).toBeInTheDocument();
+    // Подзаголовок шапки и карточка кампаний опираются на реальные данные из /api/v1/campaigns
+    expect(
+      screen.getByText(
+        "Кампания 2026 · приём пожеланий 05.10.2025 – 25.10.2025 · согласование 01.11.2025 – 20.11.2025",
+      ),
+    ).toBeInTheDocument();
+
+    const campaignsCard = screen.getByRole("region", { name: "Кампании" });
+    expect(within(campaignsCard).getByText("Текущая кампания")).toBeInTheDocument();
+    expect(within(campaignsCard).getByText("Сроки кампании")).toBeInTheDocument();
+    expect(
+      within(campaignsCard).getByRole("button", { name: /2026.*Активна.*43%/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(
+      within(campaignsCard).getByRole("button", { name: /2025.*Завершена.*100%/ }),
+    ).toHaveAttribute("aria-pressed", "false");
+    expect(within(campaignsCard).getByText("05.10.2025 – 25.10.2025")).toBeInTheDocument();
+    expect(within(campaignsCard).getByText("01.11.2025 – 20.11.2025")).toBeInTheDocument();
+
+    const remindButton = within(campaignsCard).getByRole("button", {
+      name: /Напомнить 2 сотрудникам/,
+    });
+    expect(remindButton).toBeInTheDocument();
+    await userEvent.click(remindButton);
+    expect(screen.getByText("Рассылка напоминаний пока не подключена")).toBeInTheDocument();
 
     // Проверка KPI-плиток за 2026 год
     const kpiSection = screen.getByRole("region", { name: "Сводные показатели" });
@@ -486,6 +585,11 @@ describe("AdminDashboardPage", () => {
           jsonResponse({ items: sampleGroups, total: 2, limit: 200, offset: 0 }),
         );
       }
+      if (url.pathname === "/api/v1/campaigns") {
+        return Promise.resolve(
+          jsonResponse({ items: sampleCampaigns, total: sampleCampaigns.length, limit: 200, offset: 0 }),
+        );
+      }
       if (url.pathname === "/api/v1/vacation-requests") {
         return Promise.resolve(
           jsonResponse({ items: requests2026, total: requests2026.length, limit: 200, offset: 0 }),
@@ -620,6 +724,11 @@ describe("AdminDashboardPage", () => {
           jsonResponse({ items: sampleGroups, total: 2, limit: 200, offset: 0 }),
         );
       }
+      if (url.pathname === "/api/v1/campaigns") {
+        return Promise.resolve(
+          jsonResponse({ items: sampleCampaigns, total: sampleCampaigns.length, limit: 200, offset: 0 }),
+        );
+      }
       if (url.pathname === "/api/v1/vacation-requests") {
         return Promise.resolve(
           jsonResponse({ items: requests2026, total: requests2026.length, limit: 200, offset: 0 }),
@@ -705,6 +814,11 @@ describe("AdminDashboardPage", () => {
           jsonResponse({ items: sampleGroups, total: 2, limit: 200, offset: 0 }),
         );
       }
+      if (url.pathname === "/api/v1/campaigns") {
+        return Promise.resolve(
+          jsonResponse({ items: sampleCampaigns, total: sampleCampaigns.length, limit: 200, offset: 0 }),
+        );
+      }
       if (url.pathname === "/api/v1/vacation-requests") {
         return Promise.resolve(
           jsonResponse({ items: requests2026, total: requests2026.length, limit: 200, offset: 0 }),
@@ -771,6 +885,11 @@ describe("AdminDashboardPage", () => {
           jsonResponse({ items: sampleGroups, total: 2, limit: 200, offset: 0 }),
         );
       }
+      if (url.pathname === "/api/v1/campaigns") {
+        return Promise.resolve(
+          jsonResponse({ items: sampleCampaigns, total: sampleCampaigns.length, limit: 200, offset: 0 }),
+        );
+      }
       if (url.pathname === "/api/v1/vacation-requests") {
         return Promise.resolve(
           jsonResponse({
@@ -803,5 +922,88 @@ describe("AdminDashboardPage", () => {
     expect(activeTile).toHaveTextContent("205");
     const withoutTile = within(kpiSection).getByText("Без заявок").closest("div");
     expect(withoutTile).toHaveTextContent("204");
+  });
+
+  it("переключает selectedYear по клику на кампанию в CampaignsSideCard и показывает заглушку при отсутствии кампании на год", async () => {
+    const requestedYears: string[] = [];
+
+    fetchMock.mockImplementation((input) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/v1/employees") {
+        return Promise.resolve(
+          jsonResponse({ items: sampleEmployees, total: 4, limit: 200, offset: 0 }),
+        );
+      }
+      if (url.pathname === "/api/v1/control-groups") {
+        return Promise.resolve(
+          jsonResponse({ items: sampleGroups, total: 2, limit: 200, offset: 0 }),
+        );
+      }
+      if (url.pathname === "/api/v1/campaigns") {
+        return Promise.resolve(
+          jsonResponse({
+            items: sampleCampaigns,
+            total: sampleCampaigns.length,
+            limit: 200,
+            offset: 0,
+          }),
+        );
+      }
+      if (url.pathname === "/api/v1/vacation-requests") {
+        const dateFrom = url.searchParams.get("date_from") ?? "";
+        requestedYears.push(dateFrom.slice(0, 4));
+        if (dateFrom === "2025-01-01") {
+          return Promise.resolve(
+            jsonResponse({ items: requests2025, total: requests2025.length, limit: 200, offset: 0 }),
+          );
+        }
+        if (dateFrom === "2027-01-01") {
+          return Promise.resolve(
+            jsonResponse({ items: requests2027, total: requests2027.length, limit: 200, offset: 0 }),
+          );
+        }
+        return Promise.resolve(
+          jsonResponse({ items: requests2026, total: requests2026.length, limit: 200, offset: 0 }),
+        );
+      }
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    });
+
+    renderDashboard(2026);
+
+    await waitFor(() => {
+      expect(screen.getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
+    });
+
+    // Переключение на год без кампании (2027)
+    await userEvent.click(screen.getByRole("button", { name: "Переключить на 2027" }));
+
+    const campaignsCard = screen.getByRole("region", { name: "Кампании" });
+    await waitFor(() => {
+      expect(within(campaignsCard).getByText("Кампания на 2027 год не создана")).toBeInTheDocument();
+    });
+    expect(within(campaignsCard).getAllByText("—")).toHaveLength(2);
+    expect(screen.getAllByText("Кампания на 2027 год не создана")).toHaveLength(2);
+
+    // Клик по кампании 2025 в CampaignsSideCard переключает selectedYear на 2025
+    await userEvent.click(within(campaignsCard).getByRole("button", { name: /2025.*Завершена.*100%/ }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("selected-year")).toHaveTextContent("2025");
+    });
+    await waitFor(() => {
+      expect(requestedYears).toContain("2025");
+    });
+
+    expect(
+      within(campaignsCard).getByRole("button", { name: /2025.*Завершена.*100%/ }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(within(campaignsCard).getByText("01.10.2024 – 20.10.2024")).toBeInTheDocument();
+    expect(within(campaignsCard).getByText("02.11.2024 – 18.11.2024")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Кампания 2025 · приём пожеланий 01.10.2024 – 20.10.2024 · согласование 02.11.2024 – 18.11.2024",
+      ),
+    ).toBeInTheDocument();
   });
 });

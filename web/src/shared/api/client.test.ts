@@ -222,4 +222,25 @@ describe("HTTP-клиент и JWT-токены", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
   });
+
+  it("не отправляет Authorization на /campaigns/public-current при наличии токена, но отправляет на /campaigns/current", async () => {
+    setAuthTokens({
+      accessToken: "secret-access-token",
+      refreshToken: "refresh-token-1",
+      rememberMe: false,
+    });
+
+    fetchMock.mockImplementation(() => Promise.resolve(jsonResponse({ campaign: null })));
+
+    await api.get(endpoints.campaigns.publicCurrent);
+    await api.get(endpoints.campaigns.current);
+
+    const headersOfCall = (index: number) =>
+      new Headers(fetchMock.mock.calls[index]?.[1]?.headers).get("Authorization");
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/v1/campaigns/public-current");
+    expect(headersOfCall(0)).toBeNull();
+    expect(fetchMock.mock.calls[1]?.[0]).toBe("/api/v1/campaigns/current");
+    expect(headersOfCall(1)).toBe("Bearer secret-access-token");
+  });
 });

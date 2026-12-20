@@ -17,14 +17,20 @@ from src.models.collision_notification import (
 from src.models.control_group import ControlGroup
 from src.models.employee import Employee
 from src.models.group_role_assignment import GroupRoleAssignment
+from src.models.planning_campaign import (
+    CampaignEventType,
+    CampaignStatus,
+    PlanningCampaign,
+    PlanningCampaignEvent,
+)
 from src.models.role import Role
 from src.models.vacation_balance import BalanceEntryType, VacationBalanceEntry
 from src.models.vacation_request import VacationRequest, VacationRequestStatus
 from src.services.security import hash_password
 
 TRUNCATE_ALL_SQL = (
-    "TRUNCATE TABLE refresh_tokens, account_invites, collision_notifications, "
-    "vacation_balance_entries, vacation_requests, group_role_assignments, "
+    "TRUNCATE TABLE planning_campaign_events, planning_campaigns, refresh_tokens, account_invites, "
+    "collision_notifications, vacation_balance_entries, vacation_requests, group_role_assignments, "
     "accounts, control_groups, employees, roles, "
     "calendar_days, holidays, calendar_years RESTART IDENTITY CASCADE"
 )
@@ -51,6 +57,7 @@ class SeedSummary:
     assignments_count: int
     vacation_requests_count: int
     notifications_count: int
+    campaigns_count: int
     accounts: tuple[SeedAccountCredential, ...]
 
 
@@ -706,6 +713,107 @@ async def _seed_accounts(
     return tuple(result)
 
 
+async def _insert_seed_campaign(
+    session: AsyncSession,
+    *,
+    year: int,
+    stages_year: int,
+    status: CampaignStatus,
+    admin_account: Account,
+    created_at: datetime,
+    published_at: datetime,
+    completed_at: datetime | None,
+    events: tuple[tuple[CampaignEventType, datetime], ...],
+) -> None:
+    """Создаёт эталонную кампанию планирования и связанные события аудита."""
+    campaign = PlanningCampaign(
+        year=year,
+        status=status,
+        intake_start_date=date(stages_year, 10, 1),
+        intake_end_date=date(stages_year, 10, 31),
+        approval_start_date=date(stages_year, 11, 1),
+        approval_end_date=date(stages_year, 11, 15),
+        min_continuous_days=14,
+        max_periods=3,
+        responsible_account_id=admin_account.id,
+        published_at=published_at,
+        completed_at=completed_at,
+        created_at=created_at,
+        updated_at=completed_at or published_at,
+    )
+    session.add(campaign)
+    await session.flush()
+
+    for event_type, event_at in events:
+        session.add(
+            PlanningCampaignEvent(
+                campaign_id=campaign.id,
+                event_type=event_type,
+                actor_account_id=admin_account.id,
+                changes={},
+                created_at=event_at,
+            )
+        )
+
+
+async def _seed_campaigns(
+    session: AsyncSession,
+    target_year: int,
+    admin_account: Account,
+) -> None:
+    """Создаёт завершённую (target_year - 1) и активную (target_year) кампании планирования."""
+    done_year = target_year - 1
+    existing_done = (
+        await session.execute(select(PlanningCampaign.id).where(PlanningCampaign.year == done_year))
+    ).scalar_one_or_none()
+    if existing_done is None:
+        done_stages_year = target_year - 2
+        done_created_at = datetime(done_stages_year, 9, 15, 9, 0, tzinfo=UTC)
+        done_published_at = datetime(done_stages_year, 10, 1, 9, 0, tzinfo=UTC)
+        done_completed_at = datetime(done_stages_year, 11, 16, 18, 0, tzinfo=UTC)
+        await _insert_seed_campaign(
+            session,
+            year=done_year,
+            stages_year=done_stages_year,
+            status=CampaignStatus.DONE,
+            admin_account=admin_account,
+            created_at=done_created_at,
+            published_at=done_published_at,
+            completed_at=done_completed_at,
+            events=(
+                (CampaignEventType.CREATED, done_created_at),
+                (CampaignEventType.PUBLISHED, done_published_at),
+                (CampaignEventType.COMPLETED, done_completed_at),
+            ),
+        )
+
+    existing_target = (
+        await session.execute(select(PlanningCampaign.id).where(PlanningCampaign.year == target_year))
+    ).scalar_one_or_none()
+    existing_active = (
+        await session.execute(select(PlanningCampaign.id).where(PlanningCampaign.status == CampaignStatus.ACTIVE))
+    ).scalar_one_or_none()
+    if existing_target is None and existing_active is None:
+        active_stages_year = target_year - 1
+        active_created_at = datetime(active_stages_year, 9, 15, 9, 0, tzinfo=UTC)
+        active_published_at = datetime(active_stages_year, 10, 1, 9, 0, tzinfo=UTC)
+        await _insert_seed_campaign(
+            session,
+            year=target_year,
+            stages_year=active_stages_year,
+            status=CampaignStatus.ACTIVE,
+            admin_account=admin_account,
+            created_at=active_created_at,
+            published_at=active_published_at,
+            completed_at=None,
+            events=(
+                (CampaignEventType.CREATED, active_created_at),
+                (CampaignEventType.PUBLISHED, active_published_at),
+            ),
+        )
+    await session.flush()
+
+
 async def seed_database(
     *,
     reset: bool = False,
@@ -733,6 +841,10 @@ async def seed_database(
             await _seed_vacation_requests(session, employees, target_year)
             await _seed_notifications(session, employees, groups, roles, target_year)
             accounts = await _seed_accounts(session, employees)
+            admin_account = (
+                await session.execute(select(Account).where(func.lower(Account.email) == "admin@vacation.local"))
+            ).scalar_one()
+            await _seed_campaigns(session, target_year, admin_account)
             await session.commit()
 
             roles_count = (await session.execute(select(func.count()).select_from(Role))).scalar_one()
@@ -741,6 +853,7 @@ async def seed_database(
             assignments_count = (await session.execute(select(func.count()).select_from(GroupRoleAssignment))).scalar_one()
             requests_count = (await session.execute(select(func.count()).select_from(VacationRequest))).scalar_one()
             notifications_count = (await session.execute(select(func.count()).select_from(CollisionNotification))).scalar_one()
+            campaigns_count = (await session.execute(select(func.count()).select_from(PlanningCampaign))).scalar_one()
 
             return SeedSummary(
                 year=target_year,
@@ -750,6 +863,7 @@ async def seed_database(
                 assignments_count=assignments_count,
                 vacation_requests_count=requests_count,
                 notifications_count=notifications_count,
+                campaigns_count=campaigns_count,
                 accounts=accounts,
             )
     finally:

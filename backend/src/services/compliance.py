@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.calendar import CalendarDay, CalendarYear, DayType
 from src.models.employee import Employee
+from src.models.planning_campaign import PlanningCampaign
 from src.models.vacation_request import VacationRequest, VacationRequestStatus
 from src.schemas.compliance import ComplianceCheckResponse, EmployeeComplianceResponse
 from src.schemas.vacations import VacationPeriodInput
@@ -109,25 +110,31 @@ async def _resolve_virtual_periods(
     return resolved
 
 
-def _check_tk_125(employee: Employee, year: int, periods: Sequence[_CompliancePeriod]) -> ComplianceCheckResponse:
-    """Проверяет правило ст. 125 ТК РФ о наличии части отпуска не менее 14 дней."""
-    if employee.annual_vacation_days < MIN_CONTINUOUS_VACATION_DAYS:
+def _check_tk_125(
+    employee: Employee,
+    year: int,
+    periods: Sequence[_CompliancePeriod],
+    *,
+    required_min_days: int = MIN_CONTINUOUS_VACATION_DAYS,
+) -> ComplianceCheckResponse:
+    """Проверяет правило ст. 125 ТК РФ о наличии части отпуска не менее заданного порога дней."""
+    if employee.annual_vacation_days < required_min_days:
         return ComplianceCheckResponse(
             code="tk_125_min_14_days",
             status="not_applicable",
             severity="info",
             message=(
                 f"Правило не применимо: годовая норма отпуска ({employee.annual_vacation_days} дн.) "
-                f"меньше {MIN_CONTINUOUS_VACATION_DAYS} дней"
+                f"меньше {required_min_days} дней"
             ),
             details={
                 "annual_vacation_days": employee.annual_vacation_days,
-                "required_min_days": MIN_CONTINUOUS_VACATION_DAYS,
+                "required_min_days": required_min_days,
             },
         )
 
     matching_periods = [
-        period for period in periods if period.start_date.year == year and period.vacation_days >= MIN_CONTINUOUS_VACATION_DAYS
+        period for period in periods if period.start_date.year == year and period.vacation_days >= required_min_days
     ]
     matching_request_ids = sorted(period.request_id for period in matching_periods if period.request_id is not None)
     tk_125_ok = len(matching_periods) > 0
@@ -136,13 +143,16 @@ def _check_tk_125(employee: Employee, year: int, periods: Sequence[_CompliancePe
         status="ok" if tk_125_ok else "violation",
         severity="warning",
         message=(
-            "Соблюдено требование ст. 125 ТК РФ: есть часть отпуска длительностью не менее 14 дней"
+            f"Соблюдено требование ст. 125 ТК РФ: есть часть отпуска длительностью не менее {required_min_days} дней"
             if tk_125_ok
-            else "Нарушение ст. 125 ТК РФ: отсутствует часть отпуска, начинающаяся в году, длительностью не менее 14 дней"
+            else (
+                "Нарушение ст. 125 ТК РФ: отсутствует часть отпуска, начинающаяся в году, "
+                f"длительностью не менее {required_min_days} дней"
+            )
         ),
         details={
             "annual_vacation_days": employee.annual_vacation_days,
-            "required_min_days": MIN_CONTINUOUS_VACATION_DAYS,
+            "required_min_days": required_min_days,
             "matching_request_ids": matching_request_ids,
         },
     )
@@ -240,6 +250,36 @@ def _check_unverified_calendar_years(
     )
 
 
+def _check_max_vacation_periods(
+    campaign: PlanningCampaign,
+    periods: Sequence[_CompliancePeriod],
+) -> ComplianceCheckResponse:
+    """Проверяет соблюдение рекомендованного максимума заявок на отпуск за год кампании."""
+    actual_periods = len(periods)
+    max_periods = campaign.max_periods
+    request_ids = sorted(period.request_id for period in periods if period.request_id is not None)
+    details: dict[str, object] = {
+        "max_periods": max_periods,
+        "actual_periods": actual_periods,
+        "request_ids": request_ids,
+    }
+    if any(period.request_id is None for period in periods):
+        details["includes_virtual_request"] = True
+
+    within_limit = actual_periods <= max_periods
+    return ComplianceCheckResponse(
+        code="max_vacation_periods",
+        status="ok" if within_limit else "violation",
+        severity="warning",
+        message=(
+            f"Число заявок на отпуск за год ({actual_periods}) не превышает рекомендуемый максимум ({max_periods})"
+            if within_limit
+            else f"Превышен рекомендуемый максимум заявок на отпуск за год: {actual_periods} из {max_periods}"
+        ),
+        details=details,
+    )
+
+
 def _build_employee_year_compliance(
     employee: Employee,
     year: int,
@@ -247,14 +287,18 @@ def _build_employee_year_compliance(
     planned_days_in_year: int,
     exceptions_by_date: Mapping[date, DayType],
     verified_years: set[int],
+    campaign: PlanningCampaign | None = None,
 ) -> EmployeeComplianceResponse:
     """Формирует ответ диагностического аудита правил ТК РФ / ЛНД для сотрудника за один год."""
+    required_min_days = campaign.min_continuous_days if campaign is not None else MIN_CONTINUOUS_VACATION_DAYS
     checks = [
-        _check_tk_125(employee, year, periods),
+        _check_tk_125(employee, year, periods, required_min_days=required_min_days),
         _check_annual_quota(employee, planned_days_in_year),
         _check_non_working_days_only(periods, exceptions_by_date),
         _check_unverified_calendar_years(year, periods, verified_years),
     ]
+    if campaign is not None:
+        checks.append(_check_max_vacation_periods(campaign, periods))
     return EmployeeComplianceResponse(
         employee_id=employee.id,
         full_name=employee.full_name,
@@ -356,6 +400,9 @@ async def _evaluate_compliance_batch(
     verified_year_rows = await db.execute(select(CalendarYear.year).where(CalendarYear.year.in_(unique_years)))
     verified_years = set(verified_year_rows.scalars().all())
 
+    campaign_rows = (await db.execute(select(PlanningCampaign).where(PlanningCampaign.year.in_(unique_years)))).scalars().all()
+    campaigns_by_year = {campaign.year: campaign for campaign in campaign_rows}
+
     results: dict[tuple[int, int], EmployeeComplianceResponse] = {}
     for emp in employees:
         for target_year in unique_years:
@@ -367,6 +414,7 @@ async def _evaluate_compliance_batch(
                 planned_days_in_year=planned_days_map[key],
                 exceptions_by_date=exceptions_by_date,
                 verified_years=verified_years,
+                campaign=campaigns_by_year.get(target_year),
             )
     return results
 

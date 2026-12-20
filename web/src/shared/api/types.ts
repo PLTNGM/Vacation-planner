@@ -494,7 +494,8 @@ export type ComplianceRuleCode =
   | "tk_125_min_14_days"
   | "annual_quota_distribution"
   | "non_working_days_only"
-  | "unverified_calendar_years";
+  | "unverified_calendar_years"
+  | "max_vacation_periods";
 
 export type ComplianceCheckStatus = "ok" | "violation" | "not_applicable";
 export type ComplianceSeverity = "info" | "warning";
@@ -575,4 +576,149 @@ export type ControlGroupGanttResponse = {
   statuses: VacationRequestStatus[];
   members: GanttMemberResponse[];
   collisions: CollisionIntervalResponse[];
+};
+
+export type CampaignStatus = "draft" | "active" | "done";
+export type CampaignEventType = "created" | "updated" | "published" | "completed";
+
+export type CampaignPublicResponse = {
+  id: number;
+  year: number;
+  status: "active";
+  intake_start_date: string;
+  intake_end_date: string;
+  approval_start_date: string;
+  approval_end_date: string;
+};
+
+export type CurrentPublicCampaignResponse = {
+  campaign: CampaignPublicResponse | null;
+};
+
+export type CampaignCurrentResponse = {
+  id: number;
+  year: number;
+  status: "active";
+  intake_start_date: string;
+  intake_end_date: string;
+  approval_start_date: string;
+  approval_end_date: string;
+  min_continuous_days: number;
+  max_periods: number;
+  active_employees_total: number;
+  active_groups_total: number;
+  filled_employees_count: number;
+  progress_percent: number;
+};
+
+export type CurrentCampaignResponse = {
+  campaign: CampaignCurrentResponse | null;
+};
+
+export type CampaignCreate = {
+  year: number;
+  intake_start_date: string;
+  intake_end_date: string;
+  approval_start_date: string;
+  approval_end_date: string;
+  min_continuous_days?: number;
+  max_periods?: number;
+  responsible_account_id?: number | null;
+};
+
+export type CampaignUpdate = {
+  year?: number;
+  intake_start_date?: string;
+  intake_end_date?: string;
+  approval_start_date?: string;
+  approval_end_date?: string;
+  min_continuous_days?: number;
+  max_periods?: number;
+  responsible_account_id?: number;
+  confirm_active_edit?: boolean;
+  comment?: string | null;
+};
+
+export type CampaignLifecycleActionRequest = {
+  comment?: string | null;
+};
+
+export type CampaignEventResponse = {
+  id: number;
+  event_type: CampaignEventType;
+  actor_account_id: number | null;
+  actor_display_name: string | null;
+  comment: string | null;
+  changes: Record<string, { old: unknown; new: unknown }>;
+  created_at: string;
+};
+
+export type CampaignResponse = {
+  id: number;
+  year: number;
+  status: CampaignStatus;
+  intake_start_date: string;
+  intake_end_date: string;
+  approval_start_date: string;
+  approval_end_date: string;
+  min_continuous_days: number;
+  max_periods: number;
+  responsible_account_id: number;
+  responsible_display_name: string;
+  active_employees_total: number;
+  active_groups_total: number;
+  filled_employees_count: number;
+  progress_percent: number;
+  published_at: string | null;
+  completed_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type CampaignDetailResponse = CampaignResponse & {
+  events: CampaignEventResponse[];
+};
+
+export type CampaignListResponse = {
+  items: CampaignResponse[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+export type CampaignListParams = {
+  status?: CampaignStatus;
+  q?: string;
+  limit?: number;
+  offset?: number;
+};
+
+export type CampaignPreviewGroupItem = {
+  id: number;
+  name: string;
+  active_members_count: number;
+  roles_count: number;
+};
+
+export type CampaignPreviewWarningCode = "calendar_not_loaded" | "unassigned_employees";
+
+export type CampaignPreviewWarning = {
+  code: CampaignPreviewWarningCode;
+  message: string;
+  count?: number | null;
+};
+
+export type CampaignPreviewResponse = {
+  campaign: CampaignDetailResponse;
+  active_employees_total: number;
+  active_groups_total: number;
+  roles_count: number;
+  unassigned_employees_count: number;
+  calendar_loaded: boolean;
+  calendar_edition: CalendarYearMetaResponse | null;
+  groups: CampaignPreviewGroupItem[];
+  other_active_campaign_year: number | null;
+  can_publish: boolean;
+  blocking_reasons: string[];
+  warnings: CampaignPreviewWarning[];
 };

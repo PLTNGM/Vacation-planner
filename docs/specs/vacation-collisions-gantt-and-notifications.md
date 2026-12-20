@@ -103,6 +103,8 @@
 
 ### 3.3. Диагностические проверки правил ТК РФ и ЛНД
 
+> **Расширение модулем кампаний планирования:** при наличии записи **Кампании планирования** за год `year` порог `tk_125_min_14_days` берётся из `campaign.min_continuous_days` (вместо дефолтных `14`) и добавляется 5-я диагностическая проверка `max_vacation_periods`; подробнее см. [planning-campaigns.md](./planning-campaigns.md#33-интеграция-с-модулем-диагностики-тк-рф--лнд-compliancepy).
+
 Проверки **не блокируют** создание, изменение или утверждение заявок, а возвращаются в `GET /api/v1/employees/{employee_id}/compliance?year=...`, в `preview-collisions` и в сводке Ганта.
 
 Для заданного сотрудника и календарного `year` анализируются заявки в статусах `pending` и `approved` (либо согласно фильтру статусов в Ганте):
@@ -197,6 +199,7 @@ ComplianceRuleCode = Literal[
   "annual_quota_distribution",
   "non_working_days_only",
   "unverified_calendar_years",
+  "max_vacation_periods",       # при наличии кампании за год
 ]
 NotificationStatus = Literal["active", "resolved"]
 

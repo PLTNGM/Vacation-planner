@@ -59,4 +59,13 @@ export const endpoints = {
   reports: {
     vacationScheduleXlsx: "/reports/vacation-schedule.xlsx",
   },
+  campaigns: {
+    publicCurrent: "/campaigns/public-current",
+    current: "/campaigns/current",
+    list: "/campaigns",
+    detail: (id: number | string) => `/campaigns/${id}`,
+    preview: (id: number | string) => `/campaigns/${id}/preview`,
+    publish: (id: number | string) => `/campaigns/${id}/publish`,
+    complete: (id: number | string) => `/campaigns/${id}/complete`,
+  },
 } as const;

@@ -135,12 +135,20 @@ function createFetchMock(options?: {
 
   const fetchMock = vi.fn<typeof fetch>((input, init) => {
     const url = String(input);
+    const pathname = new URL(url, "http://localhost").pathname;
     const method = init?.method ?? "GET";
     requests.push({
       method,
       url,
       body: typeof init?.body === "string" ? init.body : undefined,
     });
+
+    if (pathname === "/api/v1/campaigns/current" && method === "GET") {
+      return Promise.resolve(jsonResponse({ campaign: null }));
+    }
+    if (pathname === "/api/v1/campaigns" && method === "GET") {
+      return Promise.resolve(jsonResponse({ items: [], total: 0, limit: 200, offset: 0 }));
+    }
 
     if (url.includes("/calendar/holidays") && method === "GET") {
       return Promise.resolve(jsonResponse(state.holidays));

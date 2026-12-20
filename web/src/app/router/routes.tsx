@@ -62,7 +62,15 @@ export const routes: RouteObject[] = [
         ),
       },
       {
-        path: "campaigns/preview",
+        path: "campaigns/:campaignId",
+        element: (
+          <RequireRole role="admin">
+            <CampaignCreatePage />
+          </RequireRole>
+        ),
+      },
+      {
+        path: "campaigns/:campaignId/preview",
         element: (
           <RequireRole role="admin">
             <CampaignPreviewPage />
