@@ -4,6 +4,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    ForeignKey,
     Identity,
     Index,
     Integer,
@@ -48,6 +49,11 @@ class Employee(Base):
     middle_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     email: Mapped[str] = mapped_column(String(255), nullable=False)
     tab_number: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    department_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("departments.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
     department: Mapped[str | None] = mapped_column(String(150), nullable=True)
     position: Mapped[str | None] = mapped_column(String(150), nullable=True)
     annual_vacation_days: Mapped[int] = mapped_column(
@@ -91,4 +97,9 @@ Index(
     "ix_employees_lower_department",
     func.lower(Employee.department),
     postgresql_where=text("department IS NOT NULL"),
+)
+Index(
+    "ix_employees_department_id",
+    Employee.department_id,
+    postgresql_where=text("department_id IS NOT NULL"),
 )

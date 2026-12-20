@@ -28,6 +28,7 @@ from src.schemas.employee import (
     EmployeeUpdate,
 )
 from src.services.accounts import deactivate_account_and_invites_for_employee, sync_linked_account_email
+from src.services.departments import resolve_employee_department
 from src.services.employees import (
     EMPLOYEE_ORDER_BY,
     build_employee_filter_conditions,
@@ -183,13 +184,25 @@ async def create_employee(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> EmployeeResponse:
     """Создаёт нового сотрудника в справочнике."""
+    dept_id: int | None = None
+    dept_name: str | None = None
+    if "department_id" in payload.model_fields_set or "department" in payload.model_fields_set:
+        dept_id, dept_name = await resolve_employee_department(
+            db,
+            department_id_provided="department_id" in payload.model_fields_set,
+            department_id=payload.department_id,
+            department_name_provided="department" in payload.model_fields_set,
+            department_name=payload.department,
+        )
+
     employee = Employee(
         last_name=payload.last_name,
         first_name=payload.first_name,
         middle_name=payload.middle_name,
         email=str(payload.email),
         tab_number=payload.tab_number,
-        department=payload.department,
+        department_id=dept_id,
+        department=dept_name,
         position=payload.position,
         annual_vacation_days=payload.annual_vacation_days,
     )
@@ -211,6 +224,18 @@ async def update_employee(
     employee = await lock_employee_or_404(db, employee_id)
     ensure_patch_fields_not_null(payload, ("last_name", "first_name", "email", "is_active", "annual_vacation_days"))
 
+    department_id_provided = "department_id" in payload.model_fields_set
+    department_name_provided = "department" in payload.model_fields_set
+    resolved_department: tuple[int | None, str | None] | None = None
+    if department_id_provided or department_name_provided:
+        resolved_department = await resolve_employee_department(
+            db,
+            department_id_provided=department_id_provided,
+            department_id=payload.department_id,
+            department_name_provided=department_name_provided,
+            department_name=payload.department,
+        )
+
     target_is_active = payload.is_active if payload.is_active is not None else employee.is_active
     if not target_is_active:
         await cancel_pending_requests_for_employee(db, employee.id)
@@ -224,8 +249,8 @@ async def update_employee(
         employee.middle_name = payload.middle_name
     if "tab_number" in payload.model_fields_set:
         employee.tab_number = payload.tab_number
-    if "department" in payload.model_fields_set:
-        employee.department = payload.department
+    if resolved_department is not None:
+        employee.department_id, employee.department = resolved_department
     if "position" in payload.model_fields_set:
         employee.position = payload.position
     linked_account_id: int | None = None

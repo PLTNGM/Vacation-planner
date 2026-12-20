@@ -15,6 +15,7 @@ from src.models.collision_notification import (
     NotificationStatus,
 )
 from src.models.control_group import ControlGroup
+from src.models.department import Department
 from src.models.employee import Employee
 from src.models.group_role_assignment import GroupRoleAssignment
 from src.models.planning_campaign import (
@@ -31,7 +32,7 @@ from src.services.security import hash_password
 TRUNCATE_ALL_SQL = (
     "TRUNCATE TABLE planning_campaign_events, planning_campaigns, refresh_tokens, account_invites, "
     "collision_notifications, vacation_balance_entries, vacation_requests, group_role_assignments, "
-    "accounts, control_groups, employees, roles, "
+    "accounts, control_groups, employees, departments, roles, "
     "calendar_days, holidays, calendar_years RESTART IDENTITY CASCADE"
 )
 
@@ -309,13 +310,36 @@ async def _seed_roles(session: AsyncSession) -> dict[str, Role]:
     return roles_by_name
 
 
-async def _seed_employees(session: AsyncSession) -> dict[str, Employee]:
+async def _seed_departments(session: AsyncSession) -> dict[str, Department]:
+    """Создаёт или находит демонстрационные подразделения с простой иерархией."""
+    hierarchy: tuple[tuple[str, str | None], ...] = (
+        ("ИТ-управление", None),
+        ("Разработка", "ИТ-управление"),
+        ("Аналитика", "ИТ-управление"),
+        ("Тестирование", "ИТ-управление"),
+        ("Инфраструктура", "ИТ-управление"),
+        ("Документация", "ИТ-управление"),
+    )
+    departments_by_name: dict[str, Department] = {}
+    for name, parent_name in hierarchy:
+        dept = (await session.execute(select(Department).where(func.lower(Department.name) == name.lower()))).scalar_one_or_none()
+        parent_id = departments_by_name[parent_name].id if parent_name is not None else None
+        if dept is None:
+            dept = Department(name=name, parent_id=parent_id, is_active=True)
+            session.add(dept)
+            await session.flush()
+        departments_by_name[name] = dept
+    return departments_by_name
+
+
+async def _seed_employees(session: AsyncSession, departments: dict[str, Department]) -> dict[str, Employee]:
     """Создаёт или находит сотрудников."""
     employees_by_key: dict[str, Employee] = {}
     for spec in _EMPLOYEE_SPECS:
         emp = (
             await session.execute(select(Employee).where(func.lower(Employee.email) == spec.email.lower()))
         ).scalar_one_or_none()
+        dept = departments.get(spec.department)
         if emp is None:
             emp = Employee(
                 last_name=spec.last_name,
@@ -323,7 +347,8 @@ async def _seed_employees(session: AsyncSession) -> dict[str, Employee]:
                 middle_name=spec.middle_name,
                 email=spec.email,
                 tab_number=spec.tab_number,
-                department=spec.department,
+                department_id=dept.id if dept is not None else None,
+                department=dept.name if dept is not None else spec.department,
                 position=spec.position,
                 annual_vacation_days=spec.annual_vacation_days,
                 is_active=spec.is_active,
@@ -834,7 +859,8 @@ async def seed_database(
 
             await _seed_calendar(session, target_year)
             roles = await _seed_roles(session)
-            employees = await _seed_employees(session)
+            departments = await _seed_departments(session)
+            employees = await _seed_employees(session, departments)
             groups = await _seed_groups(session)
             await _seed_assignments(session, groups, employees, roles)
             await _seed_balances(session, employees, target_year)
