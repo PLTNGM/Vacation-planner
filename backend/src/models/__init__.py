@@ -8,6 +8,12 @@ from src.models.collision_notification import (
 from src.models.control_group import ControlGroup
 from src.models.employee import Employee
 from src.models.group_role_assignment import GroupRoleAssignment
+from src.models.planning_campaign import (
+    CampaignEventType,
+    CampaignStatus,
+    PlanningCampaign,
+    PlanningCampaignEvent,
+)
 from src.models.role import Role
 from src.models.vacation_balance import BalanceEntryType, VacationBalanceEntry
 from src.models.vacation_request import VacationRequest, VacationRequestStatus
@@ -18,6 +24,8 @@ __all__ = [
     "BalanceEntryType",
     "CalendarDay",
     "CalendarYear",
+    "CampaignEventType",
+    "CampaignStatus",
     "CollisionNotification",
     "ControlGroup",
     "DaySource",
@@ -27,6 +35,8 @@ __all__ = [
     "Holiday",
     "NotificationSeverity",
     "NotificationStatus",
+    "PlanningCampaign",
+    "PlanningCampaignEvent",
     "RefreshToken",
     "Role",
     "SystemRole",
