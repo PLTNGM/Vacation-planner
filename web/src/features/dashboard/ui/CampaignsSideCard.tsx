@@ -1,12 +1,17 @@
 import { Bell, Plus } from "lucide-react";
+import { useMemo } from "react";
 
+import { CAMPAIGN_STATUS_META } from "@/entities/campaign";
+import type { CampaignResponse } from "@/shared/api/types";
 import { cn } from "@/shared/lib/cn";
+import { formatDateShort } from "@/shared/lib/date";
 import { formatNumber } from "@/shared/lib/format";
 
 import type { MonitoringSummary } from "../model/monitoring";
 
 type CampaignsSideCardProps = {
   selectedYear: number;
+  campaigns: CampaignResponse[];
   summary: MonitoringSummary;
   onCreate: () => void;
   onSelect: (year: number) => void;
@@ -16,6 +21,7 @@ type CampaignsSideCardProps = {
 /** Левая карточка A9 «Кампании»: список кампаний, текущая сводка и переход в раздел кампаний. */
 export function CampaignsSideCard({
   selectedYear,
+  campaigns,
   summary,
   onCreate,
   onSelect,
@@ -28,11 +34,14 @@ export function CampaignsSideCard({
       : 0;
   const percentLabel = formatNumber(filledPercent);
 
-  const campaigns = [
-    { id: `c-${selectedYear + 1}`, year: selectedYear + 1, stage: "Черновик (задел)", percent: 0, active: false },
-    { id: `c-${selectedYear}`, year: selectedYear, stage: "Текущий год", percent: Math.round(filledPercent), active: true },
-    { id: `c-${selectedYear - 1}`, year: selectedYear - 1, stage: "Архивный период", percent: 100, active: false },
-  ];
+  const sortedCampaigns = useMemo(
+    () => [...campaigns].sort((a, b) => b.year - a.year),
+    [campaigns],
+  );
+  const selectedCampaign = useMemo(
+    () => sortedCampaigns.find((item) => item.year === selectedYear) ?? null,
+    [sortedCampaigns, selectedYear],
+  );
 
   const statusRows = [
     { label: "Согласовано", value: summary.approvedEmployeesCount, dot: "bg-ink" },
@@ -42,7 +51,10 @@ export function CampaignsSideCard({
   ];
 
   return (
-    <section className="flex w-[296px] min-h-[max-content] shrink-0 flex-col rounded-card border border-line bg-surface px-5 pt-[clamp(13px,1.9vh,20px)] pb-[clamp(10px,1.5vh,16px)]">
+    <section
+      aria-label="Кампании"
+      className="flex w-[296px] min-h-[max-content] shrink-0 flex-col rounded-card border border-line bg-surface px-5 pt-[clamp(13px,1.9vh,20px)] pb-[clamp(10px,1.5vh,16px)]"
+    >
       <div className="flex items-center justify-between gap-2">
         <p className="text-[10.5px] leading-[13px] font-bold tracking-[0.08em] text-faint uppercase">
           Кампании
@@ -58,46 +70,59 @@ export function CampaignsSideCard({
       </div>
 
       <div className="mt-2 flex flex-col gap-[clamp(5px,0.8vh,8px)]">
-        {campaigns.map((campaign) => (
-          <button
-            key={campaign.id}
-            type="button"
-            onClick={() => onSelect(campaign.year)}
-            className={cn(
-              "flex h-[clamp(48px,calc(7.22vh_-_14px),64px)] w-full items-center justify-between rounded-control border px-4 text-left transition-colors",
-              campaign.active
-                ? "border-ink bg-ink"
-                : "border-line bg-surface hover:bg-surface-soft",
-            )}
-          >
-            <span className="min-w-0">
-              <span
+        {sortedCampaigns.length > 0 ? (
+          sortedCampaigns.map((campaign) => {
+            const isSelected = campaign.year === selectedYear;
+            const stageLabel = CAMPAIGN_STATUS_META[campaign.status].label;
+            const campaignPercent = Math.round(campaign.progress_percent);
+
+            return (
+              <button
+                key={campaign.id}
+                type="button"
+                aria-pressed={isSelected}
+                onClick={() => onSelect(campaign.year)}
                 className={cn(
-                  "block text-[16px] leading-[19px] font-bold",
-                  campaign.active ? "text-onDark" : "text-ink",
+                  "flex h-[clamp(48px,calc(7.22vh_-_14px),64px)] w-full items-center justify-between rounded-control border px-4 text-left transition-colors",
+                  isSelected
+                    ? "border-ink bg-ink"
+                    : "border-line bg-surface hover:bg-surface-soft",
                 )}
               >
-                {campaign.year}
-              </span>
-              <span
-                className={cn(
-                  "mt-2 block text-[11.5px] leading-[14px]",
-                  campaign.active ? "text-onDark-muted" : "text-muted",
-                )}
-              >
-                {campaign.stage}
-              </span>
-            </span>
-            <span
-              className={cn(
-                "shrink-0 text-[12px] leading-[15px] font-bold",
-                campaign.active ? "text-accent" : "text-ink-soft",
-              )}
-            >
-              {campaign.percent}%
-            </span>
-          </button>
-        ))}
+                <span className="min-w-0">
+                  <span
+                    className={cn(
+                      "block text-[16px] leading-[19px] font-bold",
+                      isSelected ? "text-onDark" : "text-ink",
+                    )}
+                  >
+                    {campaign.year}
+                  </span>
+                  <span
+                    className={cn(
+                      "mt-2 block text-[11.5px] leading-[14px]",
+                      isSelected ? "text-onDark-muted" : "text-muted",
+                    )}
+                  >
+                    {stageLabel}
+                  </span>
+                </span>
+                <span
+                  className={cn(
+                    "shrink-0 text-[12px] leading-[15px] font-bold",
+                    isSelected ? "text-accent" : "text-ink-soft",
+                  )}
+                >
+                  {campaignPercent}%
+                </span>
+              </button>
+            );
+          })
+        ) : (
+          <p className="rounded-control border border-dashed border-line px-4 py-3 text-[11.5px] leading-[15px] text-muted">
+            Кампании не созданы
+          </p>
+        )}
       </div>
 
       <div className="mt-[clamp(10px,1.6vh,16px)] border-t border-line" />
@@ -154,20 +179,38 @@ export function CampaignsSideCard({
         Сроки кампании
       </p>
 
-      <div className="mt-2 flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11.5px] leading-[14px] text-muted">Приём пожеланий</span>
-          <span className="text-[11.5px] leading-[15px] font-semibold text-ink">
-            01.10 – 31.10
-          </span>
+      {selectedCampaign ? (
+        <div className="mt-2 flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11.5px] leading-[14px] text-muted">Приём пожеланий</span>
+            <span className="whitespace-nowrap text-[11.5px] leading-[15px] font-semibold text-ink">
+              {formatDateShort(selectedCampaign.intake_start_date)} –{" "}
+              {formatDateShort(selectedCampaign.intake_end_date)}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11.5px] leading-[14px] text-muted">Согласование</span>
+            <span className="whitespace-nowrap text-[11.5px] leading-[15px] font-semibold text-ink">
+              {formatDateShort(selectedCampaign.approval_start_date)} –{" "}
+              {formatDateShort(selectedCampaign.approval_end_date)}
+            </span>
+          </div>
         </div>
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11.5px] leading-[14px] text-muted">Согласование</span>
-          <span className="text-[11.5px] leading-[15px] font-semibold text-ink">
-            01.11 – 15.11
-          </span>
+      ) : (
+        <div className="mt-2 flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11.5px] leading-[14px] text-muted">Приём пожеланий</span>
+            <span className="text-[11.5px] leading-[15px] font-semibold text-ink">—</span>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11.5px] leading-[14px] text-muted">Согласование</span>
+            <span className="text-[11.5px] leading-[15px] font-semibold text-ink">—</span>
+          </div>
+          <p className="text-[11.5px] leading-[15px] text-muted">
+            Кампания на {selectedYear} год не создана
+          </p>
         </div>
-      </div>
+      )}
     </section>
   );
 }

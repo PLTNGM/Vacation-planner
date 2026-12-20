@@ -111,6 +111,12 @@ describe("AppHeader", () => {
       if (url.includes(endpoints.calendar.list)) {
         return Promise.resolve(jsonResponse(calendarPayload));
       }
+      if (url.includes(endpoints.campaigns.current)) {
+        return Promise.resolve(jsonResponse({ campaign: null }));
+      }
+      if (url.includes(endpoints.campaigns.list)) {
+        return Promise.resolve(jsonResponse({ items: [], total: 0, limit: 200, offset: 0 }));
+      }
       return Promise.resolve(
         jsonResponse({ items: [], total: 0, unread_count: 0, limit: 20, offset: 0 }),
       );
@@ -149,6 +155,12 @@ describe("AppHeader", () => {
       const url = String(input);
       if (url.includes(endpoints.calendar.list)) {
         return Promise.resolve(jsonResponse({ years: [], days: [] }));
+      }
+      if (url.includes(endpoints.campaigns.current)) {
+        return Promise.resolve(jsonResponse({ campaign: null }));
+      }
+      if (url.includes(endpoints.campaigns.list)) {
+        return Promise.resolve(jsonResponse({ items: [], total: 0, limit: 200, offset: 0 }));
       }
       if (url.includes(endpoints.notifications.read(101)) && init?.method === "POST") {
         items = items.map((item) => (item.id === 101 ? { ...item, is_read: true } : item));
@@ -217,6 +229,12 @@ describe("AppHeader", () => {
       const url = String(input);
       if (url.includes(endpoints.calendar.list)) {
         return Promise.resolve(jsonResponse({ years: [], days: [] }));
+      }
+      if (url.includes(endpoints.campaigns.current)) {
+        return Promise.resolve(jsonResponse({ campaign: null }));
+      }
+      if (url.includes(endpoints.campaigns.list)) {
+        return Promise.resolve(jsonResponse({ items: [], total: 0, limit: 200, offset: 0 }));
       }
       if (url.includes(endpoints.notifications.read(201)) && init?.method === "POST") {
         items = items.map((item) => (item.id === 201 ? { ...item, is_read: true } : item));

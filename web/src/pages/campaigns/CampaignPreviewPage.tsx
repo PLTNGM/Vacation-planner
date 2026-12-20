@@ -1,75 +1,122 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 
-import { useLocation, useNavigate } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 
-import { useToast } from "@/app/providers/useToast";
+import { CAMPAIGN_STATUS_META, useCampaignPreviewQuery } from "@/entities/campaign";
 import {
   CampaignPreviewMainCard,
   CampaignPublishModal,
   CampaignReadyCard,
-  defaultCampaignDraft,
-  defaultCampaignPreview,
-  defaultCampaignPreviewGroups,
-  type CampaignDraft,
+  CampaignRouteError,
+  parsePositiveCampaignId,
+  useCampaignLifecycleActions,
 } from "@/features/campaigns";
-import { Button } from "@/shared/ui";
+import { Button, Skeleton } from "@/shared/ui";
 
-/** A8 · Предпросмотр кампании перед публикацией (`/admin/campaigns/preview`, фрейм 6709). */
+/** A8 · Предпросмотр кампании перед публикацией (`/admin/campaigns/:campaignId/preview`, фрейм 6709). */
 export function CampaignPreviewPage() {
+  const { campaignId } = useParams();
   const navigate = useNavigate();
-  const location = useLocation();
-  const { notify } = useToast();
-  const stateDraft = (location.state as Partial<CampaignDraft> | null) ?? {};
-  const draft: CampaignDraft = { ...defaultCampaignDraft, ...stateDraft };
+
+  const validCampaignId = parsePositiveCampaignId(campaignId);
+  const previewQuery = useCampaignPreviewQuery(validCampaignId);
+  const { publishCampaign, isPublishing } = useCampaignLifecycleActions();
   const [publishOpen, setPublishOpen] = useState(false);
 
-  const publish = () => {
+  const closePublishModal = useCallback(() => {
+    if (!isPublishing) {
+      setPublishOpen(false);
+    }
+  }, [isPublishing]);
+
+  const handleBackToList = () => navigate("/admin/campaigns");
+
+  if (validCampaignId === undefined) {
+    return <CampaignRouteError kind="invalidId" onBackToList={handleBackToList} />;
+  }
+
+  if (previewQuery.isPending) {
+    return (
+      <div aria-label="Загрузка предпросмотра кампании" className="flex min-h-0 flex-1 flex-col gap-4">
+        <div className="flex items-center justify-between gap-4">
+          <div className="space-y-2">
+            <Skeleton className="h-9 w-80" />
+            <Skeleton className="h-4 w-56" />
+          </div>
+          <Skeleton className="h-11 w-48" />
+        </div>
+        <div className="grid min-h-0 flex-1 gap-5 xl:grid-cols-[minmax(0,1010px)_minmax(340px,506px)]">
+          <Skeleton className="h-[620px] w-full rounded-card" />
+          <Skeleton className="h-[620px] w-full rounded-card" />
+        </div>
+      </div>
+    );
+  }
+
+  if (previewQuery.isError || !previewQuery.data) {
+    return (
+      <CampaignRouteError
+        kind="error"
+        error={previewQuery.error}
+        errorTitle="Не удалось загрузить предпросмотр"
+        onBackToList={handleBackToList}
+        onRetry={() => {
+          void previewQuery.refetch();
+        }}
+      />
+    );
+  }
+
+  const preview = previewQuery.data;
+  const { campaign } = preview;
+
+  const handleConfirmPublish = async () => {
+    const ok = await publishCampaign({ id: campaign.id, year: campaign.year });
     setPublishOpen(false);
-    notify({
-      title: `Кампания ${draft.year} опубликована`,
-      description: `Уведомления отправлены ${defaultCampaignPreview.employees} сотрудникам и руководителям`,
-      tone: "success",
-    });
-    navigate("/admin/campaigns");
+    if (ok) {
+      navigate("/admin/campaigns");
+    }
   };
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="text-h1 font-bold text-ink">Предпросмотр кампании {draft.year}</h1>
-          <p className="mt-2 text-body text-muted">Черновик · проверка перед публикацией</p>
+          <h1 className="text-h1 font-bold text-ink">Предпросмотр кампании {campaign.year}</h1>
+          <p className="mt-2 text-body text-muted">
+            {CAMPAIGN_STATUS_META[campaign.status].label} · проверка перед публикацией
+          </p>
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <Button variant="secondary" onClick={() => navigate("/admin/campaigns/new")}>
+          <Button
+            variant="secondary"
+            onClick={() => navigate(`/admin/campaigns/${campaign.id}`)}
+          >
             Назад к настройкам
           </Button>
         </div>
       </header>
 
       <div className="mt-4 grid min-h-0 flex-1 gap-5 xl:grid-cols-[minmax(0,1010px)_minmax(340px,506px)]">
-        <CampaignPreviewMainCard
-          draft={draft}
-          groups={defaultCampaignPreviewGroups}
-          employees={defaultCampaignPreview.employees}
-          rolesCount={defaultCampaignPreview.roles}
-        />
+        <CampaignPreviewMainCard preview={preview} />
 
         <CampaignReadyCard
-          draft={draft}
-          groupsCount={defaultCampaignPreview.groups}
-          calendarEdition={defaultCampaignPreview.calendarEdition}
+          preview={preview}
+          isPublishing={isPublishing}
           onPublish={() => setPublishOpen(true)}
         />
       </div>
 
       {publishOpen ? (
         <CampaignPublishModal
-          year={draft.year}
-          employees={defaultCampaignPreview.employees}
-          onClose={() => setPublishOpen(false)}
-          onConfirm={publish}
+          year={String(campaign.year)}
+          employees={preview.active_employees_total}
+          isLoading={isPublishing}
+          onClose={closePublishModal}
+          onConfirm={() => {
+            void handleConfirmPublish();
+          }}
         />
       ) : null}
     </div>

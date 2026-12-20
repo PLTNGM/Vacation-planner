@@ -3,6 +3,7 @@ import { Button, Modal } from "@/shared/ui";
 type CampaignPublishModalProps = {
   year: string;
   employees: number;
+  isLoading?: boolean;
   onClose: () => void;
   onConfirm: () => void;
 };
@@ -11,6 +12,7 @@ type CampaignPublishModalProps = {
 export function CampaignPublishModal({
   year,
   employees,
+  isLoading = false,
   onClose,
   onConfirm,
 }: CampaignPublishModalProps) {
@@ -18,14 +20,18 @@ export function CampaignPublishModal({
     <Modal
       open
       title={`Опубликовать кампанию ${year}?`}
-      description="После публикации сотрудники и руководители получат уведомления"
-      onClose={onClose}
+      description="После публикации кампания перейдёт в статус «Активна»"
+      onClose={() => {
+        if (!isLoading) onClose();
+      }}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose}>
+          <Button variant="secondary" onClick={onClose} disabled={isLoading}>
             Отмена
           </Button>
-          <Button onClick={onConfirm}>Опубликовать</Button>
+          <Button onClick={onConfirm} disabled={isLoading}>
+            {isLoading ? "Публикация..." : "Опубликовать"}
+          </Button>
         </>
       }
     >

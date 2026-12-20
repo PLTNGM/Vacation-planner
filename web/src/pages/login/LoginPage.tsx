@@ -8,8 +8,10 @@ import { z } from "zod";
 import { useAuth } from "@/app/providers/useAuth";
 import { useToast } from "@/app/providers/useToast";
 import { AuthLoadingScreen } from "@/app/router/guards/AuthLoadingScreen";
+import { usePublicCurrentCampaignQuery } from "@/entities/campaign";
 import { applyFormApiError } from "@/shared/api/errors";
 import { getHomeRouteForRole } from "@/shared/config/permissions";
+import { formatDateRu } from "@/shared/lib/date";
 import { Button, Input, Logo } from "@/shared/ui";
 
 function getSafeFrom(state: unknown): string | null {
@@ -43,6 +45,8 @@ export function LoginPage() {
   const location = useLocation();
   const safeFrom = getSafeFrom(location.state);
   const [serverError, setServerError] = useState<string | null>(null);
+  const publicCampaignQuery = usePublicCurrentCampaignQuery({ enabled: !isLoading && !user });
+  const publicCampaign = publicCampaignQuery.data?.campaign ?? null;
 
   const {
     register,
@@ -222,14 +226,16 @@ export function LoginPage() {
               Войти через корпоративный SSO
             </Button>
 
-            <div className="mt-6 rounded-control bg-surface-soft px-4 py-3">
-              <p className="text-cell font-semibold text-ink">
-                Кампания {currentYear} · сбор пожеланий
-              </p>
-              <p className="mt-1 text-micro text-muted">
-                Приём до 31 октября {currentYear}
-              </p>
-            </div>
+            {publicCampaign ? (
+              <div className="mt-6 rounded-control bg-surface-soft px-4 py-3">
+                <p className="text-cell font-semibold text-ink">
+                  Кампания {publicCampaign.year} · сбор пожеланий
+                </p>
+                <p className="mt-1 text-micro text-muted">
+                  Приём до {formatDateRu(publicCampaign.intake_end_date)}
+                </p>
+              </div>
+            ) : null}
 
             <p className="mt-6 text-center text-micro text-faint">
               Доступ выдаёт администратор. Если пароль утерян — обратитесь в поддержку.

@@ -23,6 +23,7 @@ const PUBLIC_AUTH_PATHS = new Set<string>([
   endpoints.auth.refresh,
   endpoints.auth.logout,
   endpoints.auth.register,
+  endpoints.campaigns.publicCurrent,
 ]);
 
 let inFlightRefresh: Promise<AuthTokenResponse> | null = null;
