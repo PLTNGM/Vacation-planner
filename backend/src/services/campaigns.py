@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import Any, overload
 
 from fastapi import HTTPException, status
 from sqlalchemy import ColumnElement, String, and_, case, cast, exists, func, select
@@ -62,6 +62,36 @@ class CampaignProgressAggregates:
     progress_percent: float
 
 
+@dataclass(frozen=True, slots=True)
+class _CampaignMergedValues:
+    """Итоговые типизированные значения отслеживаемых полей кампании после слияния с патчем."""
+
+    year: int
+    intake_start_date: date
+    intake_end_date: date
+    approval_start_date: date
+    approval_end_date: date
+    min_continuous_days: int
+    max_periods: int
+    responsible_account_id: int
+
+
+@dataclass(frozen=True, slots=True)
+class _GroupStats:
+    """Статистика активных участников и ролей в контрольной группе для предпросмотра публикации."""
+
+    active_members_count: int
+    roles_count: int
+
+
+@overload
+def resolve_account_display_name(account: Account, *, viewer: Account) -> str: ...
+
+
+@overload
+def resolve_account_display_name(account: Account | None, *, viewer: Account) -> str | None: ...
+
+
 def resolve_account_display_name(account: Account | None, *, viewer: Account) -> str | None:
     """Возвращает отображаемое имя учётной записи с учётом правила приватности для технического admin."""
     if account is None:
@@ -71,13 +101,6 @@ def resolve_account_display_name(account: Account | None, *, viewer: Account) ->
     if viewer.system_role == SystemRole.ADMIN:
         return account.email
     return "Администратор системы"
-
-
-def resolve_required_display_name(account: Account, *, viewer: Account) -> str:
-    """Возвращает обязательное отображаемое имя ответственной учётной записи."""
-    display_name = resolve_account_display_name(account, viewer=viewer)
-    assert display_name is not None
-    return display_name
 
 
 async def fetch_campaign_progress_aggregates(
@@ -163,7 +186,7 @@ def campaign_to_response(
         min_continuous_days=campaign.min_continuous_days,
         max_periods=campaign.max_periods,
         responsible_account_id=campaign.responsible_account_id,
-        responsible_display_name=resolve_required_display_name(campaign.responsible_account, viewer=viewer),
+        responsible_display_name=resolve_account_display_name(campaign.responsible_account, viewer=viewer),
         active_employees_total=aggregates.active_employees_total,
         active_groups_total=aggregates.active_groups_total,
         filled_employees_count=aggregates.filled_employees_count,
@@ -175,38 +198,31 @@ def campaign_to_response(
     )
 
 
-def validate_campaign_dates(
-    *,
-    year: int,
-    intake_start_date: date,
-    intake_end_date: date,
-    approval_start_date: date,
-    approval_end_date: date,
-) -> None:
+def validate_campaign_dates(schedule: CampaignCreate | _CampaignMergedValues) -> None:
     """Проверяет согласованность дат этапов кампании планирования (422 при нарушении)."""
     errors: list[ValidationErrorItem] = []
-    if intake_start_date > intake_end_date:
+    if schedule.intake_start_date > schedule.intake_end_date:
         errors.append(
             validation_error_item(
                 ("body", "intake_end_date"),
-                "Дата окончания приёма пожеланий не может быть раньше даты начала",
+                "Дата окончания приёма заявок на отпуск не может быть раньше даты начала",
             )
         )
-    if approval_start_date > approval_end_date:
+    if schedule.approval_start_date > schedule.approval_end_date:
         errors.append(
             validation_error_item(
                 ("body", "approval_end_date"),
                 "Дата окончания согласования не может быть раньше даты начала",
             )
         )
-    if approval_start_date < intake_end_date:
+    if schedule.approval_start_date < schedule.intake_end_date:
         errors.append(
             validation_error_item(
                 ("body", "approval_start_date"),
-                "Дата начала согласования не может быть раньше окончания приёма пожеланий",
+                "Дата начала согласования не может быть раньше окончания приёма заявок на отпуск",
             )
         )
-    if approval_end_date.year > year:
+    if schedule.approval_end_date.year > schedule.year:
         errors.append(
             validation_error_item(
                 ("body", "approval_end_date"),
@@ -227,48 +243,22 @@ async def resolve_responsible_admin_account(
     if responsible_account_id is None or responsible_account_id == current_account.id:
         return current_account
 
+    def _responsible_validation_error(message: str) -> HTTPException:
+        return HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=[validation_error_item(("body", "responsible_account_id"), message)],
+        )
+
     stmt = select(Account).options(joinedload(Account.employee)).where(Account.id == responsible_account_id)
     account = (await db.execute(stmt)).scalar_one_or_none()
     if account is None:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=[
-                validation_error_item(
-                    ("body", "responsible_account_id"),
-                    f"Учётная запись с id={responsible_account_id} не найдена",
-                )
-            ],
-        )
+        raise _responsible_validation_error(f"Учётная запись с id={responsible_account_id} не найдена")
     if not account.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=[
-                validation_error_item(
-                    ("body", "responsible_account_id"),
-                    "Ответственная учётная запись неактивна",
-                )
-            ],
-        )
+        raise _responsible_validation_error("Ответственная учётная запись неактивна")
     if account.employee_id is not None and (account.employee is None or not account.employee.is_active):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=[
-                validation_error_item(
-                    ("body", "responsible_account_id"),
-                    "Связанный сотрудник ответственной учётной записи архивирован",
-                )
-            ],
-        )
+        raise _responsible_validation_error("Связанный сотрудник ответственной учётной записи архивирован")
     if account.system_role != SystemRole.ADMIN:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=[
-                validation_error_item(
-                    ("body", "responsible_account_id"),
-                    "Ответственным за кампанию может быть только администратор",
-                )
-            ],
-        )
+        raise _responsible_validation_error("Ответственным за кампанию может быть только администратор")
     return account
 
 
@@ -290,6 +280,22 @@ async def ensure_campaign_year_available(
         )
 
 
+async def _commit_campaign_or_year_conflict(
+    db: AsyncSession,
+    *,
+    year: int,
+    exclude_campaign_id: int | None = None,
+) -> None:
+    """Фиксирует изменения кампании в БД и преобразует конфликт уникальности года в 409 Conflict."""
+    try:
+        await db.flush()
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        await ensure_campaign_year_available(db, year, exclude_campaign_id=exclude_campaign_id)
+        raise
+
+
 async def create_campaign(
     db: AsyncSession,
     payload: CampaignCreate,
@@ -297,13 +303,7 @@ async def create_campaign(
     current_account: Account,
 ) -> CampaignResponse:
     """Создаёт новую кампанию планирования в статусе черновика и событие created."""
-    validate_campaign_dates(
-        year=payload.year,
-        intake_start_date=payload.intake_start_date,
-        intake_end_date=payload.intake_end_date,
-        approval_start_date=payload.approval_start_date,
-        approval_end_date=payload.approval_end_date,
-    )
+    validate_campaign_dates(payload)
     responsible_account = await resolve_responsible_admin_account(
         db,
         payload.responsible_account_id,
@@ -324,21 +324,15 @@ async def create_campaign(
         responsible_account=responsible_account,
     )
     db.add(campaign)
-    try:
-        await db.flush()
-        db.add(
-            PlanningCampaignEvent(
-                campaign_id=campaign.id,
-                event_type=CampaignEventType.CREATED,
-                actor_account_id=current_account.id,
-                changes={},
-            )
+    db.add(
+        PlanningCampaignEvent(
+            campaign=campaign,
+            event_type=CampaignEventType.CREATED,
+            actor_account_id=current_account.id,
+            changes={},
         )
-        await db.commit()
-    except IntegrityError as exc:
-        await db.rollback()
-        await ensure_campaign_year_available(db, payload.year)
-        raise exc
+    )
+    await _commit_campaign_or_year_conflict(db, year=payload.year)
     await db.refresh(campaign)
     aggregates = (await fetch_campaign_progress_aggregates(db, [campaign.year]))[campaign.year]
     return campaign_to_response(campaign, aggregates=aggregates, viewer=current_account)
@@ -483,15 +477,28 @@ async def _lock_campaign_or_404(
 def _compute_campaign_patch_diff(
     campaign: PlanningCampaign,
     payload: CampaignUpdate,
-) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+) -> tuple[_CampaignMergedValues, dict[str, dict[str, Any]]]:
     """Вычисляет итоговые значения полей и diff изменений для события updated."""
-    merged: dict[str, Any] = {}
+    merged = _CampaignMergedValues(
+        year=payload.year if payload.year is not None else campaign.year,
+        intake_start_date=(payload.intake_start_date if payload.intake_start_date is not None else campaign.intake_start_date),
+        intake_end_date=(payload.intake_end_date if payload.intake_end_date is not None else campaign.intake_end_date),
+        approval_start_date=(
+            payload.approval_start_date if payload.approval_start_date is not None else campaign.approval_start_date
+        ),
+        approval_end_date=(payload.approval_end_date if payload.approval_end_date is not None else campaign.approval_end_date),
+        min_continuous_days=(
+            payload.min_continuous_days if payload.min_continuous_days is not None else campaign.min_continuous_days
+        ),
+        max_periods=payload.max_periods if payload.max_periods is not None else campaign.max_periods,
+        responsible_account_id=(
+            payload.responsible_account_id if payload.responsible_account_id is not None else campaign.responsible_account_id
+        ),
+    )
     changes: dict[str, dict[str, Any]] = {}
     for field_name in CAMPAIGN_TRACKED_FIELDS:
         old_val = getattr(campaign, field_name)
-        patch_val = getattr(payload, field_name)
-        new_val = patch_val if patch_val is not None else old_val
-        merged[field_name] = new_val
+        new_val = getattr(merged, field_name)
         if new_val != old_val:
             changes[field_name] = {
                 "old": _serialize_change_value(old_val),
@@ -536,29 +543,22 @@ async def update_campaign(
     merged, changes = _compute_campaign_patch_diff(campaign, payload)
     _ensure_campaign_editable(campaign, payload, changes)
 
-    validate_campaign_dates(
-        year=merged["year"],
-        intake_start_date=merged["intake_start_date"],
-        intake_end_date=merged["intake_end_date"],
-        approval_start_date=merged["approval_start_date"],
-        approval_end_date=merged["approval_end_date"],
-    )
+    validate_campaign_dates(merged)
 
     new_responsible_account = campaign.responsible_account
-    if merged["responsible_account_id"] != campaign.responsible_account_id:
+    if merged.responsible_account_id != campaign.responsible_account_id:
         new_responsible_account = await resolve_responsible_admin_account(
             db,
-            merged["responsible_account_id"],
+            merged.responsible_account_id,
             current_account=current_account,
         )
 
-    new_year: int = merged["year"]
-    if new_year != campaign.year:
-        await ensure_campaign_year_available(db, new_year, exclude_campaign_id=campaign.id)
+    if merged.year != campaign.year:
+        await ensure_campaign_year_available(db, merged.year, exclude_campaign_id=campaign.id)
 
     for field_name in CAMPAIGN_TRACKED_FIELDS:
         if field_name in changes:
-            setattr(campaign, field_name, merged[field_name])
+            setattr(campaign, field_name, getattr(merged, field_name))
     if new_responsible_account is not campaign.responsible_account:
         campaign.responsible_account = new_responsible_account
 
@@ -575,13 +575,7 @@ async def update_campaign(
         )
 
     if changes or should_record_event:
-        try:
-            await db.flush()
-            await db.commit()
-        except IntegrityError as exc:
-            await db.rollback()
-            await ensure_campaign_year_available(db, new_year, exclude_campaign_id=campaign_id)
-            raise exc
+        await _commit_campaign_or_year_conflict(db, year=merged.year, exclude_campaign_id=campaign_id)
         await db.refresh(campaign)
 
     aggregates = (await fetch_campaign_progress_aggregates(db, [campaign.year]))[campaign.year]
@@ -687,7 +681,7 @@ async def get_campaign_preview(
     active_groups_total = len(active_groups)
     active_employees_total = aggregates.active_employees_total
 
-    stats_by_group: dict[int, tuple[int, int]] = {}
+    stats_by_group: dict[int, _GroupStats] = {}
     if active_groups:
         group_ids = [group.id for group in active_groups]
         group_stats_stmt = (
@@ -704,19 +698,25 @@ async def get_campaign_preview(
             .group_by(GroupRoleAssignment.control_group_id)
         )
         stats_by_group = {
-            int(group_id): (int(members_cnt), int(roles_cnt))
+            int(group_id): _GroupStats(
+                active_members_count=int(members_cnt),
+                roles_count=int(roles_cnt),
+            )
             for group_id, members_cnt, roles_cnt in (await db.execute(group_stats_stmt)).all()
         }
 
-    groups_items = [
-        CampaignPreviewGroupItem(
-            id=group.id,
-            name=group.name,
-            active_members_count=stats_by_group.get(group.id, (0, 0))[0],
-            roles_count=stats_by_group.get(group.id, (0, 0))[1],
+    empty_stats = _GroupStats(active_members_count=0, roles_count=0)
+    groups_items: list[CampaignPreviewGroupItem] = []
+    for group in active_groups:
+        stats = stats_by_group.get(group.id, empty_stats)
+        groups_items.append(
+            CampaignPreviewGroupItem(
+                id=group.id,
+                name=group.name,
+                active_members_count=stats.active_members_count,
+                roles_count=stats.roles_count,
+            )
         )
-        for group in active_groups
-    ]
 
     roles_count = int(
         (

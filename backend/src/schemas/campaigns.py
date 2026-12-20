@@ -1,13 +1,17 @@
 from datetime import date, datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictInt
 
 from src.models.calendar import MAX_YEAR, MIN_YEAR
 from src.models.planning_campaign import CampaignEventType, CampaignStatus
 from src.schemas.calendar import CalendarYearMetaResponse
 from src.schemas.common import normalize_optional_text
-from src.schemas.vacations import validate_year_range
+
+OptionalComment = Annotated[
+    Annotated[str, Field(max_length=500)] | None,
+    BeforeValidator(normalize_optional_text),
+]
 
 
 class CampaignCreate(BaseModel):
@@ -21,12 +25,6 @@ class CampaignCreate(BaseModel):
     min_continuous_days: StrictInt = Field(default=14, ge=1, le=366)
     max_periods: StrictInt = Field(default=3, ge=1, le=50)
     responsible_account_id: StrictInt | None = Field(default=None, ge=1)
-
-    @field_validator("intake_start_date", "intake_end_date", "approval_start_date", "approval_end_date")
-    @classmethod
-    def _validate_date_year_range(cls, value: date) -> date:
-        """Проверяет, что год даты входит в поддерживаемый диапазон календаря."""
-        return validate_year_range(value)
 
 
 class CampaignUpdate(BaseModel):
@@ -43,21 +41,7 @@ class CampaignUpdate(BaseModel):
     max_periods: StrictInt | None = Field(default=None, ge=1, le=50)
     responsible_account_id: StrictInt | None = Field(default=None, ge=1)
     confirm_active_edit: bool = False
-    comment: str | None = Field(default=None, max_length=500)
-
-    @field_validator("comment", mode="before")
-    @classmethod
-    def _normalize_comment(cls, value: object) -> object:
-        """Преобразует пустой комментарий в None."""
-        return normalize_optional_text(value)
-
-    @field_validator("intake_start_date", "intake_end_date", "approval_start_date", "approval_end_date")
-    @classmethod
-    def _validate_date_year_range(cls, value: date | None) -> date | None:
-        """Проверяет, что год переданной даты входит в поддерживаемый диапазон календаря."""
-        if value is not None:
-            return validate_year_range(value)
-        return None
+    comment: OptionalComment = None
 
 
 class CampaignResponse(BaseModel):
@@ -195,10 +179,4 @@ class CampaignLifecycleActionRequest(BaseModel):
 
     model_config = ConfigDict(str_strip_whitespace=True)
 
-    comment: str | None = Field(default=None, max_length=500)
-
-    @field_validator("comment", mode="before")
-    @classmethod
-    def _normalize_comment(cls, value: object) -> object:
-        """Преобразует пустой комментарий в None."""
-        return normalize_optional_text(value)
+    comment: OptionalComment = None
