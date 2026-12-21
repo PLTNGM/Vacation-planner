@@ -361,7 +361,12 @@ describe("AdminDashboardPage", () => {
 
       if (url.pathname === "/api/v1/campaigns") {
         return Promise.resolve(
-          jsonResponse({ items: sampleCampaigns, total: sampleCampaigns.length, limit: 200, offset: 0 }),
+          jsonResponse({
+            items: sampleCampaigns,
+            total: sampleCampaigns.length,
+            limit: 200,
+            offset: 0,
+          }),
         );
       }
 
@@ -372,17 +377,32 @@ describe("AdminDashboardPage", () => {
 
         if (dateFrom === "2025-01-01" && dateTo === "2025-12-31") {
           return Promise.resolve(
-            jsonResponse({ items: requests2025, total: requests2025.length, limit: 200, offset: 0 }),
+            jsonResponse({
+              items: requests2025,
+              total: requests2025.length,
+              limit: 200,
+              offset: 0,
+            }),
           );
         }
         if (dateFrom === "2026-01-01" && dateTo === "2026-12-31") {
           return Promise.resolve(
-            jsonResponse({ items: requests2026, total: requests2026.length, limit: 200, offset: 0 }),
+            jsonResponse({
+              items: requests2026,
+              total: requests2026.length,
+              limit: 200,
+              offset: 0,
+            }),
           );
         }
         if (dateFrom === "2027-01-01" && dateTo === "2027-12-31") {
           return Promise.resolve(
-            jsonResponse({ items: requests2027, total: requests2027.length, limit: 200, offset: 0 }),
+            jsonResponse({
+              items: requests2027,
+              total: requests2027.length,
+              limit: 200,
+              offset: 0,
+            }),
           );
         }
       }
@@ -414,6 +434,8 @@ describe("AdminDashboardPage", () => {
     ).toHaveAttribute("aria-pressed", "false");
     expect(within(campaignsCard).getByText("05.10.2025 – 25.10.2025")).toBeInTheDocument();
     expect(within(campaignsCard).getByText("01.11.2025 – 20.11.2025")).toBeInTheDocument();
+    expect(within(campaignsCard).getAllByText("43%")).toHaveLength(2);
+    expect(within(campaignsCard).queryByText("50%")).not.toBeInTheDocument();
 
     const remindButton = within(campaignsCard).getByRole("button", {
       name: /Напомнить 2 сотрудникам/,
@@ -633,7 +655,12 @@ describe("AdminDashboardPage", () => {
       }
       if (url.pathname === "/api/v1/campaigns") {
         return Promise.resolve(
-          jsonResponse({ items: sampleCampaigns, total: sampleCampaigns.length, limit: 200, offset: 0 }),
+          jsonResponse({
+            items: sampleCampaigns,
+            total: sampleCampaigns.length,
+            limit: 200,
+            offset: 0,
+          }),
         );
       }
       if (url.pathname === "/api/v1/vacation-requests") {
@@ -675,10 +702,7 @@ describe("AdminDashboardPage", () => {
       expect(screen.getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
     });
 
-    expect(screen.getByRole("tab", { name: "Обзор" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expect(screen.getByRole("tab", { name: "Обзор" })).toHaveAttribute("aria-selected", "true");
     await userEvent.click(screen.getByRole("tab", { name: "Диаграмма" }));
 
     await waitFor(() => {
@@ -818,7 +842,12 @@ describe("AdminDashboardPage", () => {
       }
       if (url.pathname === "/api/v1/campaigns") {
         return Promise.resolve(
-          jsonResponse({ items: sampleCampaigns, total: sampleCampaigns.length, limit: 200, offset: 0 }),
+          jsonResponse({
+            items: sampleCampaigns,
+            total: sampleCampaigns.length,
+            limit: 200,
+            offset: 0,
+          }),
         );
       }
       if (url.pathname === "/api/v1/vacation-requests") {
@@ -956,7 +985,12 @@ describe("AdminDashboardPage", () => {
       }
       if (url.pathname === "/api/v1/campaigns") {
         return Promise.resolve(
-          jsonResponse({ items: sampleCampaigns, total: sampleCampaigns.length, limit: 200, offset: 0 }),
+          jsonResponse({
+            items: sampleCampaigns,
+            total: sampleCampaigns.length,
+            limit: 200,
+            offset: 0,
+          }),
         );
       }
       if (url.pathname === "/api/v1/vacation-requests") {
@@ -1027,7 +1061,12 @@ describe("AdminDashboardPage", () => {
       }
       if (url.pathname === "/api/v1/campaigns") {
         return Promise.resolve(
-          jsonResponse({ items: sampleCampaigns, total: sampleCampaigns.length, limit: 200, offset: 0 }),
+          jsonResponse({
+            items: sampleCampaigns,
+            total: sampleCampaigns.length,
+            limit: 200,
+            offset: 0,
+          }),
         );
       }
       if (url.pathname === "/api/v1/vacation-requests") {
@@ -1140,12 +1179,22 @@ describe("AdminDashboardPage", () => {
         requestedYears.push(dateFrom.slice(0, 4));
         if (dateFrom === "2025-01-01") {
           return Promise.resolve(
-            jsonResponse({ items: requests2025, total: requests2025.length, limit: 200, offset: 0 }),
+            jsonResponse({
+              items: requests2025,
+              total: requests2025.length,
+              limit: 200,
+              offset: 0,
+            }),
           );
         }
         if (dateFrom === "2027-01-01") {
           return Promise.resolve(
-            jsonResponse({ items: requests2027, total: requests2027.length, limit: 200, offset: 0 }),
+            jsonResponse({
+              items: requests2027,
+              total: requests2027.length,
+              limit: 200,
+              offset: 0,
+            }),
           );
         }
         return Promise.resolve(
@@ -1166,13 +1215,21 @@ describe("AdminDashboardPage", () => {
 
     const campaignsCard = screen.getByRole("region", { name: "Кампании" });
     await waitFor(() => {
-      expect(within(campaignsCard).getByText("Кампания на 2027 год не создана")).toBeInTheDocument();
+      expect(
+        within(campaignsCard).getByText("Кампания на 2027 год не создана"),
+      ).toBeInTheDocument();
     });
     expect(within(campaignsCard).getAllByText("—")).toHaveLength(2);
     expect(screen.getAllByText("Кампания на 2027 год не создана")).toHaveLength(2);
+    expect(within(campaignsCard).queryByText("Текущая кампания")).not.toBeInTheDocument();
+    expect(
+      within(campaignsCard).queryByRole("button", { name: /Напомнить/ }),
+    ).not.toBeInTheDocument();
 
     // Клик по кампании 2025 в CampaignsSideCard переключает selectedYear на 2025
-    await userEvent.click(within(campaignsCard).getByRole("button", { name: /2025.*Завершена.*100%/ }));
+    await userEvent.click(
+      within(campaignsCard).getByRole("button", { name: /2025.*Завершена.*100%/ }),
+    );
 
     await waitFor(() => {
       expect(screen.getByTestId("selected-year")).toHaveTextContent("2025");
