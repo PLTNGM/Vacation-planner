@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from src.config import settings
-from src.models.account import Account, SystemRole
+from src.models.account import Account, ResponsibilityScope, SystemRole
 from src.models.calendar import CalendarDay, CalendarYear, DaySource, DayType, Holiday
 from src.models.collision_notification import (
     CollisionNotification,
@@ -33,7 +33,7 @@ from src.services.security import hash_password
 TRUNCATE_ALL_SQL = (
     "TRUNCATE TABLE planning_campaign_events, planning_campaigns, refresh_tokens, account_invites, "
     "collision_notifications, vacation_balance_entries, vacation_requests, group_role_assignments, "
-    "accounts, control_groups, employees, departments, positions, roles, "
+    "account_scope_groups, accounts, control_groups, employees, departments, positions, roles, "
     "calendar_days, holidays, calendar_years RESTART IDENTITY CASCADE"
 )
 
@@ -754,6 +754,9 @@ async def _seed_accounts(
                 password_hash=hash_password(password),
                 system_role=sys_role,
                 is_active=True,
+                responsibility_scope=(
+                    ResponsibilityScope.ALL if sys_role in (SystemRole.ADMIN, SystemRole.MANAGER) else ResponsibilityScope.NONE
+                ),
             )
             session.add(existing)
             await session.flush()

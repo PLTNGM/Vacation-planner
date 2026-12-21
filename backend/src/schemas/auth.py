@@ -3,7 +3,7 @@ from typing import Annotated, Literal, overload
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field, field_validator
 
-from src.models.account import SystemRole
+from src.models.account import ResponsibilityScope, SystemRole
 from src.services.security import PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, validate_password_policy
 
 PasswordStr = Annotated[
@@ -39,6 +39,9 @@ class AccountResponse(BaseModel):
     email: str
     system_role: SystemRole
     is_active: bool
+    responsibility_scope: ResponsibilityScope
+    scope_department_id: int | None
+    scope_group_ids: list[int]
     last_login_at: datetime | None
     created_at: datetime
     updated_at: datetime

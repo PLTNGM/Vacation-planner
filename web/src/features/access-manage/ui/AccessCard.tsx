@@ -16,12 +16,12 @@ import { Button, Select, Switch } from "@/shared/ui";
 import {
   getAccountDisplayName,
   getInitials,
-  readAccountScope,
   ROLE_DESCRIPTIONS,
   ROLE_ORDER,
+  scopeFromAccount,
   scopesEqual,
+  scopeToAccountUpdate,
   validateScope,
-  writeAccountScope,
   type ResponsibilityScope,
   type ResponsibilityScopeKind,
 } from "../model/access";
@@ -66,7 +66,7 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
 
   const displayName = getAccountDisplayName(account);
   const [initialScope, setInitialScope] = useState<ResponsibilityScope>(() =>
-    readAccountScope(account.id, account.system_role),
+    scopeFromAccount(account),
   );
   const [role, setRole] = useState<SystemRole>(account.system_role);
   const [active, setActive] = useState(account.is_active);
@@ -123,15 +123,17 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
     const scopeChanged = !scopesEqual(scope, initialScope);
 
     try {
-      if (roleChanged || activeChanged) {
-        await updateMutation.mutateAsync({
+      if (roleChanged || activeChanged || scopeChanged) {
+        const saved = await updateMutation.mutateAsync({
           accountId: account.id,
-          payload: { system_role: role, is_active: active },
+          payload: {
+            ...(roleChanged || activeChanged
+              ? { system_role: role, is_active: active }
+              : {}),
+            ...(scopeChanged ? scopeToAccountUpdate(scope) : {}),
+          },
         });
-      }
-      if (scopeChanged) {
-        writeAccountScope(account.id, scope);
-        setInitialScope(scope);
+        setInitialScope(scopeFromAccount(saved));
       }
       notify({
         title: "Изменения сохранены",

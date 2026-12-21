@@ -67,6 +67,9 @@ const sampleAccounts: AccountResponse[] = [
     email: "admin@company.ru",
     system_role: "admin",
     is_active: true,
+    responsibility_scope: "all",
+    scope_department_id: null,
+    scope_group_ids: [],
     last_login_at: null,
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
@@ -78,6 +81,9 @@ const sampleAccounts: AccountResponse[] = [
     email: "ivanova@company.ru",
     system_role: "manager",
     is_active: true,
+    responsibility_scope: "department",
+    scope_department_id: 1,
+    scope_group_ids: [],
     last_login_at: null,
     created_at: "2026-01-02T00:00:00Z",
     updated_at: "2026-01-02T00:00:00Z",
@@ -89,11 +95,31 @@ const sampleAccounts: AccountResponse[] = [
     email: "petrov@company.ru",
     system_role: "employee",
     is_active: true,
+    responsibility_scope: "none",
+    scope_department_id: null,
+    scope_group_ids: [],
     last_login_at: null,
     created_at: "2026-01-03T00:00:00Z",
     updated_at: "2026-01-03T00:00:00Z",
   },
 ];
+
+const groupsResponse = {
+  items: [
+    {
+      id: 5,
+      name: "Команда Альфа",
+      description: null,
+      is_active: true,
+      active_members_count: 2,
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    },
+  ],
+  total: 1,
+  limit: 200,
+  offset: 0,
+};
 
 const departmentsResponse = [
   {
@@ -133,7 +159,7 @@ describe("AccessPage", () => {
         return jsonResponse(departmentsResponse);
       }
       if (url.pathname === "/api/v1/control-groups") {
-        return jsonResponse({ items: [], total: 0, limit: 200, offset: 0 });
+        return jsonResponse(groupsResponse);
       }
       if (url.pathname === "/api/v1/accounts" && method === "GET") {
         const q = url.searchParams.get("q")?.toLowerCase() ?? "";
@@ -156,6 +182,17 @@ describe("AccessPage", () => {
         }
         if (typeof body?.is_active === "boolean") {
           target.is_active = body.is_active;
+        }
+        if (typeof body?.responsibility_scope === "string") {
+          target.responsibility_scope =
+            body.responsibility_scope as AccountResponse["responsibility_scope"];
+        }
+        if ("scope_department_id" in (body ?? {})) {
+          target.scope_department_id =
+            typeof body?.scope_department_id === "number" ? body.scope_department_id : null;
+        }
+        if (Array.isArray(body?.scope_group_ids)) {
+          target.scope_group_ids = body.scope_group_ids as number[];
         }
         accounts = accounts.map((account) => (account.id === target.id ? { ...target } : account));
         return jsonResponse(target);
@@ -212,9 +249,56 @@ describe("AccessPage", () => {
     await user.click(screen.getByRole("button", { name: "Сохранить изменения" }));
 
     await waitFor(() => {
-      expect(patches).toEqual([{ id: 3, body: { system_role: "manager", is_active: true } }]);
+      expect(patches).toEqual([
+        {
+          id: 3,
+          body: {
+            system_role: "manager",
+            is_active: true,
+            responsibility_scope: "all",
+            scope_department_id: null,
+            scope_group_ids: [],
+          },
+        },
+      ]);
     });
     expect(await screen.findByText("Изменения сохранены")).toBeInTheDocument();
+  });
+
+  it("показывает область из API и сохраняет контрольные группы через PATCH без localStorage", async () => {
+    const patches: Array<{ id: number; body: Record<string, unknown> }> = [];
+    setupFetch({
+      onPatch: (id, body) => {
+        patches.push({ id, body });
+      },
+    });
+    const user = userEvent.setup();
+    renderAccessPage();
+
+    expect(await screen.findByText("Разработка")).toBeInTheDocument();
+
+    await user.click(await screen.findByText("Петров Иван Андреевич"));
+    await user.click(await screen.findByRole("radio", { name: "Контрольные группы" }));
+    await user.click(await screen.findByRole("checkbox", { name: "Команда Альфа" }));
+    await user.click(screen.getByRole("button", { name: "Сохранить изменения" }));
+
+    await waitFor(() => {
+      expect(patches).toEqual([
+        {
+          id: 3,
+          body: {
+            responsibility_scope: "groups",
+            scope_department_id: null,
+            scope_group_ids: [5],
+          },
+        },
+      ]);
+    });
+    await waitFor(() => {
+      expect(screen.getAllByText("Команда Альфа").length).toBeGreaterThan(0);
+    });
+    expect(screen.getByRole("checkbox", { name: "Команда Альфа" })).toBeChecked();
+    expect(window.localStorage.getItem("vlp:access-scopes:v1")).toBeNull();
   });
 
   it("запрещает блокировку последнего администратора и блокирует обычного пользователя", async () => {

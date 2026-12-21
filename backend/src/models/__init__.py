@@ -1,4 +1,11 @@
-from src.models.account import Account, AccountInvite, RefreshToken, SystemRole
+from src.models.account import (
+    Account,
+    AccountInvite,
+    AccountScopeGroup,
+    RefreshToken,
+    ResponsibilityScope,
+    SystemRole,
+)
 from src.models.calendar import CalendarDay, CalendarYear, DaySource, DayType, Holiday
 from src.models.collision_notification import (
     CollisionNotification,
@@ -23,6 +30,7 @@ from src.models.vacation_request import VacationRequest, VacationRequestStatus
 __all__ = [
     "Account",
     "AccountInvite",
+    "AccountScopeGroup",
     "BalanceEntryType",
     "CalendarDay",
     "CalendarYear",
@@ -42,6 +50,7 @@ __all__ = [
     "PlanningCampaignEvent",
     "Position",
     "RefreshToken",
+    "ResponsibilityScope",
     "Role",
     "SystemRole",
     "VacationBalanceEntry",

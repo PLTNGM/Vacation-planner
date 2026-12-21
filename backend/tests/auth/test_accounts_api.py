@@ -117,6 +117,9 @@ async def test_list_and_get_accounts_rbac_filters_and_search(
     assert detail["email"] == "e.sokolova@company.ru"
     assert detail["system_role"] == "manager"
     assert detail["is_active"] is True
+    assert detail["responsibility_scope"] == "none"
+    assert detail["scope_department_id"] is None
+    assert detail["scope_group_ids"] == []
 
     assert (await client.get("/api/v1/accounts/999999")).status_code == 404
     assert (await client.get("/api/v1/accounts/invites")).status_code == 200
@@ -212,6 +215,9 @@ async def test_create_account_for_employee_and_technical_admin(
     assert tech["email"] == "tech.admin@company.ru"
     assert tech["system_role"] == "admin"
     assert tech["is_active"] is True
+    assert tech["responsibility_scope"] == "all"
+    assert tech["scope_department_id"] is None
+    assert tech["scope_group_ids"] == []
 
 
 async def test_create_account_validation_and_conflicts(client: AsyncClient) -> None:
@@ -388,9 +394,13 @@ async def test_patch_account_role_status_refresh_revocation_and_invariants(
     assert (await client.patch(f"/api/v1/accounts/{self_id}", json={"system_role": "manager"})).status_code == 409
 
     # Второй активный admin (привязанный к сотруднику) может быть понижен и заблокирован, пока остаётся другой активный admin
-    demote_other = await client.patch(f"/api/v1/accounts/{acc_id}", json={"system_role": "manager"})
+    demote_other = await client.patch(
+        f"/api/v1/accounts/{acc_id}",
+        json={"system_role": "manager", "responsibility_scope": "all"},
+    )
     assert demote_other.status_code == 200
     assert demote_other.json()["system_role"] == "manager"
+    assert demote_other.json()["responsibility_scope"] == "all"
 
     # Блокировка учётной записи немедленно отзывает active refresh_tokens и access_token
     block_resp = await client.patch(f"/api/v1/accounts/{acc_id}", json={"is_active": False})
@@ -687,3 +697,150 @@ async def test_employee_email_update_syncs_account_and_rolls_back_on_conflict(
     assert emp_after.json()["email"] == "m.fedorov.new@company.ru"
     assert emp_after.json()["department"] == "Разработка"
     assert (await client.get(f"/api/v1/accounts/{acc_id}")).json()["email"] == "m.fedorov.new@company.ru"
+
+
+async def test_patch_account_responsibility_scope_validation_and_persistence(
+    client: AsyncClient,
+) -> None:
+    """PATCH /api/v1/accounts/{id} сохраняет и валидирует область ответственности."""
+    emp = await client.post(
+        "/api/v1/employees",
+        json={"last_name": "Соколов", "first_name": "Антон", "email": "a.sokolov@company.ru"},
+    )
+    assert emp.status_code == 201
+    acc = await client.post(
+        "/api/v1/accounts",
+        json={"employee_id": emp.json()["id"], "password": "Password123!"},
+    )
+    assert acc.status_code == 201
+    account_id = acc.json()["id"]
+    assert acc.json()["responsibility_scope"] == "none"
+    assert acc.json()["scope_department_id"] is None
+    assert acc.json()["scope_group_ids"] == []
+
+    # Нельзя назначить руководителя без области или с пустой областью
+    assert (await client.patch(f"/api/v1/accounts/{account_id}", json={"system_role": "manager"})).status_code == 422
+    assert (
+        await client.patch(
+            f"/api/v1/accounts/{account_id}",
+            json={"system_role": "manager", "responsibility_scope": "none"},
+        )
+    ).status_code == 422
+    assert (
+        await client.patch(
+            f"/api/v1/accounts/{account_id}",
+            json={"responsibility_scope": "department"},
+        )
+    ).status_code == 422
+    assert (
+        await client.patch(
+            f"/api/v1/accounts/{account_id}",
+            json={"responsibility_scope": "groups", "scope_group_ids": []},
+        )
+    ).status_code == 422
+    assert (
+        await client.patch(
+            f"/api/v1/accounts/{account_id}",
+            json={"responsibility_scope": None},
+        )
+    ).status_code == 422
+
+    # Руководитель со scope=all
+    manager_all = await client.patch(
+        f"/api/v1/accounts/{account_id}",
+        json={"system_role": "manager", "responsibility_scope": "all"},
+    )
+    assert manager_all.status_code == 200
+    assert manager_all.json()["responsibility_scope"] == "all"
+    assert manager_all.json()["scope_department_id"] is None
+    assert manager_all.json()["scope_group_ids"] == []
+
+    # Конкретное подразделение: несуществующее -> 404, архивное -> 409
+    dept = await client.post("/api/v1/departments", json={"name": "Платформа"})
+    assert dept.status_code == 201
+    dept_id = dept.json()["id"]
+    assert (
+        await client.patch(
+            f"/api/v1/accounts/{account_id}",
+            json={"responsibility_scope": "department", "scope_department_id": 999999},
+        )
+    ).status_code == 404
+    dept_scope = await client.patch(
+        f"/api/v1/accounts/{account_id}",
+        json={"responsibility_scope": "department", "scope_department_id": dept_id},
+    )
+    assert dept_scope.status_code == 200
+    assert dept_scope.json()["responsibility_scope"] == "department"
+    assert dept_scope.json()["scope_department_id"] == dept_id
+    assert dept_scope.json()["scope_group_ids"] == []
+
+    assert (await client.delete(f"/api/v1/departments/{dept_id}")).status_code == 409
+    assert (await client.patch(f"/api/v1/departments/{dept_id}", json={"is_active": False})).status_code == 200
+    assert (
+        await client.patch(
+            f"/api/v1/accounts/{account_id}",
+            json={"responsibility_scope": "department", "scope_department_id": dept_id},
+        )
+    ).status_code == 409
+
+    # Контрольные группы: несуществующая -> 404, дубликаты дедуплицируются, архивная -> 409
+    group1 = await client.post("/api/v1/control-groups", json={"name": "Группа А"})
+    group2 = await client.post("/api/v1/control-groups", json={"name": "Группа Б"})
+    assert group1.status_code == 201
+    assert group2.status_code == 201
+    group1_id = group1.json()["id"]
+    group2_id = group2.json()["id"]
+    assert (
+        await client.patch(
+            f"/api/v1/accounts/{account_id}",
+            json={"responsibility_scope": "groups", "scope_group_ids": [999999]},
+        )
+    ).status_code == 404
+    groups_scope = await client.patch(
+        f"/api/v1/accounts/{account_id}",
+        json={
+            "responsibility_scope": "groups",
+            "scope_department_id": dept_id,
+            "scope_group_ids": [group2_id, group1_id, group2_id],
+        },
+    )
+    assert groups_scope.status_code == 200
+    assert groups_scope.json()["responsibility_scope"] == "groups"
+    assert groups_scope.json()["scope_department_id"] is None
+    assert groups_scope.json()["scope_group_ids"] == sorted([group1_id, group2_id])
+
+    # Смена области на all очищает вложенные ссылки
+    all_scope = await client.patch(
+        f"/api/v1/accounts/{account_id}",
+        json={"responsibility_scope": "all"},
+    )
+    assert all_scope.status_code == 200
+    assert all_scope.json()["scope_department_id"] is None
+    assert all_scope.json()["scope_group_ids"] == []
+
+    # Архивная группа недопустима в области
+    assert (await client.delete(f"/api/v1/control-groups/{group1_id}")).status_code == 204
+    assert (
+        await client.patch(
+            f"/api/v1/accounts/{account_id}",
+            json={"responsibility_scope": "groups", "scope_group_ids": [group1_id, group2_id]},
+        )
+    ).status_code == 409
+    only_active_group = await client.patch(
+        f"/api/v1/accounts/{account_id}",
+        json={"responsibility_scope": "groups", "scope_group_ids": [group2_id]},
+    )
+    assert only_active_group.status_code == 200
+    assert only_active_group.json()["scope_group_ids"] == [group2_id]
+
+    # Изменение только статуса не ломает область руководителя; список отдаёт актуальные поля
+    block_resp = await client.patch(f"/api/v1/accounts/{account_id}", json={"is_active": False})
+    assert block_resp.status_code == 200
+    assert block_resp.json()["responsibility_scope"] == "groups"
+    assert block_resp.json()["scope_group_ids"] == [group2_id]
+
+    list_resp = await client.get("/api/v1/accounts", params={"q": "a.sokolov"})
+    assert list_resp.status_code == 200
+    item = list_resp.json()["items"][0]
+    assert item["responsibility_scope"] == "groups"
+    assert item["scope_group_ids"] == [group2_id]

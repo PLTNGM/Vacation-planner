@@ -26,7 +26,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 TRUNCATE_TABLES_SQL = (
     "TRUNCATE TABLE planning_campaign_events, planning_campaigns, refresh_tokens, account_invites, "
-    "accounts, collision_notifications, vacation_balance_entries, "
+    "account_scope_groups, accounts, collision_notifications, vacation_balance_entries, "
     "vacation_requests, group_role_assignments, control_groups, employees, departments, positions, roles, "
     "calendar_days, holidays, calendar_years RESTART IDENTITY CASCADE"
 )

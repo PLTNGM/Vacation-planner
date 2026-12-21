@@ -3,7 +3,7 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, StrictInt, field_validator, model_validator
 
-from src.models.account import SystemRole
+from src.models.account import ResponsibilityScope, SystemRole
 from src.schemas.auth import AccountResponse, PasswordStr, normalize_email_input
 
 InviteStatus = Literal["pending", "used", "revoked", "expired"]
@@ -34,10 +34,22 @@ class AccountCreate(BaseModel):
 
 
 class AccountUpdate(BaseModel):
-    """Схема частичного обновления системной роли или активности учётной записи."""
+    """Схема частичного обновления роли, активности и области ответственности учётной записи."""
 
     system_role: SystemRole | None = None
     is_active: bool | None = None
+    responsibility_scope: ResponsibilityScope | None = None
+    scope_department_id: StrictInt | None = Field(default=None, ge=1)
+    scope_group_ids: list[StrictInt] | None = None
+
+    @field_validator("scope_group_ids")
+    @classmethod
+    def _validate_scope_group_ids(cls, value: list[int] | None) -> list[int] | None:
+        if value is None:
+            return None
+        if any(group_id < 1 for group_id in value):
+            raise ValueError("Идентификаторы контрольных групп должны быть положительными")
+        return list(dict.fromkeys(value))
 
 
 class AccountResetPasswordRequest(BaseModel):

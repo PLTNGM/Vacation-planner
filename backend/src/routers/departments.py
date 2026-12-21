@@ -1,11 +1,13 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth import SystemRole, get_current_account, require_role
 from src.db import get_db
+from src.models.account import Account
 from src.models.department import Department
 from src.routers._helpers import commit_or_conflict, ensure_patch_fields_not_null
 from src.schemas.common import EntityStatusFilter
@@ -22,13 +24,20 @@ from src.services.departments import (
 router = APIRouter(prefix="/api/v1/departments", tags=["departments"])
 
 
-def _raise_delete_conflict(department: Department, employees_count: int, children_count: int) -> None:
+def _raise_delete_conflict(
+    department: Department,
+    employees_count: int,
+    children_count: int,
+    scope_accounts_count: int = 0,
+) -> None:
     """Формирует понятную ошибку 409 при попытке удалить используемое подразделение."""
     reasons: list[str] = []
     if employees_count > 0:
         reasons.append(f"к нему привязано сотрудников: {employees_count}")
     if children_count > 0:
         reasons.append(f"у него есть дочерние подразделения: {children_count}")
+    if scope_accounts_count > 0:
+        reasons.append(f"оно выбрано областью ответственности учётных записей: {scope_accounts_count}")
     joined = "; ".join(reasons)
     raise HTTPException(
         status_code=status.HTTP_409_CONFLICT,
@@ -150,8 +159,13 @@ async def delete_department(
     """Физически удаляет подразделение при отсутствии привязанных сотрудников и дочерних подразделений."""
     department = await get_department_or_404(db, department_id, for_update=True)
     employees_count, children_count = await get_department_counts(db, department.id)
-    if employees_count > 0 or children_count > 0:
-        _raise_delete_conflict(department, employees_count, children_count)
+    scope_accounts_count = int(
+        (
+            await db.execute(select(func.count()).select_from(Account).where(Account.scope_department_id == department.id))
+        ).scalar_one()
+    )
+    if employees_count > 0 or children_count > 0 or scope_accounts_count > 0:
+        _raise_delete_conflict(department, employees_count, children_count, scope_accounts_count)
 
     await db.delete(department)
     try:
@@ -159,6 +173,11 @@ async def delete_department(
     except IntegrityError as exc:
         await db.rollback()
         employees_count, children_count = await get_department_counts(db, department_id)
-        if employees_count > 0 or children_count > 0:
-            _raise_delete_conflict(department, employees_count, children_count)
+        scope_accounts_count = int(
+            (
+                await db.execute(select(func.count()).select_from(Account).where(Account.scope_department_id == department_id))
+            ).scalar_one()
+        )
+        if employees_count > 0 or children_count > 0 or scope_accounts_count > 0:
+            _raise_delete_conflict(department, employees_count, children_count, scope_accounts_count)
         raise exc

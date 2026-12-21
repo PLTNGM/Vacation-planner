@@ -32,11 +32,31 @@ class SystemRole(StrEnum):
         return _SYSTEM_ROLE_LEVEL[self] >= _SYSTEM_ROLE_LEVEL[required]
 
 
+class ResponsibilityScope(StrEnum):
+    """Область ответственности учётной записи (раздел «Пользователи и доступы»)."""
+
+    NONE = "none"
+    ALL = "all"
+    DEPARTMENT = "department"
+    GROUPS = "groups"
+
+
 _SYSTEM_ROLE_LEVEL: dict[SystemRole, int] = {
     SystemRole.EMPLOYEE: 1,
     SystemRole.MANAGER: 2,
     SystemRole.ADMIN: 3,
 }
+
+
+def _responsibility_scope_enum() -> Enum:
+    """Создаёт SQLAlchemy-тип Enum для хранения ResponsibilityScope в VARCHAR(20)."""
+    return Enum(
+        ResponsibilityScope,
+        values_callable=lambda enum_cls: [item.value for item in enum_cls],
+        native_enum=False,
+        length=20,
+        name="responsibility_scope",
+    )
 
 
 def _system_role_enum() -> Enum:
@@ -58,6 +78,11 @@ class Account(Base):
         CheckConstraint("btrim(email) <> ''", name="ck_accounts_email_non_empty"),
         CheckConstraint("btrim(password_hash) <> ''", name="ck_accounts_password_hash_non_empty"),
         CheckConstraint("system_role = 'admin' OR employee_id IS NOT NULL", name="ck_accounts_non_admin_requires_employee"),
+        CheckConstraint(
+            "(responsibility_scope = 'department' AND scope_department_id IS NOT NULL) "
+            "OR (responsibility_scope <> 'department' AND scope_department_id IS NULL)",
+            name="ck_accounts_scope_department_consistency",
+        ),
         Index("ix_accounts_role_active", "system_role", "is_active", "id"),
     )
 
@@ -79,6 +104,17 @@ class Account(Base):
         default=True,
         server_default=text("true"),
     )
+    responsibility_scope: Mapped[ResponsibilityScope] = mapped_column(
+        _responsibility_scope_enum(),
+        nullable=False,
+        default=ResponsibilityScope.NONE,
+        server_default=text("'none'"),
+    )
+    scope_department_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("departments.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -93,6 +129,36 @@ class Account(Base):
     )
 
     employee: Mapped[Employee | None] = relationship(Employee)
+    scope_groups: Mapped[list["AccountScopeGroup"]] = relationship(
+        back_populates="account",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
+
+
+class AccountScopeGroup(Base):
+    """Привязка учётной записи к контрольным группам области ответственности."""
+
+    __tablename__ = "account_scope_groups"
+    __table_args__ = (Index("ix_account_scope_groups_control_group_id", "control_group_id"),)
+
+    account_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("accounts.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    control_group_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("control_groups.id", ondelete="RESTRICT"),
+        primary_key=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+    account: Mapped[Account] = relationship(back_populates="scope_groups")
 
 
 Index("uq_accounts_lower_email", func.lower(Account.email), unique=True)
@@ -101,6 +167,11 @@ Index(
     Account.employee_id,
     unique=True,
     postgresql_where=text("employee_id IS NOT NULL"),
+)
+Index(
+    "ix_accounts_scope_department_id",
+    Account.scope_department_id,
+    postgresql_where=text("scope_department_id IS NOT NULL"),
 )
 
 

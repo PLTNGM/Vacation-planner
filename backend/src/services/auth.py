@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from src.config import settings
-from src.models.account import Account, AccountInvite, RefreshToken
+from src.models.account import Account, AccountInvite, RefreshToken, ResponsibilityScope, SystemRole
 from src.schemas.auth import (
     AuthChangePasswordRequest,
     AuthLoginRequest,
@@ -220,8 +220,10 @@ async def register_by_invite(db: AsyncSession, payload: AuthRegisterRequest) -> 
         password_hash=hash_password(payload.password),
         system_role=invite.system_role,
         is_active=True,
+        responsibility_scope=(ResponsibilityScope.ALL if invite.system_role == SystemRole.ADMIN else ResponsibilityScope.NONE),
         last_login_at=now,
         employee=employee,
+        scope_groups=[],
     )
     db.add(account)
     await db.flush()

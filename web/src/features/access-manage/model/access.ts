@@ -1,6 +1,11 @@
+import type {
+  AccountResponse,
+  AccountUpdate,
+  ResponsibilityScopeKind,
+} from "@/shared/api/types";
 import type { SystemRole } from "@/shared/config/permissions";
 
-export type ResponsibilityScopeKind = "none" | "all" | "department" | "groups";
+export type { ResponsibilityScopeKind };
 
 export type ResponsibilityScope = {
   kind: ResponsibilityScopeKind;
@@ -23,8 +28,6 @@ export const AVATAR_PALETTE = [
   { background: "bg-avatar-4", text: "text-[#6B6555]" },
 ] as const;
 
-const SCOPE_STORAGE_KEY = "vlp:access-scopes:v1";
-
 export const EMPTY_SCOPE: ResponsibilityScope = {
   kind: "none",
   departmentId: null,
@@ -38,51 +41,31 @@ export function defaultScopeForRole(role: SystemRole): ResponsibilityScope {
     : { ...EMPTY_SCOPE, groupIds: [] };
 }
 
-function readScopeMap(): Record<string, ResponsibilityScope> {
-  if (typeof window === "undefined") return {};
-  try {
-    const raw = window.localStorage.getItem(SCOPE_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object") return {};
-    return parsed as Record<string, ResponsibilityScope>;
-  } catch {
-    return {};
-  }
-}
-
-/** Загружает сохранённую область ответственности учётной записи (локально до появления API-поля). */
-export function readAccountScope(accountId: number, role: SystemRole): ResponsibilityScope {
-  const stored = readScopeMap()[String(accountId)];
-  if (!stored || typeof stored !== "object") {
-    return defaultScopeForRole(role);
-  }
-  const kind: ResponsibilityScopeKind =
-    stored.kind === "all" ||
-    stored.kind === "department" ||
-    stored.kind === "groups" ||
-    stored.kind === "none"
-      ? stored.kind
-      : "none";
+/** Преобразует поля области ответственности из ответа API в состояние формы. */
+export function scopeFromAccount(
+  account: Pick<
+    AccountResponse,
+    "responsibility_scope" | "scope_department_id" | "scope_group_ids"
+  >,
+): ResponsibilityScope {
   return {
-    kind,
-    departmentId: typeof stored.departmentId === "number" ? stored.departmentId : null,
-    groupIds: Array.isArray(stored.groupIds)
-      ? stored.groupIds.filter((value): value is number => typeof value === "number")
-      : [],
+    kind: account.responsibility_scope ?? "none",
+    departmentId: account.scope_department_id ?? null,
+    groupIds: Array.isArray(account.scope_group_ids) ? [...account.scope_group_ids] : [],
   };
 }
 
-/** Сохраняет область ответственности учётной записи в локальном хранилище браузера. */
-export function writeAccountScope(accountId: number, scope: ResponsibilityScope): void {
-  if (typeof window === "undefined") return;
-  try {
-    const map = readScopeMap();
-    map[String(accountId)] = scope;
-    window.localStorage.setItem(SCOPE_STORAGE_KEY, JSON.stringify(map));
-  } catch {
-    // Хранилище недоступно (приватный режим) — состояние останется только в памяти формы.
-  }
+/** Преобразует состояние формы области ответственности в payload PATCH /accounts/{id}. */
+export function scopeToAccountUpdate(
+  scope: ResponsibilityScope,
+): Required<
+  Pick<AccountUpdate, "responsibility_scope" | "scope_department_id" | "scope_group_ids">
+> {
+  return {
+    responsibility_scope: scope.kind,
+    scope_department_id: scope.kind === "department" ? scope.departmentId : null,
+    scope_group_ids: scope.kind === "groups" ? scope.groupIds : [],
+  };
 }
 
 export function getInitials(value: string): string {

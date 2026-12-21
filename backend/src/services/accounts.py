@@ -4,10 +4,19 @@ from fastapi import HTTPException, status
 from sqlalchemy import ColumnElement, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import joinedload, selectinload
 
 from src.config import settings
-from src.models.account import Account, AccountInvite, RefreshToken, SystemRole
+from src.models.account import (
+    Account,
+    AccountInvite,
+    AccountScopeGroup,
+    RefreshToken,
+    ResponsibilityScope,
+    SystemRole,
+)
+from src.models.control_group import ControlGroup
+from src.models.department import Department
 from src.models.employee import Employee
 from src.routers._helpers import escape_like_pattern
 from src.schemas.accounts import (
@@ -38,10 +47,130 @@ def account_to_response(account: Account) -> AccountResponse:
         email=account.email,
         system_role=account.system_role,
         is_active=account.is_active,
+        responsibility_scope=account.responsibility_scope,
+        scope_department_id=account.scope_department_id,
+        scope_group_ids=sorted(item.control_group_id for item in account.scope_groups),
         last_login_at=account.last_login_at,
         created_at=account.created_at,
         updated_at=account.updated_at,
     )
+
+
+_SCOPE_FIELDS: frozenset[str] = frozenset({"responsibility_scope", "scope_department_id", "scope_group_ids"})
+
+
+def _scope_validation_error(field: str, message: str) -> HTTPException:
+    """Формирует 422-ошибку валидации поля области ответственности."""
+    return HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        detail=[validation_error_item(("body", field), message)],
+    )
+
+
+async def _reload_account(db: AsyncSession, account_id: int) -> Account:
+    """Загружает учётную запись с employee и scope_groups для сериализации в ответ."""
+    stmt = (
+        select(Account)
+        .options(joinedload(Account.employee), selectinload(Account.scope_groups))
+        .where(Account.id == account_id)
+        .execution_options(populate_existing=True)
+    )
+    return (await db.execute(stmt)).scalar_one()
+
+
+async def _resolve_account_scope(
+    db: AsyncSession,
+    *,
+    account: Account | None,
+    payload: AccountUpdate,
+    target_role: SystemRole,
+) -> tuple[ResponsibilityScope, int | None, list[int]]:
+    """Вычисляет и валидирует целевую область ответственности учётной записи."""
+    fields = payload.model_fields_set
+    scope_touched = any(field in fields for field in _SCOPE_FIELDS)
+
+    if account is None:
+        current_scope = ResponsibilityScope.ALL if target_role == SystemRole.ADMIN else ResponsibilityScope.NONE
+        current_department_id: int | None = None
+        current_group_ids: list[int] = []
+    else:
+        current_scope = account.responsibility_scope
+        current_department_id = account.scope_department_id
+        current_group_ids = sorted(item.control_group_id for item in account.scope_groups)
+
+    if not scope_touched:
+        if target_role == SystemRole.MANAGER and payload.system_role is not None and current_scope == ResponsibilityScope.NONE:
+            raise _scope_validation_error(
+                "responsibility_scope",
+                "Нельзя выдать роль «Руководитель» без области ответственности",
+            )
+        return current_scope, current_department_id, current_group_ids
+
+    scope_kind = payload.responsibility_scope if payload.responsibility_scope is not None else current_scope
+    if scope_kind in (ResponsibilityScope.NONE, ResponsibilityScope.ALL):
+        return scope_kind, None, []
+
+    if scope_kind == ResponsibilityScope.DEPARTMENT:
+        if "scope_department_id" in fields:
+            department_id = payload.scope_department_id
+        else:
+            department_id = current_department_id if current_scope == ResponsibilityScope.DEPARTMENT else None
+        if department_id is None:
+            raise _scope_validation_error(
+                "scope_department_id",
+                "Выберите подразделение для области ответственности",
+            )
+        department = await db.get(Department, department_id)
+        if department is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Подразделение с id={department_id} не найдено",
+            )
+        if not department.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Подразделение с id={department_id} находится в архиве",
+            )
+        return ResponsibilityScope.DEPARTMENT, department_id, []
+
+    if "scope_group_ids" in fields:
+        group_ids = payload.scope_group_ids or []
+    else:
+        group_ids = current_group_ids if current_scope == ResponsibilityScope.GROUPS else []
+    target_group_ids = sorted(set(group_ids))
+    if not target_group_ids:
+        raise _scope_validation_error(
+            "scope_group_ids",
+            "Выберите хотя бы одну контрольную группу для области ответственности",
+        )
+    groups = (await db.execute(select(ControlGroup).where(ControlGroup.id.in_(target_group_ids)))).scalars().all()
+    found = {group.id: group for group in groups}
+    missing_ids = [group_id for group_id in target_group_ids if group_id not in found]
+    if missing_ids:
+        missing_str = ", ".join(str(group_id) for group_id in missing_ids)
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Контрольные группы с id=[{missing_str}] не найдены",
+        )
+    archived_ids = [group_id for group_id in target_group_ids if not found[group_id].is_active]
+    if archived_ids:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Контрольная группа с id={archived_ids[0]} находится в архиве",
+        )
+    return ResponsibilityScope.GROUPS, None, target_group_ids
+
+
+def _sync_account_scope_groups(account: Account, target_group_ids: list[int]) -> None:
+    """Синхронизирует коллекцию account.scope_groups с целевым списком контрольных групп."""
+    target = set(target_group_ids)
+    for item in list(account.scope_groups):
+        if item.control_group_id not in target:
+            account.scope_groups.remove(item)
+    existing = {item.control_group_id for item in account.scope_groups}
+    for group_id in target_group_ids:
+        if group_id not in existing:
+            account.scope_groups.append(AccountScopeGroup(control_group_id=group_id))
 
 
 async def revoke_all_account_refresh_tokens(
@@ -116,7 +245,7 @@ async def list_accounts(
     total_stmt = total_stmt.where(*conditions)
     total = int((await db.execute(total_stmt)).scalar_one())
 
-    items_stmt = select(Account).options(joinedload(Account.employee))
+    items_stmt = select(Account).options(joinedload(Account.employee), selectinload(Account.scope_groups))
     if needs_employee_join:
         items_stmt = items_stmt.outerjoin(Employee, Account.employee_id == Employee.id)
     items_stmt = (
@@ -133,7 +262,9 @@ async def list_accounts(
 
 async def get_account_detail(db: AsyncSession, account_id: int) -> AccountResponse:
     """Возвращает карточку учётной записи по ID или выбрасывает 404 Not Found."""
-    stmt = select(Account).options(joinedload(Account.employee)).where(Account.id == account_id)
+    stmt = (
+        select(Account).options(joinedload(Account.employee), selectinload(Account.scope_groups)).where(Account.id == account_id)
+    )
     account = (await db.execute(stmt)).scalar_one_or_none()
     if account is None:
         raise HTTPException(
@@ -272,6 +403,7 @@ async def create_account(db: AsyncSession, payload: AccountCreate) -> AccountRes
         password_hash=hash_password(payload.password),
         system_role=payload.system_role,
         is_active=True,
+        responsibility_scope=(ResponsibilityScope.ALL if payload.system_role == SystemRole.ADMIN else ResponsibilityScope.NONE),
         employee=employee,
     )
     db.add(account)
@@ -283,7 +415,7 @@ async def create_account(db: AsyncSession, payload: AccountCreate) -> AccountRes
             await ensure_employee_has_no_account_conflict(db, employee)
         await ensure_email_available(db, resolved_email)
         raise exc
-    await db.refresh(account)
+    account = await _reload_account(db, account.id)
     return account_to_response(account)
 
 
@@ -294,8 +426,13 @@ async def update_account(
     *,
     current_account: Account,
 ) -> AccountResponse:
-    """Обновляет системную роль/активность учётной записи с проверкой защитных инвариантов."""
-    stmt = select(Account).options(joinedload(Account.employee)).where(Account.id == account_id).with_for_update(of=Account)
+    """Обновляет системную роль, активность и область ответственности учётной записи."""
+    stmt = (
+        select(Account)
+        .options(joinedload(Account.employee), selectinload(Account.scope_groups))
+        .where(Account.id == account_id)
+        .with_for_update(of=Account)
+    )
     account = (await db.execute(stmt)).scalar_one_or_none()
     if account is None:
         raise HTTPException(
@@ -357,13 +494,32 @@ async def update_account(
                 detail="Нельзя заблокировать или понизить последнего активного администратора",
             )
 
+    target_scope, target_department_id, target_group_ids = await _resolve_account_scope(
+        db,
+        account=account,
+        payload=payload,
+        target_role=target_role,
+    )
+    if (
+        target_role == SystemRole.MANAGER
+        and target_scope == ResponsibilityScope.NONE
+        and (payload.system_role is not None or any(field in payload.model_fields_set for field in _SCOPE_FIELDS))
+    ):
+        raise _scope_validation_error(
+            "responsibility_scope",
+            "Нельзя выдать роль «Руководитель» без области ответственности",
+        )
+
     account.system_role = target_role
     account.is_active = target_is_active
+    account.responsibility_scope = target_scope
+    account.scope_department_id = target_department_id
+    _sync_account_scope_groups(account, target_group_ids)
     if not target_is_active:
         await revoke_all_account_refresh_tokens(db, account.id)
 
     await db.commit()
-    await db.refresh(account)
+    account = await _reload_account(db, account.id)
     return account_to_response(account)
 
 

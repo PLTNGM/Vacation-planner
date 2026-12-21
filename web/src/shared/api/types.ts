@@ -30,6 +30,8 @@ export type Sort = {
   direction: SortDirection;
 };
 
+export type ResponsibilityScopeKind = "none" | "all" | "department" | "groups";
+
 export type AccountResponse = {
   id: number;
   employee_id: number | null;
@@ -37,6 +39,9 @@ export type AccountResponse = {
   email: string;
   system_role: SystemRole;
   is_active: boolean;
+  responsibility_scope: ResponsibilityScopeKind;
+  scope_department_id: number | null;
+  scope_group_ids: number[];
   last_login_at: string | null;
   created_at: string;
   updated_at: string;
@@ -428,6 +433,9 @@ export type EmployeeUpdate = {
 export type AccountUpdate = {
   system_role?: SystemRole;
   is_active?: boolean;
+  responsibility_scope?: ResponsibilityScopeKind;
+  scope_department_id?: number | null;
+  scope_group_ids?: number[];
 };
 
 export type AccountResetPasswordRequest = {

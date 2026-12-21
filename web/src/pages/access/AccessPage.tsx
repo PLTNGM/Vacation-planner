@@ -10,7 +10,7 @@ import {
   AccessTableCard,
   formatScopeLabel,
   getAccountDisplayName,
-  readAccountScope,
+  scopeFromAccount,
 } from "@/features/access-manage";
 import { isApiError } from "@/shared/api/errors";
 import type { AccountResponse } from "@/shared/api/types";
@@ -55,7 +55,7 @@ export function AccessPage() {
   );
 
   const scopeLabelFor = (account: AccountResponse) =>
-    formatScopeLabel(readAccountScope(account.id, account.system_role), {
+    formatScopeLabel(scopeFromAccount(account), {
       departments,
       groups,
     });
