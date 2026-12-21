@@ -4,7 +4,7 @@ from httpx import AsyncClient
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from src.models.account import Account, AccountInvite, SystemRole
+from src.models.account import Account, AccountInvite, ResponsibilityScope, SystemRole
 from src.models.employee import Employee
 from src.services.security import hash_password, hash_token
 from tests.conftest import AuthClientFactory
@@ -29,7 +29,7 @@ async def test_create_invite_success_and_rbac(
     assert emp_resp.status_code == 201
     emp_id = emp_resp.json()["id"]
 
-    payload = {"employee_id": emp_id, "system_role": "manager"}
+    payload = {"employee_id": emp_id, "system_role": "manager", "responsibility_scope": "all"}
 
     anon_resp = await anon_client.post("/api/v1/accounts/invites", json=payload)
     assert anon_resp.status_code == 401
@@ -48,6 +48,9 @@ async def test_create_invite_success_and_rbac(
     assert body["employee_full_name"] == "Иванова Мария Сергеевна"
     assert body["employee_email"] == "m.ivanova@company.ru"
     assert body["system_role"] == "manager"
+    assert body["responsibility_scope"] == "all"
+    assert body["scope_department_id"] is None
+    assert body["scope_group_ids"] == []
     assert body["status"] == "pending"
     assert body["created_by_account_id"] >= 1
     assert body["used_at"] is None
@@ -73,6 +76,9 @@ async def test_create_invite_success_and_rbac(
     )
     assert default_role_resp.status_code == 201
     assert default_role_resp.json()["system_role"] == "employee"
+    assert default_role_resp.json()["responsibility_scope"] == "none"
+    assert default_role_resp.json()["scope_department_id"] is None
+    assert default_role_resp.json()["scope_group_ids"] == []
 
 
 async def test_create_invite_conflicts_validation_and_reissue(
@@ -145,7 +151,7 @@ async def test_create_invite_conflicts_validation_and_reissue(
 
     second_resp = await client.post(
         "/api/v1/accounts/invites",
-        json={"employee_id": active_emp_id, "system_role": "manager"},
+        json={"employee_id": active_emp_id, "system_role": "manager", "responsibility_scope": "all"},
     )
     assert second_resp.status_code == 201
     assert second_resp.json()["id"] != first_id
@@ -330,7 +336,7 @@ async def test_register_by_invite_success_and_autologin(
     invite = (
         await client.post(
             "/api/v1/accounts/invites",
-            json={"employee_id": emp["id"], "system_role": "manager"},
+            json={"employee_id": emp["id"], "system_role": "manager", "responsibility_scope": "all"},
         )
     ).json()
     raw_token = invite["invite_token"]
@@ -351,6 +357,9 @@ async def test_register_by_invite_success_and_autologin(
     assert account["employee_full_name"] == "Морозова Ксения Андреевна"
     assert account["email"] == "k.morozova@company.ru"
     assert account["system_role"] == "manager"
+    assert account["responsibility_scope"] == "all"
+    assert account["scope_department_id"] is None
+    assert account["scope_group_ids"] == []
     assert account["is_active"] is True
     assert account["last_login_at"] is not None
 
@@ -510,6 +519,7 @@ async def test_register_by_invite_negative_cases(
                 password_hash=hash_password("AdminPass123!"),
                 system_role=SystemRole.ADMIN,
                 is_active=True,
+                responsibility_scope=ResponsibilityScope.ALL,
             )
         )
         await session.commit()
@@ -518,3 +528,192 @@ async def test_register_by_invite_negative_cases(
             "/api/v1/auth/register", json={"invite_token": inv_emp3["invite_token"], "password": "ValidPass123!"}
         )
     ).status_code == 409
+
+
+async def test_invite_responsibility_scope_validation_and_transfer(
+    anon_client: AsyncClient,
+    client: AsyncClient,
+    db_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Инвайт валидирует область ответственности, защищает департамент от удаления и переносит scope при регистрации."""
+    import pytest
+    from sqlalchemy.exc import IntegrityError
+
+    dept = (await client.post("/api/v1/departments", json={"name": "Инфраструктура"})).json()
+    archived_dept = (await client.post("/api/v1/departments", json={"name": "Архивный отдел"})).json()
+    assert (await client.patch(f"/api/v1/departments/{archived_dept['id']}", json={"is_active": False})).status_code == 200
+    grp1 = (await client.post("/api/v1/control-groups", json={"name": "Группа 1"})).json()
+    grp2 = (await client.post("/api/v1/control-groups", json={"name": "Группа 2"})).json()
+    archived_grp = (await client.post("/api/v1/control-groups", json={"name": "Архивная группа"})).json()
+    assert (await client.delete(f"/api/v1/control-groups/{archived_grp['id']}")).status_code == 204
+
+    emp_dept = (
+        await client.post(
+            "/api/v1/employees",
+            json={"last_name": "Департов", "first_name": "Илья", "email": "dept.inv@company.ru"},
+        )
+    ).json()
+    emp_grp = (
+        await client.post(
+            "/api/v1/employees",
+            json={"last_name": "Группов", "first_name": "Олег", "email": "grp.inv@company.ru"},
+        )
+    ).json()
+
+    # 422: manager без области / с none; employee/admin с чужой областью
+    assert (
+        await client.post("/api/v1/accounts/invites", json={"employee_id": emp_dept["id"], "system_role": "manager"})
+    ).status_code == 422
+    assert (
+        await client.post(
+            "/api/v1/accounts/invites",
+            json={"employee_id": emp_dept["id"], "system_role": "manager", "responsibility_scope": "none"},
+        )
+    ).status_code == 422
+    assert (
+        await client.post(
+            "/api/v1/accounts/invites",
+            json={"employee_id": emp_dept["id"], "system_role": "employee", "responsibility_scope": "all"},
+        )
+    ).status_code == 422
+    assert (
+        await client.post(
+            "/api/v1/accounts/invites",
+            json={
+                "employee_id": emp_dept["id"],
+                "system_role": "admin",
+                "responsibility_scope": "department",
+                "scope_department_id": dept["id"],
+            },
+        )
+    ).status_code == 422
+
+    # 404/409 на несуществующих или архивных ссылках
+    assert (
+        await client.post(
+            "/api/v1/accounts/invites",
+            json={
+                "employee_id": emp_dept["id"],
+                "system_role": "manager",
+                "responsibility_scope": "department",
+                "scope_department_id": 999999,
+            },
+        )
+    ).status_code == 404
+    assert (
+        await client.post(
+            "/api/v1/accounts/invites",
+            json={
+                "employee_id": emp_dept["id"],
+                "system_role": "manager",
+                "responsibility_scope": "department",
+                "scope_department_id": archived_dept["id"],
+            },
+        )
+    ).status_code == 409
+    assert (
+        await client.post(
+            "/api/v1/accounts/invites",
+            json={
+                "employee_id": emp_grp["id"],
+                "system_role": "manager",
+                "responsibility_scope": "groups",
+                "scope_group_ids": [999999],
+            },
+        )
+    ).status_code == 404
+    assert (
+        await client.post(
+            "/api/v1/accounts/invites",
+            json={
+                "employee_id": emp_grp["id"],
+                "system_role": "manager",
+                "responsibility_scope": "groups",
+                "scope_group_ids": [archived_grp["id"]],
+            },
+        )
+    ).status_code == 409
+
+    # Выпуск manager-инвайта с department блокирует DELETE подразделения (409) и переносит область при регистрации
+    inv_dept = (
+        await client.post(
+            "/api/v1/accounts/invites",
+            json={
+                "employee_id": emp_dept["id"],
+                "system_role": "manager",
+                "responsibility_scope": "department",
+                "scope_department_id": dept["id"],
+            },
+        )
+    ).json()
+    assert inv_dept["responsibility_scope"] == "department"
+    assert inv_dept["scope_department_id"] == dept["id"]
+    assert inv_dept["scope_group_ids"] == []
+    assert (await client.delete(f"/api/v1/departments/{dept['id']}")).status_code == 409
+
+    reg_dept = await anon_client.post(
+        "/api/v1/auth/register",
+        json={"invite_token": inv_dept["invite_token"], "password": "Password123!"},
+    )
+    assert reg_dept.status_code == 201
+    assert reg_dept.json()["account"]["responsibility_scope"] == "department"
+    assert reg_dept.json()["account"]["scope_department_id"] == dept["id"]
+    assert reg_dept.json()["account"]["scope_group_ids"] == []
+
+    # Выпуск manager-инвайта с groups дедуплицирует/сортирует ID и переносит их в созданную УЗ
+    inv_grp_resp = await client.post(
+        "/api/v1/accounts/invites",
+        json={
+            "employee_id": emp_grp["id"],
+            "system_role": "manager",
+            "responsibility_scope": "groups",
+            "scope_group_ids": [grp2["id"], grp1["id"], grp2["id"]],
+        },
+    )
+    assert inv_grp_resp.status_code == 201
+    inv_grp = inv_grp_resp.json()
+    assert inv_grp["responsibility_scope"] == "groups"
+    assert inv_grp["scope_department_id"] is None
+    assert inv_grp["scope_group_ids"] == sorted([grp1["id"], grp2["id"]])
+
+    listed = await client.get("/api/v1/accounts/invites", params={"employee_id": emp_grp["id"]})
+    assert listed.status_code == 200
+    assert listed.json()["items"][0]["scope_group_ids"] == sorted([grp1["id"], grp2["id"]])
+
+    reg_grp = await anon_client.post(
+        "/api/v1/auth/register",
+        json={"invite_token": inv_grp["invite_token"], "password": "Password123!"},
+    )
+    assert reg_grp.status_code == 201
+    assert reg_grp.json()["account"]["responsibility_scope"] == "groups"
+    assert reg_grp.json()["account"]["scope_department_id"] is None
+    assert reg_grp.json()["account"]["scope_group_ids"] == sorted([grp1["id"], grp2["id"]])
+
+    # CHECK-ограничения на уровне БД отклоняют несогласованные пары role <-> scope
+    async with db_session_factory() as session:
+        session.add(
+            Account(
+                employee_id=None,
+                email="bad-admin@company.ru",
+                password_hash=hash_password("Password123!"),
+                system_role=SystemRole.ADMIN,
+                is_active=True,
+                responsibility_scope=ResponsibilityScope.NONE,
+            )
+        )
+        with pytest.raises(IntegrityError):
+            await session.commit()
+        await session.rollback()
+
+        session.add(
+            AccountInvite(
+                employee_id=emp_grp["id"],
+                system_role=SystemRole.MANAGER,
+                responsibility_scope=ResponsibilityScope.NONE,
+                token_hash=hash_token("bad-manager-invite"),
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+            )
+        )
+        with pytest.raises(IntegrityError):
+            await session.commit()
+        await session.rollback()

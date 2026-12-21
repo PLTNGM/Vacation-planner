@@ -3,10 +3,10 @@ from datetime import UTC, datetime, timedelta
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import joinedload, selectinload
 
 from src.config import settings
-from src.models.account import Account, AccountInvite, RefreshToken
+from src.models.account import Account, AccountInvite, AccountScopeGroup, RefreshToken
 from src.schemas.auth import (
     AuthChangePasswordRequest,
     AuthLoginRequest,
@@ -55,7 +55,8 @@ async def _issue_token_pair(
         replaced_token.replaced_by_token_id = refresh_row.id
     await db.commit()
     if replaced_token is None:
-        await db.refresh(account)
+        # Явно перечитываем scope_groups: после обычного db.refresh() коллекция сбрасывается в unloaded (MissingGreenlet в async).
+        await db.refresh(account, attribute_names=["last_login_at", "created_at", "updated_at", "scope_groups"])
     access_token, expires_in = create_access_token(account.id, account.system_role)
     return AuthTokenResponse(
         access_token=access_token,
@@ -73,7 +74,11 @@ async def issue_auth_tokens(db: AsyncSession, account: Account, *, now: datetime
 
 async def login_account(db: AsyncSession, payload: AuthLoginRequest) -> AuthTokenResponse:
     """Аутентифицирует учётную запись по email и паролю и выдаёт пару токенов."""
-    stmt = select(Account).options(joinedload(Account.employee)).where(func.lower(Account.email) == str(payload.email))
+    stmt = (
+        select(Account)
+        .options(joinedload(Account.employee), selectinload(Account.scope_groups))
+        .where(func.lower(Account.email) == str(payload.email))
+    )
     account = (await db.execute(stmt)).scalar_one_or_none()
     if account is None or not verify_password(payload.password, account.password_hash):
         raise HTTPException(
@@ -126,7 +131,7 @@ async def refresh_auth_tokens(db: AsyncSession, payload: AuthRefreshRequest) -> 
 
     acc_stmt = (
         select(Account)
-        .options(joinedload(Account.employee))
+        .options(joinedload(Account.employee), selectinload(Account.scope_groups))
         .where(Account.id == token_row.account_id)
         .with_for_update(of=Account)
     )
@@ -182,7 +187,12 @@ async def change_own_password(
 async def register_by_invite(db: AsyncSession, payload: AuthRegisterRequest) -> AuthTokenResponse:
     """Регистрирует активного сотрудника по одноразовому invite_token и выдаёт пару токенов."""
     token_hash = hash_token(payload.invite_token)
-    stmt = select(AccountInvite).where(AccountInvite.token_hash == token_hash).with_for_update()
+    stmt = (
+        select(AccountInvite)
+        .options(selectinload(AccountInvite.scope_groups))
+        .where(AccountInvite.token_hash == token_hash)
+        .with_for_update()
+    )
     invite = (await db.execute(stmt)).scalar_one_or_none()
     if invite is None:
         raise HTTPException(
@@ -220,8 +230,11 @@ async def register_by_invite(db: AsyncSession, payload: AuthRegisterRequest) -> 
         password_hash=hash_password(payload.password),
         system_role=invite.system_role,
         is_active=True,
+        responsibility_scope=invite.responsibility_scope,
+        scope_department_id=invite.scope_department_id,
         last_login_at=now,
         employee=employee,
+        scope_groups=[AccountScopeGroup(control_group_id=item.control_group_id) for item in invite.scope_groups],
     )
     db.add(account)
     await db.flush()

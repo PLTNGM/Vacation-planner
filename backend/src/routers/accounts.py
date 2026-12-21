@@ -132,8 +132,8 @@ async def update_account_endpoint(
     current_account: Annotated[Account, Depends(require_role(SystemRole.ADMIN))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> AccountResponse:
-    """Изменяет системную роль или статус активности учётной записи."""
-    ensure_patch_fields_not_null(payload, ("system_role", "is_active"))
+    """Изменяет системную роль, статус активности и область ответственности учётной записи."""
+    ensure_patch_fields_not_null(payload, ("system_role", "is_active", "responsibility_scope"))
     return await update_account(db, account_id, payload, current_account=current_account)
 
 

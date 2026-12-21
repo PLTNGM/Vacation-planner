@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from src.config import settings
-from src.models.account import Account, SystemRole
+from src.models.account import Account, ResponsibilityScope, SystemRole
 from src.models.employee import Employee
 from src.schemas.auth import normalize_email_input
 from src.seed import seed_database
@@ -131,6 +131,7 @@ async def _create_admin_account(
                 password_hash=hash_password(password),
                 system_role=SystemRole.ADMIN,
                 is_active=True,
+                responsibility_scope=ResponsibilityScope.ALL,
             )
             session.add(account)
             try:

@@ -1,5 +1,6 @@
 import type { RouteObject } from "react-router-dom";
 
+import { AccessPage } from "@/pages/access/AccessPage";
 import { AdminDashboardPage } from "@/pages/admin/AdminDashboardPage";
 import { CalendarPage } from "@/pages/calendar/CalendarPage";
 import { CampaignCreatePage } from "@/pages/campaigns/CampaignCreatePage";
@@ -14,7 +15,6 @@ import { GroupPage } from "@/pages/groups/GroupPage";
 import { GroupsPage } from "@/pages/groups/GroupsPage";
 import { LoginPage } from "@/pages/login/LoginPage";
 import { NotFoundPage } from "@/pages/not-found/NotFoundPage";
-import { PlaceholderPage } from "@/pages/placeholder/PlaceholderPage";
 import { RegisterPage } from "@/pages/register/RegisterPage";
 import { ExportPreviewPage } from "@/pages/reports/ExportPreviewPage";
 import { ReportsPage } from "@/pages/reports/ReportsPage";
@@ -153,10 +153,7 @@ export const routes: RouteObject[] = [
         path: "access",
         element: (
           <RequireRole role="admin">
-            <PlaceholderPage
-              title="Пользователи и доступы"
-              subtitle="Системные роли и области ответственности (A11)"
-            />
+            <AccessPage />
           </RequireRole>
         ),
       },

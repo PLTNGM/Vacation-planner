@@ -15,7 +15,7 @@ from sqlalchemy.pool import NullPool
 from alembic import command
 from src.db import get_db
 from src.main import app
-from src.models.account import Account, SystemRole
+from src.models.account import Account, ResponsibilityScope, SystemRole
 from src.models.employee import Employee
 from src.services.security import create_access_token, hash_password
 
@@ -25,8 +25,9 @@ TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", DEFAULT_TEST_DATABASE_UR
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 TRUNCATE_TABLES_SQL = (
-    "TRUNCATE TABLE planning_campaign_events, planning_campaigns, refresh_tokens, account_invites, "
-    "accounts, collision_notifications, vacation_balance_entries, "
+    "TRUNCATE TABLE planning_campaign_events, planning_campaigns, refresh_tokens, "
+    "account_invite_scope_groups, account_invites, "
+    "account_scope_groups, accounts, collision_notifications, vacation_balance_entries, "
     "vacation_requests, group_role_assignments, control_groups, employees, departments, positions, roles, "
     "calendar_days, holidays, calendar_years RESTART IDENTITY CASCADE"
 )
@@ -131,6 +132,9 @@ async def auth_client_factory(
                     password_hash=hash_password(password),
                     system_role=system_role,
                     is_active=is_active,
+                    responsibility_scope=(
+                        ResponsibilityScope.NONE if system_role == SystemRole.EMPLOYEE else ResponsibilityScope.ALL
+                    ),
                 )
                 session.add(account)
                 await session.commit()

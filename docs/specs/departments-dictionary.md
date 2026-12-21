@@ -78,7 +78,7 @@
 
 ### 3.3. Статус `is_active` и удаление
 - Перевод в архив (`PATCH { "is_active": false }`) разрешён даже при наличии сотрудников или дочерних подразделений.
-- Физическое удаление (`DELETE /api/v1/departments/{id}`) разрешено только при `employees_count == 0` и `children_count == 0`; иначе → `409 Conflict` с указанием причины (привязаны сотрудники / есть дочерние подразделения).
+- Физическое удаление (`DELETE /api/v1/departments/{id}`) разрешено только при `employees_count == 0`, `children_count == 0` и отсутствии ссылок из `accounts.scope_department_id` и `account_invites.scope_department_id`; иначе → `409 Conflict` с указанием причины (привязаны сотрудники / есть дочерние подразделения / выбрано областью ответственности учётных записей или приглашений).
 - `employees_count` считает **всех** сотрудников (включая архивных), привязанных по `department_id` — число в UI совпадает с условием блокировки удаления.
 - `children_count` считает **все** дочерние подразделения (включая архивные).
 
@@ -133,7 +133,7 @@
 - `GET /api/v1/departments/{department_id}` → `200 OK`, `DepartmentResponse` (`404`, если не найдено).
 - `POST /api/v1/departments` → `201 Created`, `DepartmentResponse` (`404` при несуществующем `parent_id`, `409` при дубле имени или архивном `parent_id`, `422` при невалидных данных).
 - `PATCH /api/v1/departments/{department_id}` → `200 OK`, `DepartmentResponse` (`404` при отсутствии подразделения или нового `parent_id`, `409` при дубле имени или смене на архивного родителя, `422` при цикле / `null` в обязательных полях).
-- `DELETE /api/v1/departments/{department_id}` → `204 No Content` (`404`, если не найдено; `409`, если есть привязанные сотрудники или дочерние подразделения).
+- `DELETE /api/v1/departments/{department_id}` → `204 No Content` (`404`, если не найдено; `409`, если есть привязанные сотрудники, дочерние подразделения или привязка из `accounts.scope_department_id` / `account_invites.scope_department_id`).
 
 ### 4.4. Изменения в `/api/v1/employees`
 - `EmployeeResponse` (и `EmployeeDetailResponse`) получает дополнительное поле `department_id: int | None`.

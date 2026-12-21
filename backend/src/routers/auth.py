@@ -78,8 +78,11 @@ async def logout_all(
 @router.get("/me", response_model=AccountResponse, status_code=status.HTTP_200_OK)
 async def get_me(
     current_account: Annotated[Account, Depends(get_current_account)],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> AccountResponse:
     """Возвращает профиль текущей аутентифицированной учётной записи."""
+    # scope_groups не грузятся глобально в get_current_account, чтобы не добавлять лишний SELECT на каждый запрос.
+    await db.refresh(current_account, attribute_names=["scope_groups"])
     return account_to_response(current_account)
 
 

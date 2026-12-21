@@ -40,6 +40,9 @@ async def test_cli_create_admin_technical_and_login(anon_client: AsyncClient) ->
     assert body["account"]["system_role"] == "admin"
     assert body["account"]["employee_id"] is None
     assert body["account"]["email"] == "rootadmin@company.ru"
+    assert body["account"]["responsibility_scope"] == "all"
+    assert body["account"]["scope_department_id"] is None
+    assert body["account"]["scope_group_ids"] == []
 
 
 async def test_cli_create_admin_with_employee_and_conflicts(

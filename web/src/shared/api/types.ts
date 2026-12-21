@@ -30,6 +30,8 @@ export type Sort = {
   direction: SortDirection;
 };
 
+export type ResponsibilityScopeKind = "none" | "all" | "department" | "groups";
+
 export type AccountResponse = {
   id: number;
   employee_id: number | null;
@@ -37,6 +39,9 @@ export type AccountResponse = {
   email: string;
   system_role: SystemRole;
   is_active: boolean;
+  responsibility_scope: ResponsibilityScopeKind;
+  scope_department_id: number | null;
+  scope_group_ids: number[];
   last_login_at: string | null;
   created_at: string;
   updated_at: string;
@@ -425,6 +430,18 @@ export type EmployeeUpdate = {
   is_active?: boolean | null;
 };
 
+export type AccountUpdate = {
+  system_role?: SystemRole;
+  is_active?: boolean;
+  responsibility_scope?: ResponsibilityScopeKind;
+  scope_department_id?: number | null;
+  scope_group_ids?: number[];
+};
+
+export type AccountResetPasswordRequest = {
+  new_password: string;
+};
+
 export type AccountListParams = {
   system_role?: SystemRole;
   is_active?: boolean;
@@ -445,6 +462,9 @@ export type AccountInviteStatus = "pending" | "used" | "revoked" | "expired";
 export type AccountInviteCreate = {
   employee_id: number;
   system_role?: SystemRole;
+  responsibility_scope?: ResponsibilityScopeKind;
+  scope_department_id?: number | null;
+  scope_group_ids?: number[];
 };
 
 export type AccountInviteResponse = {
@@ -453,6 +473,9 @@ export type AccountInviteResponse = {
   employee_full_name: string;
   employee_email: string;
   system_role: SystemRole;
+  responsibility_scope: ResponsibilityScopeKind;
+  scope_department_id: number | null;
+  scope_group_ids: number[];
   status: AccountInviteStatus;
   created_by_account_id: number | null;
   expires_at: string;

@@ -192,6 +192,7 @@ async def test_cli_seed_outputs_campaigns_count(
     del db_session_factory
     env = os.environ.copy()
     env["DATABASE_URL"] = TEST_DATABASE_URL
+    env["PYTHONIOENCODING"] = "utf-8"
     proc = await asyncio.create_subprocess_exec(
         sys.executable,
         "-m",

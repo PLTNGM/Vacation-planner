@@ -213,6 +213,8 @@ export function EmployeeCreatePage() {
           const invite = await createInviteMutation.mutateAsync({
             employee_id: targetEmployee.id,
             system_role: employee.systemRole,
+            // Для manager API требует явную область; на форме создания сотрудника отдельного выбора области пока нет.
+            ...(employee.systemRole === "manager" ? { responsibility_scope: "all" as const } : {}),
           });
           patchProgress({ inviteCreated: invite });
         } catch (error) {
