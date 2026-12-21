@@ -149,212 +149,212 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
   return (
     <section
       aria-labelledby="access-card-title"
-      className="scrollbar-subtle flex min-h-0 min-w-0 flex-col overflow-y-auto rounded-card border border-line bg-surface px-6 pt-5 pb-6"
+      className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-card border border-line bg-surface"
     >
-      <h2 id="access-card-title" className="text-[18px] leading-[22px] font-bold text-ink">
-        Карточка доступа
-      </h2>
-      <p className="mt-1 text-[11.5px] leading-[14px] text-muted">
-        {displayName} · {roleLabels[role].toLowerCase()}
-      </p>
+      <div className="scrollbar-subtle flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-3 pt-5">
+        <h2 id="access-card-title" className="text-[18px] font-bold leading-[22px] text-ink">
+          Карточка доступа
+        </h2>
+        <p className="mt-1 text-[11.5px] leading-[14px] text-muted">
+          {displayName} · {roleLabels[role].toLowerCase()}
+        </p>
 
-      <div className="mt-2 flex items-center gap-3">
-        <span
-          aria-hidden
-          className="flex h-14 w-14 shrink-0 items-center justify-center rounded-pill bg-accent text-[16px] leading-[19px] font-bold text-ink"
-        >
-          {getInitials(displayName)}
-        </span>
-        <div className="min-w-0">
-          <p className="truncate text-[14px] leading-[17px] font-bold text-ink">{displayName}</p>
-          <p className="mt-1 truncate text-[10.5px] leading-[13px] text-muted">{account.email}</p>
+        <div className="mt-2 flex items-center gap-3">
+          <span
+            aria-hidden
+            className="flex h-14 w-14 shrink-0 items-center justify-center rounded-pill bg-accent text-[16px] font-bold leading-[19px] text-ink"
+          >
+            {getInitials(displayName)}
+          </span>
+          <div className="min-w-0">
+            <p className="truncate text-[14px] font-bold leading-[17px] text-ink">{displayName}</p>
+            <p className="mt-1 truncate text-[10.5px] leading-[13px] text-muted">{account.email}</p>
+          </div>
         </div>
-      </div>
 
-      <div aria-hidden className="mt-5 h-px w-full shrink-0 bg-line" />
+        <div aria-hidden className="mt-5 h-px w-full shrink-0 bg-line" />
 
-      <p className="mt-5 text-[11.5px] leading-[14px] text-muted">Системная роль</p>
-      <div
-        role="radiogroup"
-        aria-label="Системная роль"
-        className="mt-1.5 flex flex-col gap-2"
-      >
-        {ROLE_ORDER.map((option) => {
-          const selected = role === option;
-          return (
-            <button
-              key={option}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              disabled={isSaving}
-              onClick={() => changeRole(option)}
-              className={cn(
-                "flex h-11 w-full items-center gap-3 rounded-control border px-3.5 text-left transition-colors",
-                "disabled:pointer-events-none disabled:opacity-60",
-                selected
-                  ? "border-accent bg-accent-soft"
-                  : "border-line bg-surface hover:bg-surface-soft",
-              )}
-            >
-              <RadioMark selected={selected} />
-              <span className="min-w-0">
-                <span className="block text-[11.5px] leading-[15px] font-semibold text-ink">
-                  {roleLabels[option]}
-                </span>
-                <span className="mt-0.5 block text-[10.5px] leading-[13px] text-muted">
-                  {ROLE_DESCRIPTIONS[option]}
-                </span>
-              </span>
-            </button>
-          );
-        })}
-      </div>
-
-      <div aria-hidden className="mt-3 h-px w-full shrink-0 bg-line" />
-
-      <p className="mt-5 text-[11.5px] leading-[14px] text-muted">Область ответственности</p>
-      <div
-        role="radiogroup"
-        aria-label="Область ответственности"
-        className="mt-2 flex flex-col gap-1"
-      >
-        {SCOPE_OPTIONS.map((option) => {
-          const selected = scope.kind === option.value;
-          return (
-            <button
-              key={option.value}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              disabled={isSaving}
-              onClick={() => changeScopeKind(option.value)}
-              className="flex h-7 w-full items-center gap-3 text-left disabled:pointer-events-none disabled:opacity-60"
-            >
-              <RadioMark selected={selected} />
-              <span className="text-[11.5px] leading-[15px] font-medium text-ink-soft">
-                {option.label}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-
-      {scope.kind === "department" ? (
-        <Select
-          aria-label="Подразделение"
-          className="mt-2 h-10 text-[11.5px]"
-          value={scope.departmentId === null ? "" : String(scope.departmentId)}
-          disabled={isSaving}
-          onChange={(event) => {
-            const value = event.target.value;
-            setFormError(null);
-            setScope((current) => ({
-              ...current,
-              kind: "department",
-              departmentId: value ? Number(value) : null,
-              groupIds: [],
-            }));
-          }}
-        >
-          <option value="">Выберите подразделение</option>
-          {departments.map((department) => (
-            <option key={department.id} value={department.id}>
-              {department.name}
-            </option>
-          ))}
-        </Select>
-      ) : null}
-
-      {scope.kind === "groups" ? (
-        <div className="scrollbar-subtle mt-2 flex max-h-[132px] flex-col gap-1.5 overflow-y-auto rounded-control border border-line bg-surface-soft p-2.5">
-          {groups.length === 0 ? (
-            <p className="text-[10.5px] leading-[13px] text-muted">Активных групп нет</p>
-          ) : (
-            groups.map((group) => (
-              <label
-                key={group.id}
-                className="flex cursor-pointer items-center gap-2 text-[11px] leading-[14px] text-ink-soft"
+        <p className="mt-5 text-[11.5px] leading-[14px] text-muted">Системная роль</p>
+        <div role="radiogroup" aria-label="Системная роль" className="mt-1.5 flex flex-col gap-2">
+          {ROLE_ORDER.map((option) => {
+            const selected = role === option;
+            return (
+              <button
+                key={option}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                disabled={isSaving}
+                onClick={() => changeRole(option)}
+                className={cn(
+                  "flex h-11 w-full items-center gap-3 rounded-control border px-3.5 text-left transition-colors",
+                  "disabled:pointer-events-none disabled:opacity-60",
+                  selected
+                    ? "border-accent bg-accent-soft"
+                    : "border-line bg-surface hover:bg-surface-soft",
+                )}
               >
-                <input
-                  type="checkbox"
-                  className="h-3.5 w-3.5 accent-[#FFD000]"
-                  checked={scope.groupIds.includes(group.id)}
-                  disabled={isSaving}
-                  onChange={() => toggleGroup(group.id)}
-                />
-                <span className="truncate">{group.name}</span>
-              </label>
-            ))
-          )}
+                <RadioMark selected={selected} />
+                <span className="min-w-0">
+                  <span className="block text-[11.5px] font-semibold leading-[15px] text-ink">
+                    {roleLabels[option]}
+                  </span>
+                  <span className="mt-0.5 block text-[10.5px] leading-[13px] text-muted">
+                    {ROLE_DESCRIPTIONS[option]}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
         </div>
-      ) : null}
 
-      <div aria-hidden className="mt-1.5 h-px w-full shrink-0 bg-line" />
+        <div aria-hidden className="mt-3 h-px w-full shrink-0 bg-line" />
 
-      <div className="mt-4 flex items-center justify-between gap-3">
-        <span id="account-status-label" className="text-[11.5px] leading-[14px] text-muted">
-          Статус учётной записи
-        </span>
-        <Switch
-          checked={active}
-          disabled={isSaving}
-          aria-labelledby="account-status-label"
-          onCheckedChange={(checked) => {
-            setActive(checked);
-            setFormError(null);
-          }}
-        />
-      </div>
-      <p className="mt-1 text-[11.5px] leading-[15px] font-semibold text-ink">
-        {active ? "Активна" : "Заблокирована"}
-      </p>
-      <p className="mt-1 text-[10.5px] leading-[13px] text-muted">
-        {active
-          ? "Пользователь может входить в систему"
-          : "Пользователь не сможет войти в систему"}
-      </p>
-
-      <div aria-hidden className="mt-5 h-px w-full shrink-0 bg-line" />
-
-      <p className="mt-5 text-[10.5px] leading-[13px] text-muted">
-        При увольнении доступ блокируется, активные роли снимаются.
-      </p>
-
-      <button
-        type="button"
-        onClick={() => setResetPasswordOpen(true)}
-        className="mt-5 inline-flex h-6 items-center gap-2 self-start text-[11.5px] leading-[15px] font-semibold text-ink transition-colors hover:text-accent-deep"
-      >
-        <KeyRound aria-hidden size={16} strokeWidth={1.5} className="text-muted" />
-        Сбросить пароль
-      </button>
-
-      {formError ? (
+        <p className="mt-5 text-[11.5px] leading-[14px] text-muted">Область ответственности</p>
         <div
-          role="alert"
-          className="mt-4 rounded-control border border-danger-border bg-danger-soft px-3.5 py-2.5 text-[11px] leading-[15px] text-danger"
+          role="radiogroup"
+          aria-label="Область ответственности"
+          className="mt-2 flex flex-col gap-1"
         >
-          {formError}
+          {SCOPE_OPTIONS.map((option) => {
+            const selected = scope.kind === option.value;
+            return (
+              <button
+                key={option.value}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                disabled={isSaving}
+                onClick={() => changeScopeKind(option.value)}
+                className="flex h-7 w-full items-center gap-3 text-left disabled:pointer-events-none disabled:opacity-60"
+              >
+                <RadioMark selected={selected} />
+                <span className="text-[11.5px] font-medium leading-[15px] text-ink-soft">
+                  {option.label}
+                </span>
+              </button>
+            );
+          })}
         </div>
-      ) : null}
 
-      <Button
-        className="mt-16 h-11 w-full text-[12.5px]"
-        disabled={isSaving}
-        onClick={() => {
-          void handleSave();
-        }}
-      >
-        {isSaving ? "Сохраняем…" : "Сохранить изменения"}
-      </Button>
-      <p className="mt-5 text-[10px] leading-[12px] text-faint">
-        Изменения фиксируются в журнале аудита
-      </p>
+        {scope.kind === "department" ? (
+          <Select
+            aria-label="Подразделение"
+            className="mt-2 h-10 text-[11.5px]"
+            value={scope.departmentId === null ? "" : String(scope.departmentId)}
+            disabled={isSaving}
+            onChange={(event) => {
+              const value = event.target.value;
+              setFormError(null);
+              setScope((current) => ({
+                ...current,
+                kind: "department",
+                departmentId: value ? Number(value) : null,
+                groupIds: [],
+              }));
+            }}
+          >
+            <option value="">Выберите подразделение</option>
+            {departments.map((department) => (
+              <option key={department.id} value={department.id}>
+                {department.name}
+              </option>
+            ))}
+          </Select>
+        ) : null}
 
-      {resetPasswordOpen ? (
-        <ResetPasswordModal account={account} onClose={() => setResetPasswordOpen(false)} />
-      ) : null}
+        {scope.kind === "groups" ? (
+          <div className="scrollbar-subtle mt-2 flex max-h-[132px] flex-col gap-1.5 overflow-y-auto rounded-control border border-line bg-surface-soft p-2.5">
+            {groups.length === 0 ? (
+              <p className="text-[10.5px] leading-[13px] text-muted">Активных групп нет</p>
+            ) : (
+              groups.map((group) => (
+                <label
+                  key={group.id}
+                  className="flex cursor-pointer items-center gap-2 text-[11px] leading-[14px] text-ink-soft"
+                >
+                  <input
+                    type="checkbox"
+                    className="h-3.5 w-3.5 accent-[#FFD000]"
+                    checked={scope.groupIds.includes(group.id)}
+                    disabled={isSaving}
+                    onChange={() => toggleGroup(group.id)}
+                  />
+                  <span className="truncate">{group.name}</span>
+                </label>
+              ))
+            )}
+          </div>
+        ) : null}
+
+        <div aria-hidden className="mt-1.5 h-px w-full shrink-0 bg-line" />
+
+        <div className="mt-4 flex items-center justify-between gap-3">
+          <span id="account-status-label" className="text-[11.5px] leading-[14px] text-muted">
+            Статус учётной записи
+          </span>
+          <Switch
+            checked={active}
+            disabled={isSaving}
+            aria-labelledby="account-status-label"
+            onCheckedChange={(checked) => {
+              setActive(checked);
+              setFormError(null);
+            }}
+          />
+        </div>
+        <p className="mt-1 text-[11.5px] font-semibold leading-[15px] text-ink">
+          {active ? "Активна" : "Заблокирована"}
+        </p>
+        <p className="mt-1 text-[10.5px] leading-[13px] text-muted">
+          {active
+            ? "Пользователь может входить в систему"
+            : "Пользователь не сможет войти в систему"}
+        </p>
+
+        <div aria-hidden className="mt-5 h-px w-full shrink-0 bg-line" />
+
+        <p className="mt-5 text-[10.5px] leading-[13px] text-muted">
+          При увольнении доступ блокируется, активные роли снимаются.
+        </p>
+
+        <button
+          type="button"
+          onClick={() => setResetPasswordOpen(true)}
+          className="mt-5 inline-flex h-6 items-center gap-2 self-start text-[11.5px] font-semibold leading-[15px] text-ink transition-colors hover:text-accent-deep"
+        >
+          <KeyRound aria-hidden size={16} strokeWidth={1.5} className="text-muted" />
+          Сбросить пароль
+        </button>
+      </div>
+
+      <div className="shrink-0 px-6 pb-6 pt-3">
+        {formError ? (
+          <div
+            role="alert"
+            className="mb-3 rounded-control border border-danger-border bg-danger-soft px-3.5 py-2.5 text-[11px] leading-[15px] text-danger"
+          >
+            {formError}
+          </div>
+        ) : null}
+
+        <Button
+          className="h-11 w-full text-[12.5px]"
+          disabled={isSaving}
+          onClick={() => {
+            void handleSave();
+          }}
+        >
+          {isSaving ? "Сохраняем…" : "Сохранить изменения"}
+        </Button>
+        <p className="mt-3 text-[10px] leading-[12px] text-faint">
+          Изменения фиксируются в журнале аудита
+        </p>
+
+        {resetPasswordOpen ? (
+          <ResetPasswordModal account={account} onClose={() => setResetPasswordOpen(false)} />
+        ) : null}
+      </div>
     </section>
   );
 }
