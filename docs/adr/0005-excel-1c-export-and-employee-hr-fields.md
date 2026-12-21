@@ -3,7 +3,7 @@
 Для интеграции с 1С и работы со штатом 200+ сотрудников требуется выгружать согласованный график отпусков в формате `.xlsx` и хранить базовые кадровые реквизиты сотрудников (`tab_number`, `department`, `position`) без ломки существующих контрактов API и модели ролевой матрицы. Мы решили расширить таблицу `employees` тремя опциональными строковыми полями (без `manager_id` и без отдельных справочников), а эндпоинт `GET /api/v1/reports/vacation-schedule.xlsx` реализовать как книгу из двух листов: плоского машиночитаемого листа «График отпусков» (строго 1 строка = 1 заявка) и листа «Сводка» по той же выборке.
 
 > [!NOTE]
-> Решение об отказе от отдельной таблицы `departments` пересмотрено в [ADR 0008](./0008-departments-dictionary-and-sync.md) (добавлена таблица `departments` и `employees.department_id` с сохранением синхронизируемой строки `employees.department`). Остальные решения ниже (`tab_number`, `position`, формат Excel для 1С, баланс, вид отпуска) остаются в силе.
+> Решения об отказе от отдельных таблиц `departments` и `positions` пересмотрены в [ADR 0008](./0008-departments-dictionary-and-sync.md) (`departments` + `employees.department_id`) и [ADR 0009](./0009-positions-dictionary-and-sync.md) (`positions` + `employees.position_id`) с сохранением синхронизируемых строк `employees.department` и `employees.position`. Остальные решения ниже (`tab_number`, формат Excel для 1С, баланс, вид отпуска) остаются в силе.
 
 ## Considered Options
 

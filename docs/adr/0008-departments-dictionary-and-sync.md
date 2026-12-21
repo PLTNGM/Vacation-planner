@@ -11,7 +11,7 @@
 
 ## Consequences
 
-- Пункт [ADR 0005](./0005-excel-1c-export-and-employee-hr-fields.md) об отказе от отдельной таблицы подразделений заменён настоящим ADR; остальные решения `ADR 0005` (формат Excel для 1С, два показателя баланса, фиксированный вид отпуска, строковые `tab_number` и `position`) остаются в силе.
+- Пункт [ADR 0005](./0005-excel-1c-export-and-employee-hr-fields.md) об отказе от отдельной таблицы подразделений заменён настоящим ADR; пункт об отказе от отдельной таблицы должностей позже заменён [ADR 0009](./0009-positions-dictionary-and-sync.md). Остальные решения `ADR 0005` (формат Excel для 1С, два показателя баланса, фиксированный вид отпуска, строковый `tab_number`) остаются в силе.
 - В БД добавляется таблица `departments` с самоссылающимся `parent_id` и уникальным индексом `uq_departments_lower_name`, а в `employees` — nullable колонка `department_id` (`REFERENCES departments(id) ON DELETE RESTRICT`).
 - Alembic-миграция обязана засеять `departments` уникальными непустыми `btrim(employees.department)` (дедупликация по `LOWER(btrim(department))`) и проставить `employees.department_id`.
 - При переименовании подразделения в `PATCH /api/v1/departments/{id}` выполняется атомарный `UPDATE employees SET department = :new_name WHERE department_id = :id` в той же транзакции.
