@@ -95,6 +95,33 @@ export type RoleUpdate = {
   color?: string | null;
 };
 
+export type DepartmentResponse = {
+  id: number;
+  name: string;
+  parent_id: number | null;
+  is_active: boolean;
+  employees_count: number;
+  children_count: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type DepartmentListParams = {
+  status?: EntityStatusFilter;
+};
+
+export type DepartmentCreate = {
+  name: string;
+  parent_id?: number | null;
+  is_active?: boolean;
+};
+
+export type DepartmentUpdate = {
+  name?: string | null;
+  parent_id?: number | null;
+  is_active?: boolean | null;
+};
+
 export type CalendarDayType = "holiday" | "day_off" | "shortened" | "working_day";
 export type CalendarDaySource = "xml_import" | "manual";
 
@@ -306,6 +333,7 @@ export type EmployeeResponse = {
   full_name: string;
   email: string;
   tab_number: string | null;
+  department_id?: number | null;
   department: string | null;
   position: string | null;
   annual_vacation_days: number;
@@ -352,6 +380,7 @@ export type EmployeeCreate = {
   middle_name?: string | null;
   email: string;
   tab_number?: string | null;
+  department_id?: number | null;
   department?: string | null;
   position?: string | null;
   annual_vacation_days?: number;
@@ -363,6 +392,7 @@ export type EmployeeUpdate = {
   middle_name?: string | null;
   email?: string | null;
   tab_number?: string | null;
+  department_id?: number | null;
   department?: string | null;
   position?: string | null;
   annual_vacation_days?: number | null;

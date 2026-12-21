@@ -6,6 +6,7 @@ from src.models.collision_notification import (
     NotificationStatus,
 )
 from src.models.control_group import ControlGroup
+from src.models.department import Department
 from src.models.employee import Employee
 from src.models.group_role_assignment import GroupRoleAssignment
 from src.models.planning_campaign import (
@@ -30,6 +31,7 @@ __all__ = [
     "ControlGroup",
     "DaySource",
     "DayType",
+    "Department",
     "Employee",
     "GroupRoleAssignment",
     "Holiday",

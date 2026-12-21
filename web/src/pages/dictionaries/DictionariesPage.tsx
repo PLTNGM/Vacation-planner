@@ -3,6 +3,12 @@ import { useMemo, useState } from "react";
 import { useAuth } from "@/app/providers/useAuth";
 import { useToast } from "@/app/providers/useToast";
 import {
+  useCreateDepartmentMutation,
+  useDeleteDepartmentMutation,
+  useDepartmentsQuery,
+  useUpdateDepartmentMutation,
+} from "@/entities/department";
+import {
   DEFAULT_ROLE_COLOR,
   useCreateRoleMutation,
   useDeleteRoleMutation,
@@ -10,7 +16,6 @@ import {
   useUpdateRoleMutation,
 } from "@/entities/role";
 import {
-  defaultDepartmentRecords,
   defaultPositions,
   DepartmentFormCard,
   DepartmentsListCard,
@@ -19,8 +24,8 @@ import {
   PositionsListCard,
   RoleFormCard,
   RolesListCard,
+  type DepartmentFormFieldErrors,
   type DepartmentFormValues,
-  type DepartmentRecord,
   type DictionaryTab,
   type PositionFormValues,
   type PositionRecord,
@@ -28,7 +33,7 @@ import {
   type RoleFormValues,
 } from "@/features/dictionaries";
 import { applyFormApiError, isApiError, pickFieldErrors } from "@/shared/api/errors";
-import type { RoleResponse } from "@/shared/api/types";
+import type { DepartmentResponse, RoleResponse } from "@/shared/api/types";
 import { Button, ConfirmModal } from "@/shared/ui";
 
 const NEW_ROLE: RoleFormValues = {
@@ -50,7 +55,8 @@ const ADD_LABEL: Record<DictionaryTab, string> = {
  * A4 · Справочники (`/admin/dictionaries`).
  * Макет FigCraft: слева карточка списка 1010 px, справа панель редактирования 506 px,
  * сверху сегментированный переключатель «Роли в команде / Подразделения / Должности».
- * Вкладка ролей подключена к `/api/v1/roles`, подразделения и должности работают локально.
+ * Вкладки ролей и подразделений подключены к `/api/v1/roles` и `/api/v1/departments`,
+ * должности работают локально (задача #72).
  */
 export function DictionariesPage() {
   const { user } = useAuth();
@@ -60,10 +66,10 @@ export function DictionariesPage() {
   const [tab, setTab] = useState<DictionaryTab>("roles");
   const [query, setQuery] = useState("");
   const [selectedRoleId, setSelectedRoleId] = useState<number | null>(null);
+  const [selectedDepartmentId, setSelectedDepartmentId] = useState<number | null>(null);
   const [selectedLocalId, setSelectedLocalId] = useState<string | null>(null);
   const [focusKey, setFocusKey] = useState(0);
 
-  const [departments, setDepartments] = useState<DepartmentRecord[]>(defaultDepartmentRecords);
   const [positions, setPositions] = useState<PositionRecord[]>(defaultPositions);
 
   const [roleForm, setRoleForm] = useState<RoleFormValues>(NEW_ROLE);
@@ -73,6 +79,9 @@ export function DictionariesPage() {
 
   const [departmentForm, setDepartmentForm] = useState<DepartmentFormValues>(NEW_DEPARTMENT);
   const [departmentError, setDepartmentError] = useState<string>();
+  const [departmentFieldErrors, setDepartmentFieldErrors] = useState<DepartmentFormFieldErrors>({});
+  const [departmentToDelete, setDepartmentToDelete] = useState<DepartmentResponse | null>(null);
+
   const [positionForm, setPositionForm] = useState<PositionFormValues>(NEW_POSITION);
   const [positionError, setPositionError] = useState<string>();
 
@@ -81,7 +90,13 @@ export function DictionariesPage() {
   const updateRoleMutation = useUpdateRoleMutation();
   const deleteRoleMutation = useDeleteRoleMutation();
 
+  const departmentsQuery = useDepartmentsQuery("all");
+  const createDepartmentMutation = useCreateDepartmentMutation();
+  const updateDepartmentMutation = useUpdateDepartmentMutation();
+  const deleteDepartmentMutation = useDeleteDepartmentMutation();
+
   const roles = useMemo(() => rolesQuery.data ?? [], [rolesQuery.data]);
+  const departments = useMemo(() => departmentsQuery.data ?? [], [departmentsQuery.data]);
   const normalizedQuery = query.trim().toLowerCase();
 
   const filteredRoles = useMemo(
@@ -119,13 +134,19 @@ export function DictionariesPage() {
     setRoleFieldErrors({});
   };
 
+  const resetDepartmentForm = () => {
+    setSelectedDepartmentId(null);
+    setDepartmentForm(NEW_DEPARTMENT);
+    setDepartmentError(undefined);
+    setDepartmentFieldErrors({});
+  };
+
   const changeTab = (next: DictionaryTab) => {
     setTab(next);
     setQuery("");
     resetRoleForm();
+    resetDepartmentForm();
     setSelectedLocalId(null);
-    setDepartmentForm(NEW_DEPARTMENT);
-    setDepartmentError(undefined);
     setPositionForm(NEW_POSITION);
     setPositionError(undefined);
   };
@@ -134,9 +155,7 @@ export function DictionariesPage() {
     if (tab === "roles") {
       resetRoleForm();
     } else if (tab === "departments") {
-      setSelectedLocalId(null);
-      setDepartmentForm(NEW_DEPARTMENT);
-      setDepartmentError(undefined);
+      resetDepartmentForm();
     } else {
       setSelectedLocalId(null);
       setPositionForm(NEW_POSITION);
@@ -253,80 +272,179 @@ export function DictionariesPage() {
     }
   };
 
-  // --- Подразделения (локальное состояние до появления API) ---
-  const editDepartment = (department: DepartmentRecord) => {
-    setSelectedLocalId(department.id);
+  // --- Подразделения (`/api/v1/departments`) ---
+  const editDepartment = (department: DepartmentResponse) => {
+    setSelectedDepartmentId(department.id);
     setDepartmentError(undefined);
+    setDepartmentFieldErrors({});
     setDepartmentForm({
       id: department.id,
       name: department.name,
-      parentId: department.parentId ?? "",
-      active: department.status === "active",
+      parentId: department.parent_id !== null ? String(department.parent_id) : "",
+      active: department.is_active,
     });
   };
 
-  const toggleDepartmentArchive = (department: DepartmentRecord) => {
-    const nextStatus = department.status === "active" ? "archived" : "active";
-    setDepartments((current) =>
-      current.map((item) => (item.id === department.id ? { ...item, status: nextStatus } : item)),
-    );
-    notify({
-      title:
-        nextStatus === "archived"
-          ? "Подразделение перенесено в архив"
-          : "Подразделение возвращено из архива",
-      description: department.name,
-      tone: "success",
-    });
-  };
-
-  const deleteDepartment = (department: DepartmentRecord) => {
-    if (department.employees > 0) {
-      setDepartments((current) =>
-        current.map((item) =>
-          item.id === department.id ? { ...item, status: "archived" } : item,
-        ),
-      );
-      notify({
-        title: "Подразделение перенесено в архив",
-        description: `В «${department.name}» числятся ${department.employees} сотрудников`,
-        tone: "info",
+  const toggleDepartmentArchive = async (department: DepartmentResponse) => {
+    const nextActive = !department.is_active;
+    try {
+      await updateDepartmentMutation.mutateAsync({
+        departmentId: department.id,
+        payload: { is_active: nextActive },
       });
-      return;
+      if (selectedDepartmentId === department.id) {
+        setDepartmentForm((current) => ({ ...current, active: nextActive }));
+      }
+      notify({
+        title: nextActive
+          ? "Подразделение возвращено из архива"
+          : "Подразделение перенесено в архив",
+        description: department.name,
+        tone: "success",
+      });
+    } catch (error) {
+      notify({
+        title: "Не удалось изменить статус подразделения",
+        description: isApiError(error) ? error.message : "Попробуйте повторить позже",
+        tone: "error",
+      });
     }
-    setDepartments((current) => current.filter((item) => item.id !== department.id));
-    if (selectedLocalId === department.id) {
-      setSelectedLocalId(null);
-      setDepartmentForm(NEW_DEPARTMENT);
-    }
-    notify({ title: "Подразделение удалено", description: department.name, tone: "success" });
   };
 
-  const submitDepartment = () => {
-    const trimmed = departmentForm.name.trim();
-    if (!trimmed) {
-      setDepartmentError("Укажите название подразделения");
+  const handleConfirmDeleteDepartment = async () => {
+    if (!departmentToDelete) return;
+    const target = departmentToDelete;
+    try {
+      await deleteDepartmentMutation.mutateAsync(target.id);
+      if (selectedDepartmentId === target.id) {
+        resetDepartmentForm();
+      }
+      setDepartmentToDelete(null);
+      notify({ title: "Подразделение удалено", description: target.name, tone: "success" });
+    } catch (error) {
+      setDepartmentToDelete(null);
+      if (isApiError(error) && error.status === 409) {
+        notify({
+          title: "Нельзя удалить подразделение",
+          description: error.message || "Подразделение используется — переведите его в архив",
+          tone: "error",
+        });
+        return;
+      }
+      notify({
+        title: "Не удалось удалить подразделение",
+        description: isApiError(error) ? error.message : "Попробуйте повторить позже",
+        tone: "error",
+      });
+    }
+  };
+
+  const deleteDepartment = async (department: DepartmentResponse) => {
+    if (department.employees_count > 0) {
+      if (!department.is_active) {
+        notify({
+          title: "Нельзя удалить подразделение",
+          description: `В «${department.name}» числятся ${department.employees_count} сотрудников`,
+          tone: "info",
+        });
+        return;
+      }
+      try {
+        await updateDepartmentMutation.mutateAsync({
+          departmentId: department.id,
+          payload: { is_active: false },
+        });
+        if (selectedDepartmentId === department.id) {
+          setDepartmentForm((current) => ({ ...current, active: false }));
+        }
+        notify({
+          title: "Подразделение перенесено в архив",
+          description: `В «${department.name}» числятся ${department.employees_count} сотрудников`,
+          tone: "info",
+        });
+      } catch (error) {
+        notify({
+          title: "Не удалось перенести подразделение в архив",
+          description: isApiError(error) ? error.message : "Попробуйте повторить позже",
+          tone: "error",
+        });
+      }
       return;
     }
-    const status = departmentForm.active ? "active" : "archived";
-    const parentId = departmentForm.parentId || null;
-    if (departmentForm.id) {
-      setDepartments((current) =>
-        current.map((item) =>
-          item.id === departmentForm.id ? { ...item, name: trimmed, parentId, status } : item,
-        ),
-      );
-      notify({ title: "Подразделение обновлено", description: trimmed, tone: "success" });
-    } else {
-      setDepartments((current) => [
-        ...current,
-        { id: `d-${Date.now()}`, name: trimmed, parentId, employees: 0, status },
-      ]);
-      notify({ title: "Подразделение добавлено", description: trimmed, tone: "success" });
+
+    if (department.children_count > 0) {
+      try {
+        await deleteDepartmentMutation.mutateAsync(department.id);
+      } catch (error) {
+        notify({
+          title: "Нельзя удалить подразделение",
+          description: isApiError(error)
+            ? error.message
+            : `У «${department.name}» есть дочерние подразделения`,
+          tone: "error",
+        });
+      }
+      return;
     }
-    setSelectedLocalId(null);
-    setDepartmentForm(NEW_DEPARTMENT);
+
+    setDepartmentToDelete(department);
+  };
+
+  const submitDepartment = async () => {
+    const name = departmentForm.name.trim();
+    const nextFieldErrors: DepartmentFormFieldErrors = {};
+
+    if (!name) {
+      nextFieldErrors.name = "Укажите название подразделения";
+    } else if (name.length > 150) {
+      nextFieldErrors.name = "Название не должно превышать 150 символов";
+    }
+
+    if (Object.keys(nextFieldErrors).length > 0) {
+      setDepartmentFieldErrors(nextFieldErrors);
+      setDepartmentError(undefined);
+      return;
+    }
+
+    setDepartmentFieldErrors({});
     setDepartmentError(undefined);
+
+    const parentId = departmentForm.parentId ? Number(departmentForm.parentId) : null;
+
+    try {
+      if (departmentForm.id !== null) {
+        await updateDepartmentMutation.mutateAsync({
+          departmentId: departmentForm.id,
+          payload: {
+            name,
+            parent_id: parentId,
+            is_active: departmentForm.active,
+          },
+        });
+        notify({ title: "Подразделение обновлено", description: name, tone: "success" });
+      } else {
+        await createDepartmentMutation.mutateAsync({
+          name,
+          parent_id: parentId,
+          is_active: departmentForm.active,
+        });
+        notify({ title: "Подразделение добавлено", description: name, tone: "success" });
+      }
+      resetDepartmentForm();
+    } catch (error) {
+      applyFormApiError(error, {
+        fallbackMessage: "Не удалось сохранить подразделение",
+        onFieldErrors: (serverFields) => {
+          const { mapped, hasAny } = pickFieldErrors(serverFields, [
+            "name",
+            "parent_id",
+          ] as const);
+          setDepartmentFieldErrors(mapped);
+          return hasAny;
+        },
+        onFormError: setDepartmentError,
+      });
+    }
   };
 
   // --- Должности (локальное состояние до появления API) ---
@@ -403,15 +521,21 @@ export function DictionariesPage() {
     setPositionError(undefined);
   };
 
-  const selectedDepartmentEmployees = departmentForm.id
-    ? (departments.find((item) => item.id === departmentForm.id)?.employees ?? 0)
-    : 0;
+  const selectedDepartmentEmployees =
+    departmentForm.id !== null
+      ? (departments.find((item) => item.id === departmentForm.id)?.employees_count ?? 0)
+      : 0;
   const selectedPositionEmployees = positionForm.id
     ? (positions.find((item) => item.id === positionForm.id)?.employees ?? 0)
     : 0;
 
   const isSubmitting = createRoleMutation.isPending || updateRoleMutation.isPending;
+  const isSubmittingDepartment =
+    createDepartmentMutation.isPending || updateDepartmentMutation.isPending;
   const loadErrorMessage = isApiError(rolesQuery.error) ? rolesQuery.error.message : undefined;
+  const departmentsLoadErrorMessage = isApiError(departmentsQuery.error)
+    ? departmentsQuery.error.message
+    : undefined;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -494,11 +618,21 @@ export function DictionariesPage() {
               total={departments.length}
               query={query}
               onQueryChange={setQuery}
-              selectedId={selectedLocalId}
+              selectedId={selectedDepartmentId}
+              isLoading={departmentsQuery.isPending}
+              isError={departmentsQuery.isError}
+              errorMessage={departmentsLoadErrorMessage}
+              onRetry={() => {
+                void departmentsQuery.refetch();
+              }}
               canManage={isAdmin}
               onEdit={editDepartment}
-              onToggleArchive={toggleDepartmentArchive}
-              onDelete={deleteDepartment}
+              onToggleArchive={(department) => {
+                void toggleDepartmentArchive(department);
+              }}
+              onDelete={(department) => {
+                void deleteDepartment(department);
+              }}
             />
 
             {isAdmin ? (
@@ -507,12 +641,23 @@ export function DictionariesPage() {
                 departments={departments}
                 usedEmployees={selectedDepartmentEmployees}
                 error={departmentError}
+                fieldErrors={departmentFieldErrors}
+                isSubmitting={isSubmittingDepartment}
                 focusKey={focusKey}
                 onChange={(patch) => {
                   setDepartmentForm((current) => ({ ...current, ...patch }));
-                  if (patch.name !== undefined) setDepartmentError(undefined);
+                  if (patch.name !== undefined || patch.parentId !== undefined) {
+                    setDepartmentError(undefined);
+                    setDepartmentFieldErrors((current) => ({
+                      ...current,
+                      ...(patch.name !== undefined ? { name: undefined } : {}),
+                      ...(patch.parentId !== undefined ? { parent_id: undefined } : {}),
+                    }));
+                  }
                 }}
-                onSubmit={submitDepartment}
+                onSubmit={() => {
+                  void submitDepartment();
+                }}
               />
             ) : null}
           </>
@@ -559,6 +704,20 @@ export function DictionariesPage() {
         isLoading={deleteRoleMutation.isPending}
         onConfirm={handleConfirmDeleteRole}
         onCancel={() => setRoleToDelete(null)}
+      />
+
+      <ConfirmModal
+        open={departmentToDelete !== null}
+        title="Удалить подразделение?"
+        description={
+          departmentToDelete
+            ? `Подразделение «${departmentToDelete.name}» будет удалено из справочника.`
+            : undefined
+        }
+        confirmLabel="Удалить"
+        isLoading={deleteDepartmentMutation.isPending}
+        onConfirm={handleConfirmDeleteDepartment}
+        onCancel={() => setDepartmentToDelete(null)}
       />
     </div>
   );

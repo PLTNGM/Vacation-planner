@@ -34,6 +34,7 @@ class EmployeeCreate(_EmployeeInputBase):
     middle_name: str | None = Field(default=None, max_length=100)
     email: EmailStr = Field(max_length=255)
     tab_number: str | None = Field(default=None, max_length=50)
+    department_id: int | None = Field(default=None, ge=1)
     department: str | None = Field(default=None, max_length=150)
     position: str | None = Field(default=None, max_length=150)
     annual_vacation_days: StrictInt = Field(default=28, ge=0, le=366)
@@ -47,6 +48,7 @@ class EmployeeUpdate(_EmployeeInputBase):
     middle_name: str | None = Field(default=None, max_length=100)
     email: EmailStr | None = Field(default=None, max_length=255)
     tab_number: str | None = Field(default=None, max_length=50)
+    department_id: int | None = Field(default=None, ge=1)
     department: str | None = Field(default=None, max_length=150)
     position: str | None = Field(default=None, max_length=150)
     is_active: bool | None = None
@@ -65,6 +67,7 @@ class EmployeeResponse(BaseModel):
     full_name: str
     email: str
     tab_number: str | None
+    department_id: int | None = None
     department: str | None
     position: str | None
     annual_vacation_days: int

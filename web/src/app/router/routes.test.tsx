@@ -115,6 +115,15 @@ describe("RBAC-маршрутизация и домашние редиректы
           );
         }
 
+        if (url.pathname === "/api/v1/departments") {
+          return Promise.resolve(
+            new Response(JSON.stringify([]), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }),
+          );
+        }
+
         if (url.pathname === "/api/v1/campaigns/12") {
           return Promise.resolve(
             new Response(
