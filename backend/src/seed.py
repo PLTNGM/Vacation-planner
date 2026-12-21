@@ -24,6 +24,7 @@ from src.models.planning_campaign import (
     PlanningCampaign,
     PlanningCampaignEvent,
 )
+from src.models.position import Position
 from src.models.role import Role
 from src.models.vacation_balance import BalanceEntryType, VacationBalanceEntry
 from src.models.vacation_request import VacationRequest, VacationRequestStatus
@@ -32,9 +33,11 @@ from src.services.security import hash_password
 TRUNCATE_ALL_SQL = (
     "TRUNCATE TABLE planning_campaign_events, planning_campaigns, refresh_tokens, account_invites, "
     "collision_notifications, vacation_balance_entries, vacation_requests, group_role_assignments, "
-    "accounts, control_groups, employees, departments, roles, "
+    "accounts, control_groups, employees, departments, positions, roles, "
     "calendar_days, holidays, calendar_years RESTART IDENTITY CASCADE"
 )
+
+_ARCHIVED_POSITION_NAMES: frozenset[str] = frozenset({"Разработчик (архив)"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -332,7 +335,28 @@ async def _seed_departments(session: AsyncSession) -> dict[str, Department]:
     return departments_by_name
 
 
-async def _seed_employees(session: AsyncSession, departments: dict[str, Department]) -> dict[str, Employee]:
+async def _seed_positions(session: AsyncSession) -> dict[str, Position]:
+    """Создаёт или находит демонстрационные должности из спецификаций сотрудников."""
+    positions_by_lower_name: dict[str, Position] = {}
+    for spec in _EMPLOYEE_SPECS:
+        name = spec.position.strip()
+        key = name.lower()
+        if not name or key in positions_by_lower_name:
+            continue
+        pos = (await session.execute(select(Position).where(func.lower(Position.name) == key))).scalar_one_or_none()
+        if pos is None:
+            pos = Position(name=name, is_active=name not in _ARCHIVED_POSITION_NAMES)
+            session.add(pos)
+            await session.flush()
+        positions_by_lower_name[key] = pos
+    return positions_by_lower_name
+
+
+async def _seed_employees(
+    session: AsyncSession,
+    departments: dict[str, Department],
+    positions: dict[str, Position],
+) -> dict[str, Employee]:
     """Создаёт или находит сотрудников."""
     employees_by_key: dict[str, Employee] = {}
     for spec in _EMPLOYEE_SPECS:
@@ -340,6 +364,7 @@ async def _seed_employees(session: AsyncSession, departments: dict[str, Departme
             await session.execute(select(Employee).where(func.lower(Employee.email) == spec.email.lower()))
         ).scalar_one_or_none()
         dept = departments.get(spec.department)
+        pos = positions.get(spec.position.strip().lower())
         if emp is None:
             emp = Employee(
                 last_name=spec.last_name,
@@ -349,7 +374,8 @@ async def _seed_employees(session: AsyncSession, departments: dict[str, Departme
                 tab_number=spec.tab_number,
                 department_id=dept.id if dept is not None else None,
                 department=dept.name if dept is not None else spec.department,
-                position=spec.position,
+                position_id=pos.id if pos is not None else None,
+                position=pos.name if pos is not None else spec.position,
                 annual_vacation_days=spec.annual_vacation_days,
                 is_active=spec.is_active,
             )
@@ -860,7 +886,8 @@ async def seed_database(
             await _seed_calendar(session, target_year)
             roles = await _seed_roles(session)
             departments = await _seed_departments(session)
-            employees = await _seed_employees(session, departments)
+            positions = await _seed_positions(session)
+            employees = await _seed_employees(session, departments, positions)
             groups = await _seed_groups(session)
             await _seed_assignments(session, groups, employees, roles)
             await _seed_balances(session, employees, target_year)
