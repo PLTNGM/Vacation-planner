@@ -117,7 +117,7 @@ async def test_list_and_get_accounts_rbac_filters_and_search(
     assert detail["email"] == "e.sokolova@company.ru"
     assert detail["system_role"] == "manager"
     assert detail["is_active"] is True
-    assert detail["responsibility_scope"] == "none"
+    assert detail["responsibility_scope"] == "all"
     assert detail["scope_department_id"] is None
     assert detail["scope_group_ids"] == []
 
@@ -144,7 +144,12 @@ async def test_create_account_for_employee_and_technical_admin(
     emp_id = emp_resp.json()["id"]
 
     # RBAC: 401/403
-    payload = {"employee_id": emp_id, "password": "  ValidPass123! ", "system_role": "manager"}
+    payload = {
+        "employee_id": emp_id,
+        "password": "  ValidPass123! ",
+        "system_role": "manager",
+        "responsibility_scope": "all",
+    }
     assert (await anon_client.post("/api/v1/accounts", json=payload)).status_code == 401
     assert (await employee_client.post("/api/v1/accounts", json=payload)).status_code == 403
     assert (await manager_client.post("/api/v1/accounts", json=payload)).status_code == 403
@@ -162,6 +167,9 @@ async def test_create_account_for_employee_and_technical_admin(
     assert created["email"] == "a.morozova@company.ru"
     assert created["system_role"] == "manager"
     assert created["is_active"] is True
+    assert created["responsibility_scope"] == "all"
+    assert created["scope_department_id"] is None
+    assert created["scope_group_ids"] == []
 
     # Инвайт отозван
     invites_list = await client.get("/api/v1/accounts/invites", params={"employee_id": emp_id})
@@ -325,6 +333,86 @@ async def test_create_account_validation_and_conflicts(client: AsyncClient) -> N
             json={"system_role": "admin", "email": "TEST-ADMIN@example.com", "password": "Password123!"},
         )
     ).status_code == 409
+
+    # 422: ограничения области ответственности при прямом создании УЗ
+    dept_for_create = await client.post("/api/v1/departments", json={"name": "Финансы"})
+    assert dept_for_create.status_code == 201
+    dept_create_id = dept_for_create.json()["id"]
+    group_for_create = await client.post("/api/v1/control-groups", json={"name": "Группа Создания"})
+    assert group_for_create.status_code == 201
+    group_create_id = group_for_create.json()["id"]
+
+    emp_scope = await client.post(
+        "/api/v1/employees",
+        json={"last_name": "Скоупов", "first_name": "Алексей", "email": "a.scoupov@company.ru"},
+    )
+    assert emp_scope.status_code == 201
+    emp_scope_id = emp_scope.json()["id"]
+
+    assert (
+        await client.post(
+            "/api/v1/accounts",
+            json={"employee_id": emp_scope_id, "password": "Password123!", "system_role": "manager"},
+        )
+    ).status_code == 422
+    assert (
+        await client.post(
+            "/api/v1/accounts",
+            json={
+                "employee_id": emp_scope_id,
+                "password": "Password123!",
+                "system_role": "manager",
+                "responsibility_scope": "none",
+            },
+        )
+    ).status_code == 422
+    assert (
+        await client.post(
+            "/api/v1/accounts",
+            json={
+                "employee_id": emp_scope_id,
+                "password": "Password123!",
+                "system_role": "employee",
+                "responsibility_scope": "all",
+            },
+        )
+    ).status_code == 422
+    assert (
+        await client.post(
+            "/api/v1/accounts",
+            json={
+                "employee_id": emp_scope_id,
+                "password": "Password123!",
+                "system_role": "employee",
+                "scope_department_id": dept_create_id,
+            },
+        )
+    ).status_code == 422
+    assert (
+        await client.post(
+            "/api/v1/accounts",
+            json={
+                "employee_id": emp_scope_id,
+                "password": "Password123!",
+                "system_role": "admin",
+                "responsibility_scope": "department",
+                "scope_department_id": dept_create_id,
+            },
+        )
+    ).status_code == 422
+    created_mgr_groups = await client.post(
+        "/api/v1/accounts",
+        json={
+            "employee_id": emp_scope_id,
+            "password": "Password123!",
+            "system_role": "manager",
+            "responsibility_scope": "groups",
+            "scope_group_ids": [group_create_id, group_create_id],
+        },
+    )
+    assert created_mgr_groups.status_code == 201
+    assert created_mgr_groups.json()["responsibility_scope"] == "groups"
+    assert created_mgr_groups.json()["scope_group_ids"] == [group_create_id]
 
     emp_collision = await client.post(
         "/api/v1/employees",
@@ -719,12 +807,18 @@ async def test_patch_account_responsibility_scope_validation_and_persistence(
     assert acc.json()["scope_department_id"] is None
     assert acc.json()["scope_group_ids"] == []
 
-    # Нельзя назначить руководителя без области или с пустой областью
+    # Для employee допустима только область none; для manager нельзя без области
     assert (await client.patch(f"/api/v1/accounts/{account_id}", json={"system_role": "manager"})).status_code == 422
     assert (
         await client.patch(
             f"/api/v1/accounts/{account_id}",
             json={"system_role": "manager", "responsibility_scope": "none"},
+        )
+    ).status_code == 422
+    assert (
+        await client.patch(
+            f"/api/v1/accounts/{account_id}",
+            json={"responsibility_scope": "all"},
         )
     ).status_code == 422
     assert (
@@ -746,7 +840,7 @@ async def test_patch_account_responsibility_scope_validation_and_persistence(
         )
     ).status_code == 422
 
-    # Руководитель со scope=all
+    # Руководитель со scope=all и валидация пустых department/groups
     manager_all = await client.patch(
         f"/api/v1/accounts/{account_id}",
         json={"system_role": "manager", "responsibility_scope": "all"},
@@ -755,6 +849,18 @@ async def test_patch_account_responsibility_scope_validation_and_persistence(
     assert manager_all.json()["responsibility_scope"] == "all"
     assert manager_all.json()["scope_department_id"] is None
     assert manager_all.json()["scope_group_ids"] == []
+    assert (
+        await client.patch(
+            f"/api/v1/accounts/{account_id}",
+            json={"responsibility_scope": "department"},
+        )
+    ).status_code == 422
+    assert (
+        await client.patch(
+            f"/api/v1/accounts/{account_id}",
+            json={"responsibility_scope": "groups", "scope_group_ids": []},
+        )
+    ).status_code == 422
 
     # Конкретное подразделение: несуществующее -> 404, архивное -> 409
     dept = await client.post("/api/v1/departments", json={"name": "Платформа"})
@@ -871,3 +977,29 @@ async def test_patch_account_responsibility_scope_validation_and_persistence(
     item = list_resp.json()["items"][0]
     assert item["responsibility_scope"] == "groups"
     assert item["scope_group_ids"] == [group2_id]
+
+    # Понижение manager -> employee с несовместимой областью отклоняется (422), без scope сбрасывается в none
+    assert (
+        await client.patch(
+            f"/api/v1/accounts/{account_id}",
+            json={"system_role": "employee", "responsibility_scope": "groups", "scope_group_ids": [group2_id]},
+        )
+    ).status_code == 422
+    demoted_emp = await client.patch(f"/api/v1/accounts/{account_id}", json={"system_role": "employee"})
+    assert demoted_emp.status_code == 200
+    assert demoted_emp.json()["system_role"] == "employee"
+    assert demoted_emp.json()["responsibility_scope"] == "none"
+    assert demoted_emp.json()["scope_department_id"] is None
+    assert demoted_emp.json()["scope_group_ids"] == []
+
+    # Повышение employee -> admin автоматически выставляет all; попытка сменить область admin -> 422
+    promoted_admin = await client.patch(f"/api/v1/accounts/{account_id}", json={"system_role": "admin"})
+    assert promoted_admin.status_code == 200
+    assert promoted_admin.json()["system_role"] == "admin"
+    assert promoted_admin.json()["responsibility_scope"] == "all"
+    assert (
+        await client.patch(
+            f"/api/v1/accounts/{account_id}",
+            json={"responsibility_scope": "none"},
+        )
+    ).status_code == 422

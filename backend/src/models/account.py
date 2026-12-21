@@ -83,6 +83,12 @@ class Account(Base):
             "OR (responsibility_scope <> 'department' AND scope_department_id IS NULL)",
             name="ck_accounts_scope_department_consistency",
         ),
+        CheckConstraint(
+            "(system_role = 'employee' AND responsibility_scope = 'none') "
+            "OR (system_role = 'admin' AND responsibility_scope = 'all') "
+            "OR (system_role = 'manager' AND responsibility_scope IN ('all', 'department', 'groups'))",
+            name="ck_accounts_role_scope_consistency",
+        ),
         Index("ix_accounts_role_active", "system_role", "is_active", "id"),
     )
 
@@ -214,7 +220,20 @@ class AccountInvite(Base):
     """Одноразовое приглашение для самостоятельной регистрации сотрудника (хранится SHA-256 хэш)."""
 
     __tablename__ = "account_invites"
-    __table_args__ = (CheckConstraint("btrim(token_hash) <> ''", name="ck_account_invites_token_hash_non_empty"),)
+    __table_args__ = (
+        CheckConstraint("btrim(token_hash) <> ''", name="ck_account_invites_token_hash_non_empty"),
+        CheckConstraint(
+            "(responsibility_scope = 'department' AND scope_department_id IS NOT NULL) "
+            "OR (responsibility_scope <> 'department' AND scope_department_id IS NULL)",
+            name="ck_account_invites_scope_department_consistency",
+        ),
+        CheckConstraint(
+            "(system_role = 'employee' AND responsibility_scope = 'none') "
+            "OR (system_role = 'admin' AND responsibility_scope = 'all') "
+            "OR (system_role = 'manager' AND responsibility_scope IN ('all', 'department', 'groups'))",
+            name="ck_account_invites_role_scope_consistency",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(Integer, Identity(always=True), primary_key=True)
     employee_id: Mapped[int] = mapped_column(
@@ -225,6 +244,17 @@ class AccountInvite(Base):
     system_role: Mapped[SystemRole] = mapped_column(
         _system_role_enum(),
         nullable=False,
+    )
+    responsibility_scope: Mapped[ResponsibilityScope] = mapped_column(
+        _responsibility_scope_enum(),
+        nullable=False,
+        default=ResponsibilityScope.NONE,
+        server_default=text("'none'"),
+    )
+    scope_department_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("departments.id", ondelete="RESTRICT"),
+        nullable=True,
     )
     token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     created_by_account_id: Mapped[int | None] = mapped_column(
@@ -242,6 +272,35 @@ class AccountInvite(Base):
     )
 
     employee: Mapped[Employee] = relationship(Employee)
+    scope_groups: Mapped[list["AccountInviteScopeGroup"]] = relationship(
+        back_populates="invite",
+        cascade="all, delete-orphan",
+    )
+
+
+class AccountInviteScopeGroup(Base):
+    """Привязка приглашения к контрольным группам области ответственности."""
+
+    __tablename__ = "account_invite_scope_groups"
+    __table_args__ = (Index("ix_account_invite_scope_groups_control_group_id", "control_group_id"),)
+
+    invite_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("account_invites.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    control_group_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("control_groups.id", ondelete="RESTRICT"),
+        primary_key=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    )
+
+    invite: Mapped[AccountInvite] = relationship(back_populates="scope_groups")
 
 
 Index("uq_account_invites_token_hash", AccountInvite.token_hash, unique=True)
@@ -250,4 +309,9 @@ Index(
     AccountInvite.employee_id,
     AccountInvite.expires_at,
     postgresql_where=text("used_at IS NULL AND revoked_at IS NULL"),
+)
+Index(
+    "ix_account_invites_scope_department_id",
+    AccountInvite.scope_department_id,
+    postgresql_where=text("scope_department_id IS NOT NULL"),
 )

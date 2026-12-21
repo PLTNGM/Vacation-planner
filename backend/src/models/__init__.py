@@ -1,6 +1,7 @@
 from src.models.account import (
     Account,
     AccountInvite,
+    AccountInviteScopeGroup,
     AccountScopeGroup,
     RefreshToken,
     ResponsibilityScope,
@@ -30,6 +31,7 @@ from src.models.vacation_request import VacationRequest, VacationRequestStatus
 __all__ = [
     "Account",
     "AccountInvite",
+    "AccountInviteScopeGroup",
     "AccountScopeGroup",
     "BalanceEntryType",
     "CalendarDay",

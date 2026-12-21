@@ -298,6 +298,9 @@ describe("EmployeeCreatePage", () => {
               employee_full_name: "Козлов Максим",
               employee_email: "kozlov@company.ru",
               system_role: "manager",
+              responsibility_scope: "all",
+              scope_department_id: null,
+              scope_group_ids: [],
               status: "pending",
               created_by_account_id: 1,
               expires_at: "2026-01-12T00:00:00Z",
@@ -432,7 +435,7 @@ describe("EmployeeCreatePage", () => {
       {
         method: "POST",
         path: "/api/v1/accounts/invites",
-        body: { employee_id: 55, system_role: "manager" },
+        body: { employee_id: 55, system_role: "manager", responsibility_scope: "all" },
       },
     ]);
 

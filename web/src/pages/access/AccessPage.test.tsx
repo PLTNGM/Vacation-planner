@@ -115,8 +115,17 @@ const groupsResponse = {
       created_at: "2026-01-01T00:00:00Z",
       updated_at: "2026-01-01T00:00:00Z",
     },
+    {
+      id: 6,
+      name: "Архивная группа",
+      description: null,
+      is_active: false,
+      active_members_count: 0,
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    },
   ],
-  total: 1,
+  total: 2,
   limit: 200,
   offset: 0,
 };
@@ -128,6 +137,16 @@ const departmentsResponse = [
     parent_id: null,
     is_active: true,
     employees_count: 4,
+    children_count: 0,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  },
+  {
+    id: 2,
+    name: "Старый отдел",
+    parent_id: null,
+    is_active: false,
+    employees_count: 0,
     children_count: 0,
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
@@ -147,11 +166,16 @@ describe("AccessPage", () => {
     fetchMock.mockReset();
   });
 
-  function setupFetch(options?: { onPatch?: (accountId: number, body: Record<string, unknown>) => void }) {
-    let accounts = sampleAccounts.map((account) => ({ ...account }));
+  function setupFetch(options?: {
+    initialAccounts?: AccountResponse[];
+    onPatch?: (accountId: number, body: Record<string, unknown>) => void;
+    onRequest?: (url: URL) => void;
+  }) {
+    let accounts = (options?.initialAccounts ?? sampleAccounts).map((account) => ({ ...account }));
 
     fetchMock.mockImplementation(async (input, init) => {
       const url = new URL(String(input), "http://localhost");
+      options?.onRequest?.(url);
       const method = init?.method ?? "GET";
       const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : null;
 
@@ -226,7 +250,7 @@ describe("AccessPage", () => {
     expect(screen.getByText("Учётные записи и системные роли · 1 сотрудник")).toBeInTheDocument();
   });
 
-  it("не выдаёт роль руководителя без области ответственности и сохраняет изменения", async () => {
+  it("скрывает область для admin/employee, дизейблит сохранение без изменений и требует область для manager", async () => {
     const patches: Array<{ id: number; body: Record<string, unknown> }> = [];
     setupFetch({
       onPatch: (id, body) => {
@@ -236,8 +260,17 @@ describe("AccessPage", () => {
     const user = userEvent.setup();
     renderAccessPage();
 
+    expect(await screen.findByText("Администратор Тестов · администратор")).toBeInTheDocument();
+    expect(screen.queryByRole("radiogroup", { name: "Область ответственности" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Сохранить изменения" })).toBeDisabled();
+
     await user.click(await screen.findByText("Петров Иван Андреевич"));
+    expect(screen.queryByRole("radiogroup", { name: "Область ответственности" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Сохранить изменения" })).toBeDisabled();
+
     await user.click(await screen.findByRole("radio", { name: /Руководитель/ }));
+    expect(screen.getByRole("radiogroup", { name: "Область ответственности" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Сохранить изменения" })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "Сохранить изменения" }));
 
     expect(
@@ -263,6 +296,9 @@ describe("AccessPage", () => {
       ]);
     });
     expect(await screen.findByText("Изменения сохранены")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Сохранить изменения" })).toBeDisabled();
+    });
   });
 
   it("показывает область из API и сохраняет контрольные группы через PATCH без localStorage", async () => {
@@ -278,6 +314,7 @@ describe("AccessPage", () => {
     expect(await screen.findByText("Разработка")).toBeInTheDocument();
 
     await user.click(await screen.findByText("Петров Иван Андреевич"));
+    await user.click(await screen.findByRole("radio", { name: /Руководитель/ }));
     await user.click(await screen.findByRole("radio", { name: "Контрольные группы" }));
     await user.click(await screen.findByRole("checkbox", { name: "Команда Альфа" }));
     await user.click(screen.getByRole("button", { name: "Сохранить изменения" }));
@@ -287,6 +324,8 @@ describe("AccessPage", () => {
         {
           id: 3,
           body: {
+            system_role: "manager",
+            is_active: true,
             responsibility_scope: "groups",
             scope_department_id: null,
             scope_group_ids: [5],
@@ -299,6 +338,114 @@ describe("AccessPage", () => {
     });
     expect(screen.getByRole("checkbox", { name: "Команда Альфа" })).toBeChecked();
     expect(window.localStorage.getItem("vlp:access-scopes:v1")).toBeNull();
+  });
+
+  it("показывает архивные подразделения и группы, даёт снять архивную привязку и не даёт сохранить её", async () => {
+    const patches: Array<{ id: number; body: Record<string, unknown> }> = [];
+    const requestedUrls: string[] = [];
+    const archivedAccounts: AccountResponse[] = [
+      {
+        ...sampleAccounts[0]!,
+      },
+      {
+        ...sampleAccounts[1]!,
+        id: 2,
+        scope_department_id: 2,
+        responsibility_scope: "department",
+      },
+      {
+        ...sampleAccounts[2]!,
+        id: 3,
+        system_role: "manager",
+        responsibility_scope: "groups",
+        scope_group_ids: [6],
+      },
+    ];
+    setupFetch({
+      initialAccounts: archivedAccounts,
+      onPatch: (id, body) => {
+        patches.push({ id, body });
+      },
+      onRequest: (url) => {
+        requestedUrls.push(`${url.pathname}${url.search}`);
+      },
+    });
+    const user = userEvent.setup();
+    renderAccessPage();
+
+    expect(await screen.findByText("Старый отдел (в архиве)")).toBeInTheDocument();
+    expect(screen.getByText("Архивная группа (в архиве)")).toBeInTheDocument();
+    expect(requestedUrls.some((item) => item === "/api/v1/departments?status=all")).toBe(true);
+    expect(requestedUrls.some((item) => item.startsWith("/api/v1/control-groups?") && item.includes("status=all"))).toBe(
+      true,
+    );
+
+    // Архивная группа: видна в карточке, нельзя сохранить с ней, можно снять и выбрать активную
+    await user.click(screen.getByText("Петров Иван Андреевич"));
+    expect(await screen.findByRole("checkbox", { name: "Архивная группа (в архиве)" })).toBeChecked();
+    expect(
+      screen.getByText("Выбраны архивные группы — снимите отметки перед сохранением области."),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole("checkbox", { name: "Команда Альфа" }));
+    await user.click(screen.getByRole("button", { name: "Сохранить изменения" }));
+    expect(
+      await screen.findByText(
+        "Контрольная группа «Архивная группа» находится в архиве. Снимите отметку перед сохранением.",
+      ),
+    ).toBeInTheDocument();
+    expect(patches).toHaveLength(0);
+
+    await user.click(screen.getByRole("checkbox", { name: "Архивная группа (в архиве)" }));
+    await user.click(screen.getByRole("button", { name: "Сохранить изменения" }));
+    await waitFor(() => {
+      expect(patches).toEqual([
+        {
+          id: 3,
+          body: {
+            responsibility_scope: "groups",
+            scope_department_id: null,
+            scope_group_ids: [5],
+          },
+        },
+      ]);
+    });
+
+    // Архивное подразделение: пометка в карточке, сохранение только is_active разрешено без смены scope
+    await user.click(screen.getByText("Иванова Мария Сергеевна"));
+    expect(
+      await screen.findByText(
+        "Подразделение в архиве — для сохранения области выберите активное подразделение.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: "Старый отдел (в архиве)" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("switch"));
+    await user.click(screen.getByRole("button", { name: "Сохранить изменения" }));
+    await waitFor(() => {
+      expect(patches).toHaveLength(2);
+      expect(patches[1]).toEqual({
+        id: 2,
+        body: {
+          system_role: "manager",
+          is_active: false,
+        },
+      });
+    });
+
+    // Смена подразделения с архивного на активное сохраняется штатно
+    await user.selectOptions(screen.getByLabelText("Подразделение"), "1");
+    await user.click(screen.getByRole("button", { name: "Сохранить изменения" }));
+    await waitFor(() => {
+      expect(patches[2]).toEqual({
+        id: 2,
+        body: {
+          responsibility_scope: "department",
+          scope_department_id: 1,
+          scope_group_ids: [],
+        },
+      });
+    });
   });
 
   it("запрещает блокировку последнего администратора и блокирует обычного пользователя", async () => {

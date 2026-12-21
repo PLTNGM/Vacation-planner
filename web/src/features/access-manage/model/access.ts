@@ -41,6 +41,16 @@ export function defaultScopeForRole(role: SystemRole): ResponsibilityScope {
     : { ...EMPTY_SCOPE, groupIds: [] };
 }
 
+/** Возвращает фактическую область ответственности для роли (employee -> none, admin -> all). */
+export function effectiveScopeForRole(
+  role: SystemRole,
+  managerScope: ResponsibilityScope,
+): ResponsibilityScope {
+  if (role === "employee") return { kind: "none", departmentId: null, groupIds: [] };
+  if (role === "admin") return { kind: "all", departmentId: null, groupIds: [] };
+  return managerScope;
+}
+
 /** Преобразует поля области ответственности из ответа API в состояние формы. */
 export function scopeFromAccount(
   account: Pick<
@@ -87,8 +97,8 @@ export function getAccountDisplayName(account: {
 }
 
 export type ScopeLabelContext = {
-  departments: Array<{ id: number; name: string }>;
-  groups: Array<{ id: number; name: string }>;
+  departments: Array<{ id: number; name: string; is_active?: boolean }>;
+  groups: Array<{ id: number; name: string; is_active?: boolean }>;
 };
 
 /** Текстовая подпись области ответственности для колонки «Область». */
@@ -99,31 +109,54 @@ export function formatScopeLabel(
   if (scope.kind === "all") return "Все подразделения";
   if (scope.kind === "department") {
     const department = context.departments.find((item) => item.id === scope.departmentId);
-    return department ? department.name : "—";
+    if (!department) return "—";
+    return department.is_active === false ? `${department.name} (в архиве)` : department.name;
   }
   if (scope.kind === "groups") {
-    const names = context.groups
-      .filter((group) => scope.groupIds.includes(group.id))
-      .map((group) => group.name);
-    if (names.length === 0) return "—";
-    return names.length <= 2 ? names.join(", ") : `Контрольные группы (${names.length})`;
+    const matched = context.groups.filter((group) => scope.groupIds.includes(group.id));
+    if (matched.length === 0) return "—";
+    if (matched.length <= 2) {
+      return matched
+        .map((group) => (group.is_active === false ? `${group.name} (в архиве)` : group.name))
+        .join(", ");
+    }
+    const archivedCount = matched.filter((group) => group.is_active === false).length;
+    return archivedCount > 0
+      ? `Контрольные группы (${matched.length}, в архиве: ${archivedCount})`
+      : `Контрольные группы (${matched.length})`;
   }
   return "—";
 }
 
 /** Проверяет область ответственности перед сохранением; возвращает текст ошибки или null. */
-export function validateScope(role: SystemRole, scope: ResponsibilityScope): string | null {
+export function validateScope(
+  role: SystemRole,
+  scope: ResponsibilityScope,
+  context?: ScopeLabelContext,
+): string | null {
   if (role !== "manager") return null;
   if (scope.kind === "all") return null;
   if (scope.kind === "department") {
-    return scope.departmentId === null
-      ? "Выберите подразделение для области ответственности руководителя"
-      : null;
+    if (scope.departmentId === null) {
+      return "Выберите подразделение для области ответственности руководителя";
+    }
+    const selectedDepartment = context?.departments.find((item) => item.id === scope.departmentId);
+    if (selectedDepartment?.is_active === false) {
+      return `Подразделение «${selectedDepartment.name}» находится в архиве. Выберите активное подразделение.`;
+    }
+    return null;
   }
   if (scope.kind === "groups") {
-    return scope.groupIds.length === 0
-      ? "Выберите хотя бы одну контрольную группу для области ответственности руководителя"
-      : null;
+    if (scope.groupIds.length === 0) {
+      return "Выберите хотя бы одну контрольную группу для области ответственности руководителя";
+    }
+    const archivedGroup = context?.groups.find(
+      (group) => scope.groupIds.includes(group.id) && group.is_active === false,
+    );
+    if (archivedGroup) {
+      return `Контрольная группа «${archivedGroup.name}» находится в архиве. Снимите отметку перед сохранением.`;
+    }
+    return null;
   }
   return "Нельзя выдать роль «Руководитель» без области ответственности";
 }

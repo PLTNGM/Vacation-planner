@@ -10,7 +10,24 @@ InviteStatus = Literal["pending", "used", "revoked", "expired"]
 InviteStatusFilter = Literal["pending", "used", "revoked", "expired", "all"]
 
 
-class AccountCreate(BaseModel):
+class _AccountScopeInput(BaseModel):
+    """Общие поля ввода и нормализации области ответственности."""
+
+    responsibility_scope: ResponsibilityScope | None = None
+    scope_department_id: StrictInt | None = Field(default=None, ge=1)
+    scope_group_ids: list[StrictInt] | None = None
+
+    @field_validator("scope_group_ids")
+    @classmethod
+    def _validate_scope_group_ids(cls, value: list[int] | None) -> list[int] | None:
+        if value is None:
+            return None
+        if any(group_id < 1 for group_id in value):
+            raise ValueError("Идентификаторы контрольных групп должны быть положительными")
+        return list(dict.fromkeys(value))
+
+
+class AccountCreate(_AccountScopeInput):
     """Схема прямого создания учётной записи администратором."""
 
     employee_id: StrictInt | None = Field(default=None, ge=1)
@@ -33,23 +50,11 @@ class AccountCreate(BaseModel):
         return self
 
 
-class AccountUpdate(BaseModel):
+class AccountUpdate(_AccountScopeInput):
     """Схема частичного обновления роли, активности и области ответственности учётной записи."""
 
     system_role: SystemRole | None = None
     is_active: bool | None = None
-    responsibility_scope: ResponsibilityScope | None = None
-    scope_department_id: StrictInt | None = Field(default=None, ge=1)
-    scope_group_ids: list[StrictInt] | None = None
-
-    @field_validator("scope_group_ids")
-    @classmethod
-    def _validate_scope_group_ids(cls, value: list[int] | None) -> list[int] | None:
-        if value is None:
-            return None
-        if any(group_id < 1 for group_id in value):
-            raise ValueError("Идентификаторы контрольных групп должны быть положительными")
-        return list(dict.fromkeys(value))
 
 
 class AccountResetPasswordRequest(BaseModel):
@@ -67,7 +72,7 @@ class AccountListResponse(BaseModel):
     offset: int
 
 
-class AccountInviteCreate(BaseModel):
+class AccountInviteCreate(_AccountScopeInput):
     """Схема запроса на выпуск одноразового приглашения для сотрудника."""
 
     employee_id: StrictInt = Field(ge=1)
@@ -84,6 +89,9 @@ class AccountInviteResponse(BaseModel):
     employee_full_name: str
     employee_email: str
     system_role: SystemRole
+    responsibility_scope: ResponsibilityScope
+    scope_department_id: int | None
+    scope_group_ids: list[int]
     status: InviteStatus
     created_by_account_id: int | None
     expires_at: datetime

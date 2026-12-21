@@ -14,6 +14,7 @@ import { cn } from "@/shared/lib/cn";
 import { Button, Select, Switch } from "@/shared/ui";
 
 import {
+  effectiveScopeForRole,
   getAccountDisplayName,
   getInitials,
   ROLE_DESCRIPTIONS,
@@ -75,6 +76,33 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
   const [resetPasswordOpen, setResetPasswordOpen] = useState(false);
 
   const isSaving = updateMutation.isPending;
+  const effectiveScope = effectiveScopeForRole(role, scope);
+  const roleChanged = role !== account.system_role;
+  const activeChanged = active !== account.is_active;
+  const scopeChanged = !scopesEqual(effectiveScope, initialScope);
+  const isDirty = roleChanged || activeChanged || scopeChanged;
+
+  const availableDepartments = departments.filter(
+    (department) =>
+      department.is_active ||
+      department.id === scope.departmentId ||
+      department.id === initialScope.departmentId,
+  );
+  const availableGroups = groups.filter(
+    (group) =>
+      group.is_active ||
+      scope.groupIds.includes(group.id) ||
+      initialScope.groupIds.includes(group.id),
+  );
+  const selectedDepartmentArchived =
+    role === "manager" &&
+    scope.kind === "department" &&
+    scope.departmentId !== null &&
+    departments.some((department) => department.id === scope.departmentId && !department.is_active);
+  const selectedArchivedGroups =
+    role === "manager" && scope.kind === "groups"
+      ? groups.filter((group) => scope.groupIds.includes(group.id) && !group.is_active)
+      : [];
 
   const changeRole = (next: SystemRole) => {
     setRole(next);
@@ -111,30 +139,30 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
   };
 
   const handleSave = async () => {
+    if (!isDirty) return;
     setFormError(null);
-    const scopeError = validateScope(role, scope);
-    if (scopeError) {
-      setFormError(scopeError);
-      return;
+    // Валидируем область (включая запрет архивных ссылок), только когда она меняется или выдаётся роль manager.
+    if (role === "manager" && (roleChanged || scopeChanged)) {
+      const scopeError = validateScope(role, effectiveScope, { departments, groups });
+      if (scopeError) {
+        setFormError(scopeError);
+        return;
+      }
     }
 
-    const roleChanged = role !== account.system_role;
-    const activeChanged = active !== account.is_active;
-    const scopeChanged = !scopesEqual(scope, initialScope);
-
     try {
-      if (roleChanged || activeChanged || scopeChanged) {
-        const saved = await updateMutation.mutateAsync({
-          accountId: account.id,
-          payload: {
-            ...(roleChanged || activeChanged
-              ? { system_role: role, is_active: active }
-              : {}),
-            ...(scopeChanged ? scopeToAccountUpdate(scope) : {}),
-          },
-        });
-        setInitialScope(scopeFromAccount(saved));
-      }
+      const saved = await updateMutation.mutateAsync({
+        accountId: account.id,
+        payload: {
+          ...(roleChanged || activeChanged
+            ? { system_role: role, is_active: active }
+            : {}),
+          ...(scopeChanged ? scopeToAccountUpdate(effectiveScope) : {}),
+        },
+      });
+      const savedScope = scopeFromAccount(saved);
+      setInitialScope(savedScope);
+      setScope(savedScope);
       notify({
         title: "Изменения сохранены",
         description: displayName,
@@ -210,83 +238,103 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
           })}
         </div>
 
-        <div aria-hidden className="mt-2.5 h-px w-full shrink-0 bg-line" />
+        {role === "manager" ? (
+          <>
+            <div aria-hidden className="mt-2.5 h-px w-full shrink-0 bg-line" />
 
-        <p className="mt-3 text-[11.5px] leading-[14px] text-muted">Область ответственности</p>
-        <div
-          role="radiogroup"
-          aria-label="Область ответственности"
-          className="mt-1.5 flex flex-col gap-1"
-        >
-          {SCOPE_OPTIONS.map((option) => {
-            const selected = scope.kind === option.value;
-            return (
-              <button
-                key={option.value}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                disabled={isSaving}
-                onClick={() => changeScopeKind(option.value)}
-                className="flex h-[26px] w-full items-center gap-3 text-left disabled:pointer-events-none disabled:opacity-60"
-              >
-                <RadioMark selected={selected} />
-                <span className="text-[11.5px] font-medium leading-[15px] text-ink-soft">
-                  {option.label}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-
-        {scope.kind === "department" ? (
-          <Select
-            aria-label="Подразделение"
-            className="mt-2 h-10 text-[11.5px]"
-            value={scope.departmentId === null ? "" : String(scope.departmentId)}
-            disabled={isSaving}
-            onChange={(event) => {
-              const value = event.target.value;
-              setFormError(null);
-              setScope((current) => ({
-                ...current,
-                kind: "department",
-                departmentId: value ? Number(value) : null,
-                groupIds: [],
-              }));
-            }}
-          >
-            <option value="">Выберите подразделение</option>
-            {departments.map((department) => (
-              <option key={department.id} value={department.id}>
-                {department.name}
-              </option>
-            ))}
-          </Select>
-        ) : null}
-
-        {scope.kind === "groups" ? (
-          <div className="scrollbar-subtle mt-2 flex max-h-[132px] flex-col gap-1.5 overflow-y-auto rounded-control border border-line bg-surface-soft p-2.5">
-            {groups.length === 0 ? (
-              <p className="text-[10.5px] leading-[13px] text-muted">Активных групп нет</p>
-            ) : (
-              groups.map((group) => (
-                <label
-                  key={group.id}
-                  className="flex cursor-pointer items-center gap-2 text-[11px] leading-[14px] text-ink-soft"
-                >
-                  <input
-                    type="checkbox"
-                    className="h-3.5 w-3.5 accent-[#FFD000]"
-                    checked={scope.groupIds.includes(group.id)}
+            <p className="mt-3 text-[11.5px] leading-[14px] text-muted">Область ответственности</p>
+            <div
+              role="radiogroup"
+              aria-label="Область ответственности"
+              className="mt-1.5 flex flex-col gap-1"
+            >
+              {SCOPE_OPTIONS.map((option) => {
+                const selected = scope.kind === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
                     disabled={isSaving}
-                    onChange={() => toggleGroup(group.id)}
-                  />
-                  <span className="truncate">{group.name}</span>
-                </label>
-              ))
-            )}
-          </div>
+                    onClick={() => changeScopeKind(option.value)}
+                    className="flex h-[26px] w-full items-center gap-3 text-left disabled:pointer-events-none disabled:opacity-60"
+                  >
+                    <RadioMark selected={selected} />
+                    <span className="text-[11.5px] font-medium leading-[15px] text-ink-soft">
+                      {option.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {scope.kind === "department" ? (
+              <>
+                <Select
+                  aria-label="Подразделение"
+                  className="mt-2 h-10 text-[11.5px]"
+                  value={scope.departmentId === null ? "" : String(scope.departmentId)}
+                  disabled={isSaving}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setFormError(null);
+                    setScope((current) => ({
+                      ...current,
+                      kind: "department",
+                      departmentId: value ? Number(value) : null,
+                      groupIds: [],
+                    }));
+                  }}
+                >
+                  <option value="">Выберите подразделение</option>
+                  {availableDepartments.map((department) => (
+                    <option key={department.id} value={department.id}>
+                      {department.is_active ? department.name : `${department.name} (в архиве)`}
+                    </option>
+                  ))}
+                </Select>
+                {selectedDepartmentArchived ? (
+                  <p className="mt-1.5 text-[10.5px] leading-[13px] text-danger">
+                    Подразделение в архиве — для сохранения области выберите активное подразделение.
+                  </p>
+                ) : null}
+              </>
+            ) : null}
+
+            {scope.kind === "groups" ? (
+              <>
+                <div className="scrollbar-subtle mt-2 flex max-h-[132px] flex-col gap-1.5 overflow-y-auto rounded-control border border-line bg-surface-soft p-2.5">
+                  {availableGroups.length === 0 ? (
+                    <p className="text-[10.5px] leading-[13px] text-muted">Активных групп нет</p>
+                  ) : (
+                    availableGroups.map((group) => (
+                      <label
+                        key={group.id}
+                        className="flex cursor-pointer items-center gap-2 text-[11px] leading-[14px] text-ink-soft"
+                      >
+                        <input
+                          type="checkbox"
+                          className="h-3.5 w-3.5 accent-[#FFD000]"
+                          checked={scope.groupIds.includes(group.id)}
+                          disabled={isSaving}
+                          onChange={() => toggleGroup(group.id)}
+                        />
+                        <span className={cn("truncate", !group.is_active && "text-muted")}>
+                          {group.is_active ? group.name : `${group.name} (в архиве)`}
+                        </span>
+                      </label>
+                    ))
+                  )}
+                </div>
+                {selectedArchivedGroups.length > 0 ? (
+                  <p className="mt-1.5 text-[10.5px] leading-[13px] text-danger">
+                    Выбраны архивные группы — снимите отметки перед сохранением области.
+                  </p>
+                ) : null}
+              </>
+            ) : null}
+          </>
         ) : null}
 
         <div aria-hidden className="mt-2 h-px w-full shrink-0 bg-line" />
@@ -342,7 +390,7 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
 
         <Button
           className="h-11 w-full text-[12.5px]"
-          disabled={isSaving}
+          disabled={isSaving || !isDirty}
           onClick={() => {
             void handleSave();
           }}

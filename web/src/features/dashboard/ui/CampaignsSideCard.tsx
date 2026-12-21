@@ -5,6 +5,7 @@ import { CAMPAIGN_STATUS_META } from "@/entities/campaign";
 import type { CampaignResponse } from "@/shared/api/types";
 import { cn } from "@/shared/lib/cn";
 import { formatDateShort } from "@/shared/lib/date";
+import { formatNumber } from "@/shared/lib/format";
 
 import type { MonitoringSummary } from "../model/monitoring";
 
@@ -35,10 +36,13 @@ export function CampaignsSideCard({
     [sortedCampaigns, selectedYear],
   );
 
-  const campaignPercent = selectedCampaign ? Math.round(selectedCampaign.progress_percent) : 0;
-  const progressWidth = selectedCampaign
-    ? Math.min(100, Math.max(0, selectedCampaign.progress_percent))
-    : 0;
+  const activeCount = summary.pendingEmployeesCount + summary.approvedEmployeesCount;
+  const filledPercent =
+    summary.activeEmployeesTotal > 0
+      ? Math.round((activeCount / summary.activeEmployeesTotal) * 1000) / 10
+      : 0;
+  const percentLabel = formatNumber(filledPercent);
+  const progressWidth = Math.min(100, Math.max(0, filledPercent));
 
   const statusRows = [
     { label: "Согласовано", value: summary.approvedEmployeesCount, dot: "bg-ink" },
@@ -71,7 +75,9 @@ export function CampaignsSideCard({
           sortedCampaigns.map((campaign) => {
             const isSelected = campaign.year === selectedYear;
             const stageLabel = CAMPAIGN_STATUS_META[campaign.status].label;
-            const campaignPercent = Math.round(campaign.progress_percent);
+            const campaignPercent = isSelected
+              ? Math.round(filledPercent)
+              : Math.round(campaign.progress_percent);
 
             return (
               <button
@@ -130,12 +136,11 @@ export function CampaignsSideCard({
 
           <div className="mt-1 flex items-start gap-4">
             <p className="text-[clamp(26px,2.8vh,30px)] font-bold leading-[clamp(30px,3.4vh,36px)] text-ink">
-              {campaignPercent}%
+              {percentLabel}%
             </p>
             <div className="pt-1">
               <p className="text-[11.5px] font-medium leading-[15px] text-muted">
-                {selectedCampaign.filled_employees_count} из{" "}
-                {selectedCampaign.active_employees_total}
+                {activeCount} из {summary.activeEmployeesTotal}
               </p>
               <p className="mt-0.5 text-[11.5px] font-semibold leading-[15px] text-ink">
                 {selectedYear} год

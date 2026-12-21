@@ -427,15 +427,15 @@ describe("AdminDashboardPage", () => {
     expect(within(campaignsCard).getByText("Текущая кампания")).toBeInTheDocument();
     expect(within(campaignsCard).getByText("Сроки кампании")).toBeInTheDocument();
     expect(
-      within(campaignsCard).getByRole("button", { name: /2026.*Активна.*43%/ }),
+      within(campaignsCard).getByRole("button", { name: /2026.*Активна.*50%/ }),
     ).toHaveAttribute("aria-pressed", "true");
     expect(
       within(campaignsCard).getByRole("button", { name: /2025.*Завершена.*100%/ }),
     ).toHaveAttribute("aria-pressed", "false");
     expect(within(campaignsCard).getByText("05.10.2025 – 25.10.2025")).toBeInTheDocument();
     expect(within(campaignsCard).getByText("01.11.2025 – 20.11.2025")).toBeInTheDocument();
-    expect(within(campaignsCard).getAllByText("43%")).toHaveLength(2);
-    expect(within(campaignsCard).queryByText("50%")).not.toBeInTheDocument();
+    expect(within(campaignsCard).getAllByText("50%")).toHaveLength(2);
+    expect(within(campaignsCard).queryByText("43%")).not.toBeInTheDocument();
 
     const remindButton = within(campaignsCard).getByRole("button", {
       name: /Напомнить 2 сотрудникам/,
@@ -1239,7 +1239,7 @@ describe("AdminDashboardPage", () => {
     });
 
     expect(
-      within(campaignsCard).getByRole("button", { name: /2025.*Завершена.*100%/ }),
+      within(campaignsCard).getByRole("button", { name: /2025.*Завершена.*25%/ }),
     ).toHaveAttribute("aria-pressed", "true");
     expect(within(campaignsCard).getByText("01.10.2024 – 20.10.2024")).toBeInTheDocument();
     expect(within(campaignsCard).getByText("02.11.2024 – 18.11.2024")).toBeInTheDocument();

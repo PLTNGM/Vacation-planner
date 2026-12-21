@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth import SystemRole, get_current_account, require_role
 from src.db import get_db
-from src.models.account import Account
+from src.models.account import Account, AccountInvite
 from src.models.department import Department
 from src.routers._helpers import commit_or_conflict, ensure_patch_fields_not_null
 from src.schemas.common import EntityStatusFilter
@@ -25,12 +25,20 @@ router = APIRouter(prefix="/api/v1/departments", tags=["departments"])
 
 
 async def _count_scope_accounts(db: AsyncSession, department_id: int) -> int:
-    """Считает количество учётных записей с областью ответственности, указывающей на подразделение."""
-    return int(
+    """Считает учётные записи и приглашения с областью ответственности, указывающей на подразделение."""
+    accounts_count = int(
         (
             await db.execute(select(func.count()).select_from(Account).where(Account.scope_department_id == department_id))
         ).scalar_one()
     )
+    invites_count = int(
+        (
+            await db.execute(
+                select(func.count()).select_from(AccountInvite).where(AccountInvite.scope_department_id == department_id)
+            )
+        ).scalar_one()
+    )
+    return accounts_count + invites_count
 
 
 def _raise_delete_conflict(
@@ -46,7 +54,7 @@ def _raise_delete_conflict(
     if children_count > 0:
         reasons.append(f"у него есть дочерние подразделения: {children_count}")
     if scope_accounts_count > 0:
-        reasons.append(f"оно выбрано областью ответственности учётных записей: {scope_accounts_count}")
+        reasons.append(f"оно выбрано областью ответственности учётных записей или приглашений: {scope_accounts_count}")
     joined = "; ".join(reasons)
     raise HTTPException(
         status_code=status.HTTP_409_CONFLICT,

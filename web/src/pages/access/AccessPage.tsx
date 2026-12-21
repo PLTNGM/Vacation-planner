@@ -40,8 +40,8 @@ export function AccessPage() {
     { enabled: isAdmin },
   );
   const allAccountsQuery = useAllAccountsQuery({}, { enabled: isAdmin });
-  const departmentsQuery = useDepartmentsQuery("active");
-  const groupsQuery = useAllControlGroupsQuery({ status: "active" }, { enabled: isAdmin });
+  const departmentsQuery = useDepartmentsQuery("all");
+  const groupsQuery = useAllControlGroupsQuery({ status: "all" }, { enabled: isAdmin });
   const updateAccountMutation = useUpdateAccountMutation();
 
   const accounts = useMemo(() => accountsQuery.data?.items ?? [], [accountsQuery.data?.items]);

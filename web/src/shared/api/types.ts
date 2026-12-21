@@ -462,6 +462,9 @@ export type AccountInviteStatus = "pending" | "used" | "revoked" | "expired";
 export type AccountInviteCreate = {
   employee_id: number;
   system_role?: SystemRole;
+  responsibility_scope?: ResponsibilityScopeKind;
+  scope_department_id?: number | null;
+  scope_group_ids?: number[];
 };
 
 export type AccountInviteResponse = {
@@ -470,6 +473,9 @@ export type AccountInviteResponse = {
   employee_full_name: string;
   employee_email: string;
   system_role: SystemRole;
+  responsibility_scope: ResponsibilityScopeKind;
+  scope_department_id: number | null;
+  scope_group_ids: number[];
   status: AccountInviteStatus;
   created_by_account_id: number | null;
   expires_at: string;

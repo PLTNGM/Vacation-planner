@@ -65,6 +65,7 @@
 **Ограничения и индексы:**
 - `ck_accounts_non_admin_requires_employee`: `CHECK (system_role = 'admin' OR employee_id IS NOT NULL)` — гарантирует, что учётные записи `employee` и `manager` всегда привязаны к **Сотруднику**.
 - `ck_accounts_scope_department_consistency`: `CHECK ((responsibility_scope = 'department' AND scope_department_id IS NOT NULL) OR (responsibility_scope <> 'department' AND scope_department_id IS NULL))`.
+- `ck_accounts_role_scope_consistency`: `CHECK ((system_role = 'employee' AND responsibility_scope = 'none') OR (system_role = 'admin' AND responsibility_scope = 'all') OR (system_role = 'manager' AND responsibility_scope IN ('all', 'department', 'groups')))`.
 - `uq_accounts_lower_email`: `UNIQUE INDEX ON accounts (LOWER(email))` — регистронезависимая уникальность логина.
 - `uq_accounts_employee_id`: `UNIQUE INDEX ON accounts (employee_id) WHERE employee_id IS NOT NULL` — не более одной учётной записи на одного **Сотрудника**.
 - `ix_accounts_role_active`: `INDEX ON accounts (system_role, is_active, id)` — ускорение фильтрации и проверки числа активных администраторов.
@@ -90,6 +91,8 @@
 | `id` | `INTEGER` | `PRIMARY KEY GENERATED ALWAYS AS IDENTITY` | Суррогатный первичный ключ |
 | `employee_id` | `INTEGER` | `NOT NULL`, `REFERENCES employees(id) ON DELETE RESTRICT` | Приглашаемый **Сотрудник** |
 | `system_role` | `VARCHAR(20)` | `NOT NULL`, `CHECK (system_role IN ('employee', 'manager', 'admin'))` | Назначаемая при регистрации **Системная роль** |
+| `responsibility_scope` | `VARCHAR(20)` | `NOT NULL`, `DEFAULT 'none'`, `CHECK (responsibility_scope IN ('none', 'all', 'department', 'groups'))` | Назначаемый при регистрации тип **Области ответственности** |
+| `scope_department_id` | `INTEGER` | `NULL`, `REFERENCES departments(id) ON DELETE RESTRICT` | Ссылка на **Подразделение** (строго при `responsibility_scope = 'department'`) |
 | `token_hash` | `VARCHAR(64)` | `NOT NULL`, `CHECK (btrim(token_hash) <> '')` | SHA-256 hex-хэш одноразового `invite_token` |
 | `created_by_account_id` | `INTEGER` | `NULL`, `REFERENCES accounts(id) ON DELETE SET NULL` | Администратор, выпустивший приглашение |
 | `expires_at` | `TIMESTAMPTZ` | `NOT NULL` | Момент истечения срока действия |
@@ -98,8 +101,22 @@
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL`, `DEFAULT now()` | Время создания |
 
 **Ограничения и индексы:**
+- `ck_account_invites_scope_department_consistency` и `ck_account_invites_role_scope_consistency` — те же инварианты, что и у `accounts`.
 - `uq_account_invites_token_hash`: `UNIQUE INDEX ON account_invites (token_hash)`.
 - `ix_account_invites_employee_pending`: `INDEX ON account_invites (employee_id, expires_at) WHERE used_at IS NULL AND revoked_at IS NULL`.
+- `ix_account_invites_scope_department_id`: `INDEX ON account_invites (scope_department_id) WHERE scope_department_id IS NOT NULL`.
+
+### 2.3a. Таблица `account_invite_scope_groups` (привязка приглашения к контрольным группам)
+
+| Колонка | Тип PostgreSQL | Ограничения | Описание |
+| --- | --- | --- | --- |
+| `invite_id` | `INTEGER` | `PK`, `REFERENCES account_invites(id) ON DELETE CASCADE` | Приглашение |
+| `control_group_id` | `INTEGER` | `PK`, `REFERENCES control_groups(id) ON DELETE RESTRICT` | **Контрольная группа** |
+| `created_at` | `TIMESTAMPTZ` | `NOT NULL`, `DEFAULT now()` | Время привязки |
+
+**Ограничения и индексы:**
+- Составной первичный ключ `(invite_id, control_group_id)`.
+- `ix_account_invite_scope_groups_control_group_id`: `INDEX ON account_invite_scope_groups (control_group_id)`.
 
 ### 2.4. Таблица `refresh_tokens` (сессии обновления токенов)
 
@@ -165,7 +182,7 @@
   - Если приглашение не найдено, отозвано (`revoked_at IS NOT NULL`) или истекло (`expires_at <= now()`) → `400 Bad Request`.
   - Если приглашение уже погашено (`used_at IS NOT NULL`) → `409 Conflict`.
   - Блокирует связанного `Employee` (`FOR UPDATE`): если `employee.is_active == False` или для `employee_id` / `LOWER(employee.email)` уже создана учётная запись → `409 Conflict`.
-  - Создаёт активную `Account` (`email = employee.email.lower()`, `system_role = invite.system_role`, `employee_id = employee.id`, `is_active = True`, `last_login_at = now()`), проставляет `invite.used_at = now()`, выпускает `access_token` и `refresh_token` и возвращает `201 Created` (`AuthTokenResponse`).
+  - Создаёт активную `Account` (`email = employee.email.lower()`, `system_role = invite.system_role`, `responsibility_scope = invite.responsibility_scope`, `scope_department_id = invite.scope_department_id`, копия `invite.scope_groups`, `employee_id = employee.id`, `is_active = True`, `last_login_at = now()`), проставляет `invite.used_at = now()`, выпускает `access_token` и `refresh_token` и возвращает `201 Created` (`AuthTokenResponse`).
 
 ### 3.5. Администрирование учётных записей и инварианты защиты
 - **Прямое создание учётной записи (`POST /api/v1/accounts`, только `admin`):**
@@ -174,12 +191,13 @@
     2. Технический администратор (`employee_id is None`): допустимо только при `system_role == "admin"` (иначе `422`); `email` обязателен в теле запроса (`422` если пустой/отсутствует).
   - При конфликте `LOWER(email)` в `accounts` → `409 Conflict`.
 - **Обновление учётной записи (`PATCH /api/v1/accounts/{account_id}`, только `admin`):**
-  - Позволяет изменять `system_role`, `is_active` и поля **Области ответственности** (`responsibility_scope`, `scope_department_id`, `scope_group_ids`).
-  - Значения `responsibility_scope` по умолчанию при создании (`POST /api/v1/accounts`, `register_by_invite`, CLI `create-admin` и `seed`): для `admin` — `all`, для остальных (`employee`, `manager`) — `none` (в `seed` для `manager` — `all`).
-  - При `PATCH` поля `responsibility_scope = null` запрещено (`422`); если целевая роль `manager` и затронуты `system_role` или поля области ответственности, итоговое значение `responsibility_scope = 'none'` отклоняется (`422`).
-  - При `responsibility_scope` равном `none` или `all` ссылки `scope_department_id` и `scope_group_ids` очищаются (`null` / `[]`).
-  - При `responsibility_scope = 'department'` обязателен `scope_department_id` (`422`), подразделение должно существовать (`404`) и быть активным (`409`); `scope_group_ids` очищается.
-  - При `responsibility_scope = 'groups'` обязателен непустой список `scope_group_ids` (`422`, идентификаторы `>= 1`, дубликаты дедуплицируются, список возвращается отсортированным), все группы должны существовать (`404`) и быть активными (`409`); `scope_department_id` очищается.
+  - Единое правило согласованности `system_role <-> responsibility_scope` действует для `POST /api/v1/accounts`, `POST /api/v1/accounts/invites` и `PATCH /api/v1/accounts/{account_id}` (и продублировано CHECK-ограничениями в БД `ck_accounts_role_scope_consistency` и `ck_account_invites_role_scope_consistency`):
+    - `employee` — всегда `none` (`scope_department_id = null`, `scope_group_ids = []`). Явная передача иной области или непустых ссылок → `422`.
+    - `admin` — всегда `all` (`scope_department_id = null`, `scope_group_ids = []`). Явная передача иной области или непустых ссылок → `422`.
+    - `manager` — только `all`, `department` или `groups`. При `POST /api/v1/accounts` и `POST /api/v1/accounts/invites` область для `manager` обязательна (отсутствие или `none` → `422`).
+  - При `PATCH` смена роли на `employee`/`admin` без явного указания несовместимой области автоматически переводит её в `none`/`all` с очисткой ссылок. При `PATCH` только `is_active` (без смены `system_role` и без полей области) существующая область сохраняется без повторной проверки активности ссылок, чтобы можно было заблокировать `manager` с архивным подразделением/группой.
+  - Поле `responsibility_scope = null` запрещено (`422`); при `responsibility_scope = 'department'` обязателен `scope_department_id` (`422`), подразделение должно существовать (`404`) и быть активным (`409`), `scope_group_ids` очищается.
+  - При `responsibility_scope = 'groups'` обязателен непустой список `scope_group_ids` (`422`, идентификаторы `>= 1`, дубликаты дедуплицируются, список возвращается отсортированным), все группы должны существовать (`404`) и быть активными (`409`), `scope_department_id` очищается.
   - Проверка активности подразделения и контрольных групп выполняется под блокировкой `FOR SHARE` (для групп — в порядке `id ASC`).
   - **Важно:** на текущем этапе `responsibility_scope` используется только для хранения, отображения и настройки в разделе A11 и **не** ограничивает фактический доступ `manager` в бизнес-роутерах.
   - **Запрет блокировки/понижения самого себя:** если `account_id == current_account.id` и передаётся `is_active = false` либо понижение `system_role` ниже `admin` → `409 Conflict`.
@@ -360,6 +378,9 @@ AccountCreate:
   email: EmailStr | None = Field(default=None, max_length=255)
   password: str (min_length=8, max_length=128, non-whitespace)
   system_role: SystemRole = "employee"
+  responsibility_scope: ResponsibilityScope | None = None
+  scope_department_id: StrictInt | None = Field(default=None, ge=1)
+  scope_group_ids: list[StrictInt] | None = None
 
 AccountUpdate:
   system_role: SystemRole | None = None
@@ -374,6 +395,9 @@ AccountResetPasswordRequest:
 AccountInviteCreate:
   employee_id: StrictInt = Field(ge=1)
   system_role: SystemRole = "employee"
+  responsibility_scope: ResponsibilityScope | None = None
+  scope_department_id: StrictInt | None = Field(default=None, ge=1)
+  scope_group_ids: list[StrictInt] | None = None
 
 AccountInviteResponse:
   id: int
@@ -381,6 +405,9 @@ AccountInviteResponse:
   employee_full_name: str
   employee_email: str
   system_role: SystemRole
+  responsibility_scope: ResponsibilityScope
+  scope_department_id: int | None
+  scope_group_ids: list[int]
   status: Literal["pending", "used", "revoked", "expired"]
   created_by_account_id: int | None
   expires_at: datetime
@@ -405,7 +432,7 @@ AccountInviteListResponse:
 ## 7. Требования к тестированию
 
 - В `backend/tests/conftest.py`:
-  - `TRUNCATE TABLE` дополняется `account_scope_groups, refresh_tokens, account_invites, accounts`;
+  - `TRUNCATE TABLE` дополняется `account_invite_scope_groups, account_scope_groups, refresh_tokens, account_invites, accounts`;
   - базовая фикстура `client` по умолчанию создаёт технического администратора в БД и подставляет заголовок `Authorization: Bearer <admin_token>`, обеспечивая обратную совместимость всех существующих функциональных тестов;
   - добавляются отдельные фикстуры для тестирования без прав или с другими системными ролями (`anon_client`, фабрики/фикстуры авторизованных клиентов `employee` и `manager`, привязанных к конкретным `Employee`).
 - Новая папка тестов `backend/tests/auth/` (с обязательным `__init__.py`) проверяет через `AsyncClient` поверх реальной тестовой PostgreSQL:
