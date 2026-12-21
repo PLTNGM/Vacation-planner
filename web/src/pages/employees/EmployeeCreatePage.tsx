@@ -10,7 +10,8 @@ import {
   useSetGroupMemberRolesMutation,
 } from "@/entities/control-group";
 import { useDepartmentsQuery } from "@/entities/department";
-import { useAllEmployeesQuery, useCreateEmployeeMutation } from "@/entities/employee";
+import { useCreateEmployeeMutation } from "@/entities/employee";
+import { usePositionsQuery } from "@/entities/position";
 import { useRolesQuery } from "@/entities/role";
 import {
   useAccrueVacationBalanceMutation,
@@ -92,8 +93,8 @@ export function EmployeeCreatePage() {
   const { notify } = useToast();
   const employee = useEmployeeForm();
 
-  const employeesQuery = useAllEmployeesQuery({ status: "all" });
   const departmentsQuery = useDepartmentsQuery("active");
+  const positionsQuery = usePositionsQuery("active");
   const groupsQuery = useAllControlGroupsQuery({ status: "active" });
   const rolesQuery = useRolesQuery();
 
@@ -130,16 +131,10 @@ export function EmployeeCreatePage() {
     [departmentsQuery.data],
   );
 
-  const positions = useMemo(() => {
-    const unique = new Set<string>();
-    for (const item of employeesQuery.data?.items ?? []) {
-      const value = item.position?.trim();
-      if (value) {
-        unique.add(value);
-      }
-    }
-    return Array.from(unique).sort((a, b) => a.localeCompare(b, "ru"));
-  }, [employeesQuery.data?.items]);
+  const positions = useMemo(
+    () => (positionsQuery.data ?? []).map((item) => item.name),
+    [positionsQuery.data],
+  );
 
   const groupOptions = useMemo<SelectOption[]>(
     () =>

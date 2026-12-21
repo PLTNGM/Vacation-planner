@@ -1,8 +1,4 @@
-export {
-  defaultPositions,
-  type DictionaryStatus,
-  type PositionRecord,
-} from "./model/dictionaries-data";
+export { type DictionaryStatus } from "./model/dictionaries-data";
 export {
   DepartmentFormCard,
   type DepartmentFormFieldErrors,
@@ -10,7 +6,11 @@ export {
 } from "./ui/DepartmentFormCard";
 export { DepartmentsListCard } from "./ui/DepartmentsListCard";
 export { DictionariesTabs, type DictionaryTab } from "./ui/DictionariesTabs";
-export { PositionFormCard, type PositionFormValues } from "./ui/PositionFormCard";
+export {
+  PositionFormCard,
+  type PositionFormFieldErrors,
+  type PositionFormValues,
+} from "./ui/PositionFormCard";
 export { PositionsListCard } from "./ui/PositionsListCard";
 export {
   RoleFormCard,

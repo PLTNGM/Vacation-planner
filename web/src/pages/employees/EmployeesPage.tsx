@@ -11,6 +11,7 @@ import {
   useArchiveEmployeeMutation,
   useUpdateEmployeeMutation,
 } from "@/entities/employee";
+import { usePositionsQuery } from "@/entities/position";
 import { EmployeeEditModal } from "@/features/employees";
 import { isApiError } from "@/shared/api/errors";
 import type { AccountResponse, EmployeeResponse, EntityStatusFilter } from "@/shared/api/types";
@@ -74,6 +75,7 @@ export function EmployeesPage() {
   });
   const allEmployeesQuery = useAllEmployeesQuery({ status: "all" });
   const departmentsQuery = useDepartmentsQuery("active");
+  const positionsQuery = usePositionsQuery("active");
 
   const accountsQuery = useAllAccountsQuery({}, { enabled: isAdmin });
   const updateEmployeeMutation = useUpdateEmployeeMutation();
@@ -100,16 +102,10 @@ export function EmployeesPage() {
     [departmentsQuery.data],
   );
 
-  const uniquePositions = useMemo(() => {
-    const set = new Set<string>();
-    for (const employee of allEmployees) {
-      const value = employee.position?.trim();
-      if (value) {
-        set.add(value);
-      }
-    }
-    return Array.from(set).sort((a, b) => a.localeCompare(b, "ru"));
-  }, [allEmployees]);
+  const uniquePositions = useMemo(
+    () => (positionsQuery.data ?? []).map((item) => item.name),
+    [positionsQuery.data],
+  );
 
   const accountByEmployeeId = useMemo(() => {
     const map = new Map<number, AccountResponse>();
