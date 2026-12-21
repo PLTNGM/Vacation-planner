@@ -5,10 +5,18 @@ import type {
   AccountInviteCreate,
   AccountListParams,
   AccountListResponse,
+  AccountResetPasswordRequest,
   AccountResponse,
+  AccountUpdate,
 } from "@/shared/api/types";
 
-import { createAccountInvite, listAccounts, listAllAccounts } from "./api";
+import {
+  createAccountInvite,
+  listAccounts,
+  listAllAccounts,
+  resetAccountPassword,
+  updateAccount,
+} from "./api";
 
 /** Ключи TanStack Query для учётных записей. */
 export const accountKeys = {
@@ -55,5 +63,34 @@ export function useCreateAccountInviteMutation() {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: accountKeys.all });
     },
+  });
+}
+
+export type UpdateAccountVariables = {
+  accountId: number;
+  payload: AccountUpdate;
+};
+
+/** Мутация обновления системной роли или статуса учётной записи. */
+export function useUpdateAccountMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation<AccountResponse, Error, UpdateAccountVariables>({
+    mutationFn: ({ accountId, payload }) => updateAccount(accountId, payload),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: accountKeys.all });
+    },
+  });
+}
+
+export type ResetAccountPasswordVariables = {
+  accountId: number;
+  payload: AccountResetPasswordRequest;
+};
+
+/** Мутация административного сброса пароля учётной записи. */
+export function useResetAccountPasswordMutation() {
+  return useMutation<void, Error, ResetAccountPasswordVariables>({
+    mutationFn: ({ accountId, payload }) => resetAccountPassword(accountId, payload),
   });
 }

@@ -1,0 +1,360 @@
+import { KeyRound } from "lucide-react";
+import { useState } from "react";
+
+import { useToast } from "@/app/providers/useToast";
+import { useUpdateAccountMutation } from "@/entities/account";
+import { isApiError } from "@/shared/api/errors";
+import type {
+  AccountResponse,
+  ControlGroupListItemResponse,
+  DepartmentResponse,
+} from "@/shared/api/types";
+import { roleLabels, type SystemRole } from "@/shared/config/permissions";
+import { cn } from "@/shared/lib/cn";
+import { Button, Select, Switch } from "@/shared/ui";
+
+import {
+  getAccountDisplayName,
+  getInitials,
+  readAccountScope,
+  ROLE_DESCRIPTIONS,
+  ROLE_ORDER,
+  scopesEqual,
+  validateScope,
+  writeAccountScope,
+  type ResponsibilityScope,
+  type ResponsibilityScopeKind,
+} from "../model/access";
+import { ResetPasswordModal } from "./ResetPasswordModal";
+
+type AccessCardProps = {
+  account: AccountResponse;
+  departments: DepartmentResponse[];
+  groups: ControlGroupListItemResponse[];
+  onSaved?: () => void;
+};
+
+type ScopeOption = {
+  value: Exclude<ResponsibilityScopeKind, "none">;
+  label: string;
+};
+
+const SCOPE_OPTIONS: ScopeOption[] = [
+  { value: "all", label: "Все подразделения" },
+  { value: "department", label: "Конкретное подразделение" },
+  { value: "groups", label: "Контрольные группы" },
+];
+
+function RadioMark({ selected }: { selected: boolean }) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-pill border",
+        selected ? "border-ink bg-ink" : "border-line bg-surface",
+      )}
+    >
+      {selected ? <span className="h-2 w-2 rounded-pill bg-accent" /> : null}
+    </span>
+  );
+}
+
+/** A11 · Карточка доступа выбранного пользователя (`/admin/access`). */
+export function AccessCard({ account, departments, groups, onSaved }: AccessCardProps) {
+  const { notify } = useToast();
+  const updateMutation = useUpdateAccountMutation();
+
+  const displayName = getAccountDisplayName(account);
+  const [initialScope, setInitialScope] = useState<ResponsibilityScope>(() =>
+    readAccountScope(account.id, account.system_role),
+  );
+  const [role, setRole] = useState<SystemRole>(account.system_role);
+  const [active, setActive] = useState(account.is_active);
+  const [scope, setScope] = useState<ResponsibilityScope>(() => initialScope);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [resetPasswordOpen, setResetPasswordOpen] = useState(false);
+
+  const isSaving = updateMutation.isPending;
+
+  const changeRole = (next: SystemRole) => {
+    setRole(next);
+    setFormError(null);
+  };
+
+  const changeScopeKind = (kind: ScopeOption["value"]) => {
+    setFormError(null);
+    setScope((current) => {
+      if (kind === "all") return { kind: "all", departmentId: null, groupIds: [] };
+      if (kind === "department") {
+        return {
+          kind: "department",
+          departmentId: current.kind === "department" ? current.departmentId : null,
+          groupIds: [],
+        };
+      }
+      return {
+        kind: "groups",
+        departmentId: null,
+        groupIds: current.kind === "groups" ? current.groupIds : [],
+      };
+    });
+  };
+
+  const toggleGroup = (groupId: number) => {
+    setFormError(null);
+    setScope((current) => ({
+      ...current,
+      groupIds: current.groupIds.includes(groupId)
+        ? current.groupIds.filter((id) => id !== groupId)
+        : [...current.groupIds, groupId],
+    }));
+  };
+
+  const handleSave = async () => {
+    setFormError(null);
+    const scopeError = validateScope(role, scope);
+    if (scopeError) {
+      setFormError(scopeError);
+      return;
+    }
+
+    const roleChanged = role !== account.system_role;
+    const activeChanged = active !== account.is_active;
+    const scopeChanged = !scopesEqual(scope, initialScope);
+
+    try {
+      if (roleChanged || activeChanged) {
+        await updateMutation.mutateAsync({
+          accountId: account.id,
+          payload: { system_role: role, is_active: active },
+        });
+      }
+      if (scopeChanged) {
+        writeAccountScope(account.id, scope);
+        setInitialScope(scope);
+      }
+      notify({
+        title: "Изменения сохранены",
+        description: displayName,
+        tone: "success",
+      });
+      onSaved?.();
+    } catch (error) {
+      setFormError(
+        isApiError(error) ? error.message : "Не удалось сохранить изменения. Попробуйте ещё раз.",
+      );
+    }
+  };
+
+  return (
+    <section
+      aria-labelledby="access-card-title"
+      className="scrollbar-subtle flex min-h-0 min-w-0 flex-col overflow-y-auto rounded-card border border-line bg-surface px-6 pt-5 pb-6"
+    >
+      <h2 id="access-card-title" className="text-[18px] leading-[22px] font-bold text-ink">
+        Карточка доступа
+      </h2>
+      <p className="mt-1 text-[11.5px] leading-[14px] text-muted">
+        {displayName} · {roleLabels[role].toLowerCase()}
+      </p>
+
+      <div className="mt-2 flex items-center gap-3">
+        <span
+          aria-hidden
+          className="flex h-14 w-14 shrink-0 items-center justify-center rounded-pill bg-accent text-[16px] leading-[19px] font-bold text-ink"
+        >
+          {getInitials(displayName)}
+        </span>
+        <div className="min-w-0">
+          <p className="truncate text-[14px] leading-[17px] font-bold text-ink">{displayName}</p>
+          <p className="mt-1 truncate text-[10.5px] leading-[13px] text-muted">{account.email}</p>
+        </div>
+      </div>
+
+      <div aria-hidden className="mt-5 h-px w-full shrink-0 bg-line" />
+
+      <p className="mt-5 text-[11.5px] leading-[14px] text-muted">Системная роль</p>
+      <div
+        role="radiogroup"
+        aria-label="Системная роль"
+        className="mt-1.5 flex flex-col gap-2"
+      >
+        {ROLE_ORDER.map((option) => {
+          const selected = role === option;
+          return (
+            <button
+              key={option}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              disabled={isSaving}
+              onClick={() => changeRole(option)}
+              className={cn(
+                "flex h-11 w-full items-center gap-3 rounded-control border px-3.5 text-left transition-colors",
+                "disabled:pointer-events-none disabled:opacity-60",
+                selected
+                  ? "border-accent bg-accent-soft"
+                  : "border-line bg-surface hover:bg-surface-soft",
+              )}
+            >
+              <RadioMark selected={selected} />
+              <span className="min-w-0">
+                <span className="block text-[11.5px] leading-[15px] font-semibold text-ink">
+                  {roleLabels[option]}
+                </span>
+                <span className="mt-0.5 block text-[10.5px] leading-[13px] text-muted">
+                  {ROLE_DESCRIPTIONS[option]}
+                </span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div aria-hidden className="mt-3 h-px w-full shrink-0 bg-line" />
+
+      <p className="mt-5 text-[11.5px] leading-[14px] text-muted">Область ответственности</p>
+      <div
+        role="radiogroup"
+        aria-label="Область ответственности"
+        className="mt-2 flex flex-col gap-1"
+      >
+        {SCOPE_OPTIONS.map((option) => {
+          const selected = scope.kind === option.value;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              disabled={isSaving}
+              onClick={() => changeScopeKind(option.value)}
+              className="flex h-7 w-full items-center gap-3 text-left disabled:pointer-events-none disabled:opacity-60"
+            >
+              <RadioMark selected={selected} />
+              <span className="text-[11.5px] leading-[15px] font-medium text-ink-soft">
+                {option.label}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {scope.kind === "department" ? (
+        <Select
+          aria-label="Подразделение"
+          className="mt-2 h-10 text-[11.5px]"
+          value={scope.departmentId === null ? "" : String(scope.departmentId)}
+          disabled={isSaving}
+          onChange={(event) => {
+            const value = event.target.value;
+            setFormError(null);
+            setScope((current) => ({
+              ...current,
+              kind: "department",
+              departmentId: value ? Number(value) : null,
+              groupIds: [],
+            }));
+          }}
+        >
+          <option value="">Выберите подразделение</option>
+          {departments.map((department) => (
+            <option key={department.id} value={department.id}>
+              {department.name}
+            </option>
+          ))}
+        </Select>
+      ) : null}
+
+      {scope.kind === "groups" ? (
+        <div className="scrollbar-subtle mt-2 flex max-h-[132px] flex-col gap-1.5 overflow-y-auto rounded-control border border-line bg-surface-soft p-2.5">
+          {groups.length === 0 ? (
+            <p className="text-[10.5px] leading-[13px] text-muted">Активных групп нет</p>
+          ) : (
+            groups.map((group) => (
+              <label
+                key={group.id}
+                className="flex cursor-pointer items-center gap-2 text-[11px] leading-[14px] text-ink-soft"
+              >
+                <input
+                  type="checkbox"
+                  className="h-3.5 w-3.5 accent-[#FFD000]"
+                  checked={scope.groupIds.includes(group.id)}
+                  disabled={isSaving}
+                  onChange={() => toggleGroup(group.id)}
+                />
+                <span className="truncate">{group.name}</span>
+              </label>
+            ))
+          )}
+        </div>
+      ) : null}
+
+      <div aria-hidden className="mt-1.5 h-px w-full shrink-0 bg-line" />
+
+      <div className="mt-4 flex items-center justify-between gap-3">
+        <span id="account-status-label" className="text-[11.5px] leading-[14px] text-muted">
+          Статус учётной записи
+        </span>
+        <Switch
+          checked={active}
+          disabled={isSaving}
+          aria-labelledby="account-status-label"
+          onCheckedChange={(checked) => {
+            setActive(checked);
+            setFormError(null);
+          }}
+        />
+      </div>
+      <p className="mt-1 text-[11.5px] leading-[15px] font-semibold text-ink">
+        {active ? "Активна" : "Заблокирована"}
+      </p>
+      <p className="mt-1 text-[10.5px] leading-[13px] text-muted">
+        {active
+          ? "Пользователь может входить в систему"
+          : "Пользователь не сможет войти в систему"}
+      </p>
+
+      <div aria-hidden className="mt-5 h-px w-full shrink-0 bg-line" />
+
+      <p className="mt-5 text-[10.5px] leading-[13px] text-muted">
+        При увольнении доступ блокируется, активные роли снимаются.
+      </p>
+
+      <button
+        type="button"
+        onClick={() => setResetPasswordOpen(true)}
+        className="mt-5 inline-flex h-6 items-center gap-2 self-start text-[11.5px] leading-[15px] font-semibold text-ink transition-colors hover:text-accent-deep"
+      >
+        <KeyRound aria-hidden size={16} strokeWidth={1.5} className="text-muted" />
+        Сбросить пароль
+      </button>
+
+      {formError ? (
+        <div
+          role="alert"
+          className="mt-4 rounded-control border border-danger-border bg-danger-soft px-3.5 py-2.5 text-[11px] leading-[15px] text-danger"
+        >
+          {formError}
+        </div>
+      ) : null}
+
+      <Button
+        className="mt-16 h-11 w-full text-[12.5px]"
+        disabled={isSaving}
+        onClick={() => {
+          void handleSave();
+        }}
+      >
+        {isSaving ? "Сохраняем…" : "Сохранить изменения"}
+      </Button>
+      <p className="mt-5 text-[10px] leading-[12px] text-faint">
+        Изменения фиксируются в журнале аудита
+      </p>
+
+      {resetPasswordOpen ? (
+        <ResetPasswordModal account={account} onClose={() => setResetPasswordOpen(false)} />
+      ) : null}
+    </section>
+  );
+}

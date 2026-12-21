@@ -56,6 +56,8 @@ export const endpoints = {
   },
   accounts: {
     list: "/accounts",
+    detail: (id: number | string) => `/accounts/${id}`,
+    resetPassword: (id: number | string) => `/accounts/${id}/reset-password`,
     invites: "/accounts/invites",
   },
   vacationBalance: {

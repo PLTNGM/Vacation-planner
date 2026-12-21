@@ -425,6 +425,15 @@ export type EmployeeUpdate = {
   is_active?: boolean | null;
 };
 
+export type AccountUpdate = {
+  system_role?: SystemRole;
+  is_active?: boolean;
+};
+
+export type AccountResetPasswordRequest = {
+  new_password: string;
+};
+
 export type AccountListParams = {
   system_role?: SystemRole;
   is_active?: boolean;
