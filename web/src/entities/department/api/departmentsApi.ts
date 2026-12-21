@@ -1,5 +1,6 @@
 import { api } from "@/shared/api/client";
 import { endpoints } from "@/shared/api/endpoints";
+import { withQueryString } from "@/shared/api/query-params";
 import type {
   DepartmentCreate,
   DepartmentListParams,
@@ -9,9 +10,9 @@ import type {
 
 /** Возвращает список подразделений со счётчиками сотрудников и дочерних записей. */
 export function listDepartments(params: DepartmentListParams = {}): Promise<DepartmentResponse[]> {
-  return api.get<DepartmentResponse[]>(endpoints.departments.list, {
-    query: params.status ? { status: params.status } : undefined,
-  });
+  return api.get<DepartmentResponse[]>(
+    withQueryString(endpoints.departments.list, { status: params.status }),
+  );
 }
 
 /** Возвращает подразделение по идентификатору. */
