@@ -122,6 +122,29 @@ export type DepartmentUpdate = {
   is_active?: boolean | null;
 };
 
+export type PositionResponse = {
+  id: number;
+  name: string;
+  is_active: boolean;
+  employees_count: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type PositionListParams = {
+  status?: EntityStatusFilter;
+};
+
+export type PositionCreate = {
+  name: string;
+  is_active?: boolean;
+};
+
+export type PositionUpdate = {
+  name?: string | null;
+  is_active?: boolean | null;
+};
+
 export type CalendarDayType = "holiday" | "day_off" | "shortened" | "working_day";
 export type CalendarDaySource = "xml_import" | "manual";
 
@@ -335,6 +358,7 @@ export type EmployeeResponse = {
   tab_number: string | null;
   department_id?: number | null;
   department: string | null;
+  position_id?: number | null;
   position: string | null;
   annual_vacation_days: number;
   is_active: boolean;
@@ -382,6 +406,7 @@ export type EmployeeCreate = {
   tab_number?: string | null;
   department_id?: number | null;
   department?: string | null;
+  position_id?: number | null;
   position?: string | null;
   annual_vacation_days?: number;
 };
@@ -394,6 +419,7 @@ export type EmployeeUpdate = {
   tab_number?: string | null;
   department_id?: number | null;
   department?: string | null;
+  position_id?: number | null;
   position?: string | null;
   annual_vacation_days?: number | null;
   is_active?: boolean | null;
