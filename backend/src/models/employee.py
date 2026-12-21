@@ -55,6 +55,11 @@ class Employee(Base):
         nullable=True,
     )
     department: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    position_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("positions.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
     position: Mapped[str | None] = mapped_column(String(150), nullable=True)
     annual_vacation_days: Mapped[int] = mapped_column(
         Integer,
@@ -102,4 +107,9 @@ Index(
     "ix_employees_department_id",
     Employee.department_id,
     postgresql_where=text("department_id IS NOT NULL"),
+)
+Index(
+    "ix_employees_position_id",
+    Employee.position_id,
+    postgresql_where=text("position_id IS NOT NULL"),
 )

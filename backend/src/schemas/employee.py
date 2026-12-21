@@ -36,6 +36,7 @@ class EmployeeCreate(_EmployeeInputBase):
     tab_number: str | None = Field(default=None, max_length=50)
     department_id: int | None = Field(default=None, ge=1)
     department: str | None = Field(default=None, max_length=150)
+    position_id: int | None = Field(default=None, ge=1)
     position: str | None = Field(default=None, max_length=150)
     annual_vacation_days: StrictInt = Field(default=28, ge=0, le=366)
 
@@ -50,6 +51,7 @@ class EmployeeUpdate(_EmployeeInputBase):
     tab_number: str | None = Field(default=None, max_length=50)
     department_id: int | None = Field(default=None, ge=1)
     department: str | None = Field(default=None, max_length=150)
+    position_id: int | None = Field(default=None, ge=1)
     position: str | None = Field(default=None, max_length=150)
     is_active: bool | None = None
     annual_vacation_days: StrictInt | None = Field(default=None, ge=0, le=366)
@@ -69,6 +71,7 @@ class EmployeeResponse(BaseModel):
     tab_number: str | None
     department_id: int | None = None
     department: str | None
+    position_id: int | None = None
     position: str | None
     annual_vacation_days: int
     is_active: bool
