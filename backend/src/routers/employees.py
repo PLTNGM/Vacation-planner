@@ -36,6 +36,7 @@ from src.services.employees import (
     lock_employee_or_404,
 )
 from src.services.notifications import reconcile_collision_notifications
+from src.services.positions import resolve_employee_position
 from src.services.vacation_requests import cancel_pending_requests_for_employee
 
 router = APIRouter(prefix="/api/v1/employees", tags=["employees"])
@@ -195,6 +196,17 @@ async def create_employee(
             department_name=payload.department,
         )
 
+    pos_id: int | None = None
+    pos_name: str | None = None
+    if "position_id" in payload.model_fields_set or "position" in payload.model_fields_set:
+        pos_id, pos_name = await resolve_employee_position(
+            db,
+            position_id_provided="position_id" in payload.model_fields_set,
+            position_id=payload.position_id,
+            position_name_provided="position" in payload.model_fields_set,
+            position_name=payload.position,
+        )
+
     employee = Employee(
         last_name=payload.last_name,
         first_name=payload.first_name,
@@ -203,7 +215,8 @@ async def create_employee(
         tab_number=payload.tab_number,
         department_id=dept_id,
         department=dept_name,
-        position=payload.position,
+        position_id=pos_id,
+        position=pos_name,
         annual_vacation_days=payload.annual_vacation_days,
     )
     db.add(employee)
@@ -236,6 +249,18 @@ async def update_employee(
             department_name=payload.department,
         )
 
+    position_id_provided = "position_id" in payload.model_fields_set
+    position_name_provided = "position" in payload.model_fields_set
+    resolved_position: tuple[int | None, str | None] | None = None
+    if position_id_provided or position_name_provided:
+        resolved_position = await resolve_employee_position(
+            db,
+            position_id_provided=position_id_provided,
+            position_id=payload.position_id,
+            position_name_provided=position_name_provided,
+            position_name=payload.position,
+        )
+
     target_is_active = payload.is_active if payload.is_active is not None else employee.is_active
     if not target_is_active:
         await cancel_pending_requests_for_employee(db, employee.id)
@@ -251,8 +276,8 @@ async def update_employee(
         employee.tab_number = payload.tab_number
     if resolved_department is not None:
         employee.department_id, employee.department = resolved_department
-    if "position" in payload.model_fields_set:
-        employee.position = payload.position
+    if resolved_position is not None:
+        employee.position_id, employee.position = resolved_position
     linked_account_id: int | None = None
     if payload.email is not None:
         employee.email = str(payload.email)
