@@ -343,10 +343,14 @@ async def _seed_positions(session: AsyncSession) -> dict[str, Position]:
         key = name.lower()
         if not name or key in positions_by_lower_name:
             continue
+        should_be_active = name not in _ARCHIVED_POSITION_NAMES
         pos = (await session.execute(select(Position).where(func.lower(Position.name) == key))).scalar_one_or_none()
         if pos is None:
-            pos = Position(name=name, is_active=name not in _ARCHIVED_POSITION_NAMES)
+            pos = Position(name=name, is_active=should_be_active)
             session.add(pos)
+            await session.flush()
+        elif not should_be_active and pos.is_active:
+            pos.is_active = False
             await session.flush()
         positions_by_lower_name[key] = pos
     return positions_by_lower_name

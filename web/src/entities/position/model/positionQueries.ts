@@ -26,17 +26,14 @@ export function usePositionsQuery(status: EntityStatusFilter = "all") {
   });
 }
 
-/** Мутация создания должности с инвалидацией должностей и сотрудников. */
+/** Мутация создания должности с инвалидацией кэша должностей. */
 export function useCreatePositionMutation() {
   const queryClient = useQueryClient();
 
   return useMutation({
     mutationFn: (payload: PositionCreate) => createPosition(payload),
     onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: positionKeys.all }),
-        queryClient.invalidateQueries({ queryKey: employeeKeys.all }),
-      ]);
+      await queryClient.invalidateQueries({ queryKey: positionKeys.all });
     },
   });
 }

@@ -14,7 +14,7 @@ from sqlalchemy.pool import NullPool
 from alembic import command
 from src.models.employee import Employee
 from src.models.position import Position
-from src.seed import _EMPLOYEE_SPECS, seed_database
+from src.seed import _EMPLOYEE_SPECS, _seed_positions, seed_database
 from src.services.positions import get_or_create_position_by_name
 from tests.conftest import TEST_DATABASE_URL
 
@@ -129,7 +129,7 @@ async def test_positions_uniqueness_and_validation(client: AsyncClient) -> None:
 
 async def test_positions_archive_and_delete_restrictions(client: AsyncClient) -> None:
     with_active = (await client.post("/api/v1/positions", json={"name": "Тимлид"})).json()
-    with_archived = (await client.post("/api/v1/positions", json={"name": "Старая роль"})).json()
+    with_archived = (await client.post("/api/v1/positions", json={"name": "Старая должность"})).json()
     free = (await client.post("/api/v1/positions", json={"name": "Свободная"})).json()
 
     await _create_employee(client, email="active-lead@company.ru", position_id=with_active["id"])
@@ -236,11 +236,29 @@ async def test_employee_position_sync_and_upsert(
     assert patch_pos_str.json()["position"] == "Лид"
     assert patch_pos_str.json()["position_id"] is not None
 
-    # 7. Пустая строка / пробелы и null сбрасывают оба поля
+    # 7. Пустая строка, пробелы и null сбрасывают оба поля
     clear_ws = await client.patch(f"/api/v1/employees/{emp_two['id']}", json={"position": "   "})
     assert clear_ws.status_code == 200
     assert clear_ws.json()["position_id"] is None
     assert clear_ws.json()["position"] is None
+
+    reassigned = await client.patch(f"/api/v1/employees/{emp_two['id']}", json={"position_id": dev["id"]})
+    assert reassigned.status_code == 200
+    assert reassigned.json()["position_id"] == dev["id"]
+
+    clear_empty = await client.patch(f"/api/v1/employees/{emp_two['id']}", json={"position": ""})
+    assert clear_empty.status_code == 200
+    assert clear_empty.json()["position_id"] is None
+    assert clear_empty.json()["position"] is None
+
+    reassigned_again = await client.patch(f"/api/v1/employees/{emp_two['id']}", json={"position_id": dev["id"]})
+    assert reassigned_again.status_code == 200
+    assert reassigned_again.json()["position_id"] == dev["id"]
+
+    clear_null = await client.patch(f"/api/v1/employees/{emp_two['id']}", json={"position": None})
+    assert clear_null.status_code == 200
+    assert clear_null.json()["position_id"] is None
+    assert clear_null.json()["position"] is None
 
     # 8. Приоритет явного position_id=null над строкой position
     clear_priority = await client.patch(
@@ -474,3 +492,20 @@ async def test_seed_positions_links_employees_and_marks_archived(
     async with db_session_factory() as session:
         positions_after = (await session.execute(select(Position))).scalars().all()
         assert len(positions_after) == len(expected_names)
+
+
+async def test_seed_positions_archives_existing_archived_position(
+    db_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    async with db_session_factory() as session:
+        session.add(Position(name="Разработчик (архив)", is_active=True))
+        await session.commit()
+
+    async with db_session_factory() as session:
+        seeded = await _seed_positions(session)
+        await session.commit()
+        assert seeded["разработчик (архив)"].is_active is False
+
+    async with db_session_factory() as session:
+        archived_pos = (await session.execute(select(Position).where(Position.name == "Разработчик (архив)"))).scalar_one()
+        assert archived_pos.is_active is False
