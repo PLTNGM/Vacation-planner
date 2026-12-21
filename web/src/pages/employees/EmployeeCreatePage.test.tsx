@@ -62,58 +62,32 @@ function renderEmployeeCreatePage(user: AuthUser = makeUser()) {
   );
 }
 
-const existingEmployeesResponse = {
-  items: [
-    {
-      id: 1,
-      last_name: "Абрамов",
-      first_name: "Павел",
-      middle_name: null,
-      full_name: "Абрамов Павел",
-      email: "abramov@company.ru",
-      tab_number: "0001",
-      department: "Разработка",
-      position: "Инженер",
-      annual_vacation_days: 28,
-      is_active: true,
-      created_at: "2026-01-01T00:00:00Z",
-      updated_at: "2026-01-01T00:00:00Z",
-    },
-    {
-      id: 2,
-      last_name: "Борисова",
-      first_name: "Ольга",
-      middle_name: null,
-      full_name: "Борисова Ольга",
-      email: "borisova@company.ru",
-      tab_number: "0002",
-      department: "Аналитика",
-      position: "Аналитик",
-      annual_vacation_days: 28,
-      is_active: true,
-      created_at: "2026-01-01T00:00:00Z",
-      updated_at: "2026-01-01T00:00:00Z",
-    },
-    {
-      id: 3,
-      last_name: "Волков",
-      first_name: "Илья",
-      middle_name: null,
-      full_name: "Волков Илья",
-      email: "volkov@company.ru",
-      tab_number: "0003",
-      department: "Разработка",
-      position: "Тимлид",
-      annual_vacation_days: 28,
-      is_active: true,
-      created_at: "2026-01-01T00:00:00Z",
-      updated_at: "2026-01-01T00:00:00Z",
-    },
-  ],
-  total: 3,
-  limit: 200,
-  offset: 0,
-};
+const activePositionsResponse = [
+  {
+    id: 1,
+    name: "Аналитик",
+    is_active: true,
+    employees_count: 1,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  },
+  {
+    id: 2,
+    name: "Инженер",
+    is_active: true,
+    employees_count: 1,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  },
+  {
+    id: 3,
+    name: "Тимлид",
+    is_active: true,
+    employees_count: 1,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  },
+];
 
 const activeGroupsResponse = {
   items: [
@@ -179,26 +153,29 @@ describe("EmployeeCreatePage", () => {
     writeTextMock.mockReset();
   });
 
-  it("валидирует поля, подсказывает подразделения в datalist и выполняет полный пайплайн создания с показом invite_token", async () => {
+  it("валидирует поля, подсказывает подразделения и должности в datalist без GET /employees и выполняет полный пайплайн создания с показом invite_token", async () => {
     const requests: Array<{ method: string; path: string; body?: unknown }> = [];
+    const getRequests: string[] = [];
 
     fetchMock.mockImplementation((input, init) => {
       const url = new URL(String(input), "http://localhost");
       const method = init?.method ?? "GET";
       const body = init?.body ? JSON.parse(String(init.body)) : undefined;
 
-      if (method !== "GET") {
+      if (method === "GET") {
+        getRequests.push(`${url.pathname}${url.search}`);
+      } else {
         requests.push({ method, path: url.pathname, body });
       }
 
-      if (url.pathname === "/api/v1/employees" && method === "GET") {
-        return Promise.resolve(jsonResponse(existingEmployeesResponse));
-      }
       if (url.pathname === "/api/v1/control-groups" && method === "GET") {
         return Promise.resolve(jsonResponse(activeGroupsResponse));
       }
       if (url.pathname === "/api/v1/roles" && method === "GET") {
         return Promise.resolve(jsonResponse(rolesResponse));
+      }
+      if (url.pathname === "/api/v1/positions" && method === "GET") {
+        return Promise.resolve(jsonResponse(activePositionsResponse));
       }
       if (url.pathname === "/api/v1/departments" && method === "GET") {
         return Promise.resolve(
@@ -363,6 +340,10 @@ describe("EmployeeCreatePage", () => {
       ).toEqual(["Аналитик", "Инженер", "Тимлид"]);
     });
 
+    // Проверяем отсутствие лишнего GET /api/v1/employees?status=all и запрос /api/v1/positions?status=active
+    expect(getRequests).toContain("/api/v1/positions?status=active");
+    expect(getRequests.some((path) => path.startsWith("/api/v1/employees"))).toBe(false);
+
     // Попытка пустой отправки -> ошибки обязательных полей last_name, first_name, email
     await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
     await waitFor(() => {
@@ -480,8 +461,8 @@ describe("EmployeeCreatePage", () => {
         requests.push({ method, path: url.pathname, body });
       }
 
-      if (url.pathname === "/api/v1/employees" && method === "GET") {
-        return Promise.resolve(jsonResponse(existingEmployeesResponse));
+      if (url.pathname === "/api/v1/positions" && method === "GET") {
+        return Promise.resolve(jsonResponse(activePositionsResponse));
       }
       if (url.pathname === "/api/v1/control-groups" && method === "GET") {
         return Promise.resolve(jsonResponse(activeGroupsResponse));
@@ -609,8 +590,8 @@ describe("EmployeeCreatePage", () => {
         requests.push({ method, path: url.pathname, body });
       }
 
-      if (url.pathname === "/api/v1/employees" && method === "GET") {
-        return Promise.resolve(jsonResponse(existingEmployeesResponse));
+      if (url.pathname === "/api/v1/positions" && method === "GET") {
+        return Promise.resolve(jsonResponse(activePositionsResponse));
       }
       if (url.pathname === "/api/v1/control-groups" && method === "GET") {
         return Promise.resolve(jsonResponse(activeGroupsResponse));

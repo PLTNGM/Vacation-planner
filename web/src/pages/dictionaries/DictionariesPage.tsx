@@ -9,6 +9,12 @@ import {
   useUpdateDepartmentMutation,
 } from "@/entities/department";
 import {
+  useCreatePositionMutation,
+  useDeletePositionMutation,
+  usePositionsQuery,
+  useUpdatePositionMutation,
+} from "@/entities/position";
+import {
   DEFAULT_ROLE_COLOR,
   useCreateRoleMutation,
   useDeleteRoleMutation,
@@ -16,7 +22,6 @@ import {
   useUpdateRoleMutation,
 } from "@/entities/role";
 import {
-  defaultPositions,
   DepartmentFormCard,
   DepartmentsListCard,
   DictionariesTabs,
@@ -27,13 +32,13 @@ import {
   type DepartmentFormFieldErrors,
   type DepartmentFormValues,
   type DictionaryTab,
+  type PositionFormFieldErrors,
   type PositionFormValues,
-  type PositionRecord,
   type RoleFormFieldErrors,
   type RoleFormValues,
 } from "@/features/dictionaries";
 import { applyFormApiError, isApiError, pickFieldErrors } from "@/shared/api/errors";
-import type { DepartmentResponse, RoleResponse } from "@/shared/api/types";
+import type { DepartmentResponse, PositionResponse, RoleResponse } from "@/shared/api/types";
 import { Button, ConfirmModal } from "@/shared/ui";
 
 const NEW_ROLE: RoleFormValues = {
@@ -55,8 +60,8 @@ const ADD_LABEL: Record<DictionaryTab, string> = {
  * A4 · Справочники (`/admin/dictionaries`).
  * Макет FigCraft: слева карточка списка 1010 px, справа панель редактирования 506 px,
  * сверху сегментированный переключатель «Роли в команде / Подразделения / Должности».
- * Вкладки ролей и подразделений подключены к `/api/v1/roles` и `/api/v1/departments`,
- * должности работают локально (задача #72).
+ * Вкладки ролей, подразделений и должностей подключены к `/api/v1/roles`,
+ * `/api/v1/departments` и `/api/v1/positions`.
  */
 export function DictionariesPage() {
   const { user } = useAuth();
@@ -67,10 +72,8 @@ export function DictionariesPage() {
   const [query, setQuery] = useState("");
   const [selectedRoleId, setSelectedRoleId] = useState<number | null>(null);
   const [selectedDepartmentId, setSelectedDepartmentId] = useState<number | null>(null);
-  const [selectedLocalId, setSelectedLocalId] = useState<string | null>(null);
+  const [selectedPositionId, setSelectedPositionId] = useState<number | null>(null);
   const [focusKey, setFocusKey] = useState(0);
-
-  const [positions, setPositions] = useState<PositionRecord[]>(defaultPositions);
 
   const [roleForm, setRoleForm] = useState<RoleFormValues>(NEW_ROLE);
   const [roleError, setRoleError] = useState<string>();
@@ -84,6 +87,8 @@ export function DictionariesPage() {
 
   const [positionForm, setPositionForm] = useState<PositionFormValues>(NEW_POSITION);
   const [positionError, setPositionError] = useState<string>();
+  const [positionFieldErrors, setPositionFieldErrors] = useState<PositionFormFieldErrors>({});
+  const [positionToDelete, setPositionToDelete] = useState<PositionResponse | null>(null);
 
   const rolesQuery = useRolesQuery();
   const createRoleMutation = useCreateRoleMutation();
@@ -95,8 +100,14 @@ export function DictionariesPage() {
   const updateDepartmentMutation = useUpdateDepartmentMutation();
   const deleteDepartmentMutation = useDeleteDepartmentMutation();
 
+  const positionsQuery = usePositionsQuery("all");
+  const createPositionMutation = useCreatePositionMutation();
+  const updatePositionMutation = useUpdatePositionMutation();
+  const deletePositionMutation = useDeletePositionMutation();
+
   const roles = useMemo(() => rolesQuery.data ?? [], [rolesQuery.data]);
   const departments = useMemo(() => departmentsQuery.data ?? [], [departmentsQuery.data]);
+  const positions = useMemo(() => positionsQuery.data ?? [], [positionsQuery.data]);
   const normalizedQuery = query.trim().toLowerCase();
 
   const filteredRoles = useMemo(
@@ -141,14 +152,19 @@ export function DictionariesPage() {
     setDepartmentFieldErrors({});
   };
 
+  const resetPositionForm = () => {
+    setSelectedPositionId(null);
+    setPositionForm(NEW_POSITION);
+    setPositionError(undefined);
+    setPositionFieldErrors({});
+  };
+
   const changeTab = (next: DictionaryTab) => {
     setTab(next);
     setQuery("");
     resetRoleForm();
     resetDepartmentForm();
-    setSelectedLocalId(null);
-    setPositionForm(NEW_POSITION);
-    setPositionError(undefined);
+    resetPositionForm();
   };
 
   const startNew = () => {
@@ -157,9 +173,7 @@ export function DictionariesPage() {
     } else if (tab === "departments") {
       resetDepartmentForm();
     } else {
-      setSelectedLocalId(null);
-      setPositionForm(NEW_POSITION);
-      setPositionError(undefined);
+      resetPositionForm();
     }
     setFocusKey((current) => current + 1);
   };
@@ -447,94 +461,176 @@ export function DictionariesPage() {
     }
   };
 
-  // --- Должности (локальное состояние до появления API) ---
-  const editPosition = (position: PositionRecord) => {
-    setSelectedLocalId(position.id);
+  // --- Должности (`/api/v1/positions`) ---
+  const editPosition = (position: PositionResponse) => {
+    setSelectedPositionId(position.id);
     setPositionError(undefined);
+    setPositionFieldErrors({});
     setPositionForm({
       id: position.id,
       name: position.name,
-      active: position.status === "active",
+      active: position.is_active,
     });
   };
 
-  const togglePositionArchive = (position: PositionRecord) => {
-    const nextStatus = position.status === "active" ? "archived" : "active";
-    setPositions((current) =>
-      current.map((item) => (item.id === position.id ? { ...item, status: nextStatus } : item)),
-    );
-    notify({
-      title:
-        nextStatus === "archived"
-          ? "Должность перенесена в архив"
-          : "Должность возвращена из архива",
-      description: position.name,
-      tone: "success",
-    });
-  };
-
-  const deletePosition = (position: PositionRecord) => {
-    if (position.employees > 0) {
-      setPositions((current) =>
-        current.map((item) =>
-          item.id === position.id ? { ...item, status: "archived" } : item,
-        ),
-      );
-      notify({
-        title: "Должность перенесена в архив",
-        description: `Должность указана у ${position.employees} сотрудников`,
-        tone: "info",
+  const togglePositionArchive = async (position: PositionResponse) => {
+    const nextActive = !position.is_active;
+    try {
+      await updatePositionMutation.mutateAsync({
+        positionId: position.id,
+        payload: { is_active: nextActive },
       });
-      return;
+      if (selectedPositionId === position.id) {
+        setPositionForm((current) => ({ ...current, active: nextActive }));
+      }
+      notify({
+        title: nextActive ? "Должность возвращена из архива" : "Должность перенесена в архив",
+        description: position.name,
+        tone: "success",
+      });
+    } catch (error) {
+      notify({
+        title: "Не удалось изменить статус должности",
+        description: isApiError(error) ? error.message : "Попробуйте повторить позже",
+        tone: "error",
+      });
     }
-    setPositions((current) => current.filter((item) => item.id !== position.id));
-    if (selectedLocalId === position.id) {
-      setSelectedLocalId(null);
-      setPositionForm(NEW_POSITION);
-    }
-    notify({ title: "Должность удалена", description: position.name, tone: "success" });
   };
 
-  const submitPosition = () => {
-    const trimmed = positionForm.name.trim();
-    if (!trimmed) {
-      setPositionError("Укажите название должности");
+  const handleConfirmDeletePosition = async () => {
+    if (!positionToDelete) return;
+    const target = positionToDelete;
+    try {
+      await deletePositionMutation.mutateAsync(target.id);
+      if (selectedPositionId === target.id) {
+        resetPositionForm();
+      }
+      setPositionToDelete(null);
+      notify({ title: "Должность удалена", description: target.name, tone: "success" });
+    } catch (error) {
+      setPositionToDelete(null);
+      if (isApiError(error) && error.status === 409) {
+        notify({
+          title: "Нельзя удалить должность",
+          description: error.message || "Должность используется — переведите её в архив",
+          tone: "error",
+        });
+        return;
+      }
+      notify({
+        title: "Не удалось удалить должность",
+        description: isApiError(error) ? error.message : "Попробуйте повторить позже",
+        tone: "error",
+      });
+    }
+  };
+
+  const deletePosition = async (position: PositionResponse) => {
+    if (position.employees_count > 0) {
+      if (!position.is_active) {
+        notify({
+          title: "Нельзя удалить должность",
+          description: `Должность «${position.name}» указана у ${position.employees_count} сотрудников`,
+          tone: "info",
+        });
+        return;
+      }
+      try {
+        await updatePositionMutation.mutateAsync({
+          positionId: position.id,
+          payload: { is_active: false },
+        });
+        if (selectedPositionId === position.id) {
+          setPositionForm((current) => ({ ...current, active: false }));
+        }
+        notify({
+          title: "Должность перенесена в архив",
+          description: `Должность указана у ${position.employees_count} сотрудников`,
+          tone: "info",
+        });
+      } catch (error) {
+        notify({
+          title: "Не удалось перенести должность в архив",
+          description: isApiError(error) ? error.message : "Попробуйте повторить позже",
+          tone: "error",
+        });
+      }
       return;
     }
-    const status = positionForm.active ? "active" : "archived";
-    if (positionForm.id) {
-      setPositions((current) =>
-        current.map((item) =>
-          item.id === positionForm.id ? { ...item, name: trimmed, status } : item,
-        ),
-      );
-      notify({ title: "Должность обновлена", description: trimmed, tone: "success" });
-    } else {
-      setPositions((current) => [
-        ...current,
-        { id: `p-${Date.now()}`, name: trimmed, employees: 0, status },
-      ]);
-      notify({ title: "Должность добавлена", description: trimmed, tone: "success" });
+
+    setPositionToDelete(position);
+  };
+
+  const submitPosition = async () => {
+    const name = positionForm.name.trim();
+    const nextFieldErrors: PositionFormFieldErrors = {};
+
+    if (!name) {
+      nextFieldErrors.name = "Укажите название должности";
+    } else if (name.length > 150) {
+      nextFieldErrors.name = "Название не должно превышать 150 символов";
     }
-    setSelectedLocalId(null);
-    setPositionForm(NEW_POSITION);
+
+    if (Object.keys(nextFieldErrors).length > 0) {
+      setPositionFieldErrors(nextFieldErrors);
+      setPositionError(undefined);
+      return;
+    }
+
+    setPositionFieldErrors({});
     setPositionError(undefined);
+
+    try {
+      if (positionForm.id !== null) {
+        await updatePositionMutation.mutateAsync({
+          positionId: positionForm.id,
+          payload: {
+            name,
+            is_active: positionForm.active,
+          },
+        });
+        notify({ title: "Должность обновлена", description: name, tone: "success" });
+      } else {
+        await createPositionMutation.mutateAsync({
+          name,
+          is_active: positionForm.active,
+        });
+        notify({ title: "Должность добавлена", description: name, tone: "success" });
+      }
+      resetPositionForm();
+    } catch (error) {
+      applyFormApiError(error, {
+        fallbackMessage: "Не удалось сохранить должность",
+        onFieldErrors: (serverFields) => {
+          const { mapped, hasAny } = pickFieldErrors(serverFields, ["name"] as const);
+          setPositionFieldErrors(mapped);
+          return hasAny;
+        },
+        onFormError: setPositionError,
+      });
+    }
   };
 
   const selectedDepartmentEmployees =
     departmentForm.id !== null
       ? (departments.find((item) => item.id === departmentForm.id)?.employees_count ?? 0)
       : 0;
-  const selectedPositionEmployees = positionForm.id
-    ? (positions.find((item) => item.id === positionForm.id)?.employees ?? 0)
-    : 0;
+  const selectedPositionEmployees =
+    positionForm.id !== null
+      ? (positions.find((item) => item.id === positionForm.id)?.employees_count ?? 0)
+      : 0;
 
   const isSubmitting = createRoleMutation.isPending || updateRoleMutation.isPending;
   const isSubmittingDepartment =
     createDepartmentMutation.isPending || updateDepartmentMutation.isPending;
+  const isSubmittingPosition =
+    createPositionMutation.isPending || updatePositionMutation.isPending;
   const loadErrorMessage = isApiError(rolesQuery.error) ? rolesQuery.error.message : undefined;
   const departmentsLoadErrorMessage = isApiError(departmentsQuery.error)
     ? departmentsQuery.error.message
+    : undefined;
+  const positionsLoadErrorMessage = isApiError(positionsQuery.error)
+    ? positionsQuery.error.message
     : undefined;
 
   return (
@@ -665,14 +761,25 @@ export function DictionariesPage() {
           <>
             <PositionsListCard
               positions={filteredPositions}
+              allPositions={positions}
               total={positions.length}
               query={query}
               onQueryChange={setQuery}
-              selectedId={selectedLocalId}
+              selectedId={selectedPositionId}
+              isLoading={positionsQuery.isPending}
+              isError={positionsQuery.isError}
+              errorMessage={positionsLoadErrorMessage}
+              onRetry={() => {
+                void positionsQuery.refetch();
+              }}
               canManage={isAdmin}
               onEdit={editPosition}
-              onToggleArchive={togglePositionArchive}
-              onDelete={deletePosition}
+              onToggleArchive={(position) => {
+                void togglePositionArchive(position);
+              }}
+              onDelete={(position) => {
+                void deletePosition(position);
+              }}
             />
 
             {isAdmin ? (
@@ -680,12 +787,22 @@ export function DictionariesPage() {
                 values={positionForm}
                 usedEmployees={selectedPositionEmployees}
                 error={positionError}
+                fieldErrors={positionFieldErrors}
+                isSubmitting={isSubmittingPosition}
                 focusKey={focusKey}
                 onChange={(patch) => {
                   setPositionForm((current) => ({ ...current, ...patch }));
-                  if (patch.name !== undefined) setPositionError(undefined);
+                  if (patch.name !== undefined) {
+                    setPositionError(undefined);
+                    setPositionFieldErrors((current) => ({
+                      ...current,
+                      name: undefined,
+                    }));
+                  }
                 }}
-                onSubmit={submitPosition}
+                onSubmit={() => {
+                  void submitPosition();
+                }}
               />
             ) : null}
           </>
@@ -718,6 +835,20 @@ export function DictionariesPage() {
         isLoading={deleteDepartmentMutation.isPending}
         onConfirm={handleConfirmDeleteDepartment}
         onCancel={() => setDepartmentToDelete(null)}
+      />
+
+      <ConfirmModal
+        open={positionToDelete !== null}
+        title="Удалить должность?"
+        description={
+          positionToDelete
+            ? `Должность «${positionToDelete.name}» будет удалена из справочника.`
+            : undefined
+        }
+        confirmLabel="Удалить"
+        isLoading={deletePositionMutation.isPending}
+        onConfirm={handleConfirmDeletePosition}
+        onCancel={() => setPositionToDelete(null)}
       />
     </div>
   );

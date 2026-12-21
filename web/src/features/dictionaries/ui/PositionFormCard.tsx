@@ -5,15 +5,21 @@ import { cn } from "@/shared/lib/cn";
 import { Button, Switch } from "@/shared/ui";
 
 export type PositionFormValues = {
-  id: string | null;
+  id: number | null;
   name: string;
   active: boolean;
+};
+
+export type PositionFormFieldErrors = {
+  name?: string;
 };
 
 type PositionFormCardProps = {
   values: PositionFormValues;
   usedEmployees: number;
   error?: string;
+  fieldErrors?: PositionFormFieldErrors;
+  isSubmitting?: boolean;
   /** Меняется при нажатии «Добавить должность» — фокус в поле названия. */
   focusKey?: number;
   onChange: (patch: Partial<PositionFormValues>) => void;
@@ -25,6 +31,8 @@ export function PositionFormCard({
   values,
   usedEmployees,
   error,
+  fieldErrors = {},
+  isSubmitting = false,
   focusKey,
   onChange,
   onSubmit,
@@ -36,6 +44,7 @@ export function PositionFormCard({
   }, [focusKey]);
 
   const isEdit = values.id !== null;
+  const nameError = fieldErrors.name ?? error;
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -63,13 +72,13 @@ export function PositionFormCard({
           value={values.name}
           onChange={(event) => onChange({ name: event.target.value })}
           placeholder="Например, «Ведущий аналитик»"
-          aria-invalid={error ? true : undefined}
+          aria-invalid={nameError ? true : undefined}
           className={cn(
             "h-11 w-full rounded-control border bg-surface px-3.5 text-[13px] text-ink placeholder:text-faint focus:border-accent focus:outline-none",
-            error ? "border-danger" : "border-line",
+            nameError ? "border-danger" : "border-line",
           )}
         />
-        {error ? <span className="text-micro text-danger">{error}</span> : null}
+        {nameError ? <span className="text-micro text-danger">{nameError}</span> : null}
       </label>
 
       <div className="mt-6 border-t border-line pt-4">
@@ -98,7 +107,7 @@ export function PositionFormCard({
       </div>
 
       <div className="mt-auto pt-6">
-        <Button type="submit" fullWidth>
+        <Button type="submit" fullWidth disabled={isSubmitting}>
           Сохранить должность
         </Button>
       </div>

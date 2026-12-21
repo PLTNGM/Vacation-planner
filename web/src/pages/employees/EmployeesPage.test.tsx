@@ -122,6 +122,33 @@ const sampleAccounts = [
   },
 ];
 
+const activePositionsResponse = [
+  {
+    id: 1,
+    name: "Ведущий разработчик",
+    is_active: true,
+    employees_count: 1,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  },
+  {
+    id: 2,
+    name: "Системный аналитик",
+    is_active: true,
+    employees_count: 1,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  },
+  {
+    id: 3,
+    name: "Техлид",
+    is_active: true,
+    employees_count: 0,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  },
+];
+
 describe("EmployeesPage", () => {
   const fetchMock = vi.fn<typeof fetch>();
 
@@ -172,6 +199,9 @@ describe("EmployeesPage", () => {
             offset: 0,
           }),
         );
+      }
+      if (url.pathname === "/api/v1/positions") {
+        return Promise.resolve(jsonResponse(activePositionsResponse));
       }
       throw new Error(`Unexpected request: ${url.pathname}`);
     });
@@ -239,6 +269,9 @@ describe("EmployeesPage", () => {
           }),
         );
       }
+      if (url.pathname === "/api/v1/positions") {
+        return Promise.resolve(jsonResponse(activePositionsResponse));
+      }
       throw new Error(`Unexpected request: ${url.pathname}`);
     });
 
@@ -287,6 +320,10 @@ describe("EmployeesPage", () => {
             offset: 0,
           }),
         );
+      }
+      if (url.pathname === "/api/v1/positions" && method === "GET") {
+        expect(url.searchParams.get("status")).toBe("active");
+        return Promise.resolve(jsonResponse(activePositionsResponse));
       }
       if (url.pathname === "/api/v1/employees/101" && method === "PATCH") {
         const payload = body as Record<string, unknown>;
@@ -376,7 +413,7 @@ describe("EmployeesPage", () => {
       Array.from(positionList?.querySelectorAll("option") ?? []).map((o) =>
         o.getAttribute("value"),
       ),
-    ).toEqual(["Ведущий разработчик", "Системный аналитик"]);
+    ).toEqual(["Ведущий разработчик", "Системный аналитик", "Техлид"]);
 
     // 409 Conflict
     await userEvent.clear(emailInput);
