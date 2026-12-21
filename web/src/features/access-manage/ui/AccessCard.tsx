@@ -151,7 +151,7 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
       aria-labelledby="access-card-title"
       className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-card border border-line bg-surface"
     >
-      <div className="scrollbar-subtle flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-3 pt-5">
+      <div className="scrollbar-subtle flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-2 pt-4">
         <h2 id="access-card-title" className="text-[18px] font-bold leading-[22px] text-ink">
           Карточка доступа
         </h2>
@@ -159,7 +159,7 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
           {displayName} · {roleLabels[role].toLowerCase()}
         </p>
 
-        <div className="mt-2 flex items-center gap-3">
+        <div className="mt-1.5 flex items-center gap-3">
           <span
             aria-hidden
             className="flex h-14 w-14 shrink-0 items-center justify-center rounded-pill bg-accent text-[16px] font-bold leading-[19px] text-ink"
@@ -172,10 +172,10 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
           </div>
         </div>
 
-        <div aria-hidden className="mt-5 h-px w-full shrink-0 bg-line" />
+        <div aria-hidden className="mt-3 h-px w-full shrink-0 bg-line" />
 
-        <p className="mt-5 text-[11.5px] leading-[14px] text-muted">Системная роль</p>
-        <div role="radiogroup" aria-label="Системная роль" className="mt-1.5 flex flex-col gap-2">
+        <p className="mt-3 text-[11.5px] leading-[14px] text-muted">Системная роль</p>
+        <div role="radiogroup" aria-label="Системная роль" className="mt-1.5 flex flex-col gap-1.5">
           {ROLE_ORDER.map((option) => {
             const selected = role === option;
             return (
@@ -187,7 +187,7 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
                 disabled={isSaving}
                 onClick={() => changeRole(option)}
                 className={cn(
-                  "flex h-11 w-full items-center gap-3 rounded-control border px-3.5 text-left transition-colors",
+                  "flex h-10 w-full items-center gap-3 rounded-control border px-3.5 text-left transition-colors",
                   "disabled:pointer-events-none disabled:opacity-60",
                   selected
                     ? "border-accent bg-accent-soft"
@@ -208,13 +208,13 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
           })}
         </div>
 
-        <div aria-hidden className="mt-3 h-px w-full shrink-0 bg-line" />
+        <div aria-hidden className="mt-2.5 h-px w-full shrink-0 bg-line" />
 
-        <p className="mt-5 text-[11.5px] leading-[14px] text-muted">Область ответственности</p>
+        <p className="mt-3 text-[11.5px] leading-[14px] text-muted">Область ответственности</p>
         <div
           role="radiogroup"
           aria-label="Область ответственности"
-          className="mt-2 flex flex-col gap-1"
+          className="mt-1.5 flex flex-col gap-1"
         >
           {SCOPE_OPTIONS.map((option) => {
             const selected = scope.kind === option.value;
@@ -226,7 +226,7 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
                 aria-checked={selected}
                 disabled={isSaving}
                 onClick={() => changeScopeKind(option.value)}
-                className="flex h-7 w-full items-center gap-3 text-left disabled:pointer-events-none disabled:opacity-60"
+                className="flex h-[26px] w-full items-center gap-3 text-left disabled:pointer-events-none disabled:opacity-60"
               >
                 <RadioMark selected={selected} />
                 <span className="text-[11.5px] font-medium leading-[15px] text-ink-soft">
@@ -287,9 +287,9 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
           </div>
         ) : null}
 
-        <div aria-hidden className="mt-1.5 h-px w-full shrink-0 bg-line" />
+        <div aria-hidden className="mt-2 h-px w-full shrink-0 bg-line" />
 
-        <div className="mt-4 flex items-center justify-between gap-3">
+        <div className="mt-3 flex items-center justify-between gap-3">
           <span id="account-status-label" className="text-[11.5px] leading-[14px] text-muted">
             Статус учётной записи
           </span>
@@ -312,23 +312,23 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
             : "Пользователь не сможет войти в систему"}
         </p>
 
-        <div aria-hidden className="mt-5 h-px w-full shrink-0 bg-line" />
+        <div aria-hidden className="mt-3 h-px w-full shrink-0 bg-line" />
 
-        <p className="mt-5 text-[10.5px] leading-[13px] text-muted">
+        <p className="mt-3 text-[10.5px] leading-[13px] text-muted">
           При увольнении доступ блокируется, активные роли снимаются.
         </p>
 
         <button
           type="button"
           onClick={() => setResetPasswordOpen(true)}
-          className="mt-5 inline-flex h-6 items-center gap-2 self-start text-[11.5px] font-semibold leading-[15px] text-ink transition-colors hover:text-accent-deep"
+          className="mt-3 inline-flex h-6 items-center gap-2 self-start text-[11.5px] font-semibold leading-[15px] text-ink transition-colors hover:text-accent-deep"
         >
           <KeyRound aria-hidden size={16} strokeWidth={1.5} className="text-muted" />
           Сбросить пароль
         </button>
       </div>
 
-      <div className="shrink-0 px-6 pb-6 pt-3">
+      <div className="shrink-0 px-6 pb-4 pt-2">
         {formError ? (
           <div
             role="alert"
@@ -347,7 +347,7 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
         >
           {isSaving ? "Сохраняем…" : "Сохранить изменения"}
         </Button>
-        <p className="mt-3 text-[10px] leading-[12px] text-faint">
+        <p className="mt-2 text-[10px] leading-[12px] text-faint">
           Изменения фиксируются в журнале аудита
         </p>
 

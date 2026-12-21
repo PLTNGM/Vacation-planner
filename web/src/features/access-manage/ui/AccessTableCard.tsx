@@ -52,13 +52,10 @@ export function AccessTableCard({
       <header className="flex shrink-0 flex-wrap items-start justify-between gap-4 px-6 pt-5">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <h2
-              id="access-users-title"
-              className="text-[18px] leading-[22px] font-bold text-ink"
-            >
+            <h2 id="access-users-title" className="text-[18px] font-bold leading-[22px] text-ink">
               Пользователи
             </h2>
-            <span className="inline-flex h-[22px] min-w-[44px] items-center justify-center rounded-pill bg-accent-soft px-2.5 text-[11px] leading-[13px] font-bold text-ink">
+            <span className="inline-flex h-[22px] min-w-[44px] items-center justify-center rounded-pill bg-accent-soft px-2.5 text-[11px] font-bold leading-[13px] text-ink">
               {total}
             </span>
           </div>
@@ -68,7 +65,8 @@ export function AccessTableCard({
         </div>
 
         <SearchInput
-          className="mr-2.5 -mt-1.5 h-9 w-[280px] bg-surface-soft text-[11.5px]"
+          containerClassName="mr-2.5 -mt-1.5"
+          className="h-9 w-[280px] bg-surface-soft text-[11.5px]"
           placeholder="Поиск по ФИО или e-mail"
           aria-label="Поиск по ФИО или e-mail"
           value={query}
@@ -79,7 +77,7 @@ export function AccessTableCard({
       <div
         className={cn(
           GRID,
-          "mt-8 shrink-0 border-b border-line-soft pb-2 text-table-head font-bold tracking-[0.06em] whitespace-nowrap text-faint uppercase",
+          "mt-8 shrink-0 whitespace-nowrap border-b border-line-soft pb-2 text-table-head font-bold uppercase tracking-[0.06em] text-faint",
         )}
       >
         <span>Пользователь</span>
@@ -107,7 +105,7 @@ export function AccessTableCard({
                   <Skeleton className="h-6 w-[110px] rounded-pill" />
                   <Skeleton className="ml-auto h-7 w-7" />
                 </div>
-                <span className="absolute right-6 bottom-0 left-6 h-px bg-line-soft" />
+                <span className="absolute bottom-0 left-6 right-6 h-px bg-line-soft" />
               </div>
             ))}
           </div>
@@ -146,7 +144,7 @@ export function AccessTableCard({
                         <span
                           aria-hidden
                           className={cn(
-                            "flex h-8 w-8 shrink-0 items-center justify-center rounded-pill text-[10.5px] leading-[13px] font-semibold",
+                            "flex h-8 w-8 shrink-0 items-center justify-center rounded-pill text-[10.5px] font-semibold leading-[13px]",
                             palette.background,
                             palette.text,
                           )}
@@ -154,7 +152,7 @@ export function AccessTableCard({
                           {initials}
                         </span>
                         <span className="min-w-0">
-                          <span className="block truncate text-[12.5px] leading-[15px] font-semibold text-ink">
+                          <span className="block truncate text-[12.5px] font-semibold leading-[15px] text-ink">
                             {displayName}
                           </span>
                           <span className="mt-1 block truncate text-[10.5px] leading-[13px] text-faint">
@@ -166,7 +164,7 @@ export function AccessTableCard({
                       <span>
                         <span
                           className={cn(
-                            "inline-flex h-6 w-[120px] items-center justify-center rounded-[12px] px-2 text-[10.5px] leading-[14px] font-semibold whitespace-nowrap",
+                            "inline-flex h-6 w-[120px] items-center justify-center whitespace-nowrap rounded-[12px] px-2 text-[10.5px] font-semibold leading-[14px]",
                             ROLE_CHIP_CLASSES[account.system_role],
                           )}
                         >
@@ -186,7 +184,7 @@ export function AccessTableCard({
                       <span>
                         <span
                           className={cn(
-                            "inline-flex h-6 w-[110px] items-center justify-center rounded-[12px] px-2 text-[10.5px] leading-[14px] font-semibold whitespace-nowrap",
+                            "inline-flex h-6 w-[110px] items-center justify-center whitespace-nowrap rounded-[12px] px-2 text-[10.5px] font-semibold leading-[14px]",
                             account.is_active
                               ? "bg-ink text-onDark"
                               : "bg-surface-muted text-muted",
@@ -215,7 +213,7 @@ export function AccessTableCard({
                         />
                       </span>
                     </div>
-                    <span className="absolute right-6 bottom-0 left-6 h-px bg-line-soft" />
+                    <span className="absolute bottom-0 left-6 right-6 h-px bg-line-soft" />
                   </li>
                 );
               })}
@@ -226,9 +224,7 @@ export function AccessTableCard({
                 className="py-12"
                 title="Пользователи не найдены"
                 description={
-                  query.trim()
-                    ? "Измените поисковый запрос."
-                    : "Учётные записи ещё не созданы."
+                  query.trim() ? "Измените поисковый запрос." : "Учётные записи ещё не созданы."
                 }
               />
             ) : null}
