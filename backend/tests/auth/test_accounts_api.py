@@ -701,6 +701,7 @@ async def test_employee_email_update_syncs_account_and_rolls_back_on_conflict(
 
 async def test_patch_account_responsibility_scope_validation_and_persistence(
     client: AsyncClient,
+    anon_client: AsyncClient,
 ) -> None:
     """PATCH /api/v1/accounts/{id} сохраняет и валидирует область ответственности."""
     emp = await client.post(
@@ -832,6 +833,32 @@ async def test_patch_account_responsibility_scope_validation_and_persistence(
     )
     assert only_active_group.status_code == 200
     assert only_active_group.json()["scope_group_ids"] == [group2_id]
+
+    # /auth/login, /auth/refresh и /auth/me возвращают загруженные scope_group_ids без lazy="selectin"
+    login_resp = await anon_client.post(
+        "/api/v1/auth/login",
+        json={"email": "a.sokolov@company.ru", "password": "Password123!"},
+    )
+    assert login_resp.status_code == 200
+    login_data = login_resp.json()
+    assert login_data["account"]["responsibility_scope"] == "groups"
+    assert login_data["account"]["scope_group_ids"] == [group2_id]
+
+    me_resp = await anon_client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {login_data['access_token']}"},
+    )
+    assert me_resp.status_code == 200
+    assert me_resp.json()["responsibility_scope"] == "groups"
+    assert me_resp.json()["scope_group_ids"] == [group2_id]
+
+    refresh_resp = await anon_client.post(
+        "/api/v1/auth/refresh",
+        json={"refresh_token": login_data["refresh_token"]},
+    )
+    assert refresh_resp.status_code == 200
+    assert refresh_resp.json()["account"]["responsibility_scope"] == "groups"
+    assert refresh_resp.json()["account"]["scope_group_ids"] == [group2_id]
 
     # Изменение только статуса не ломает область руководителя; список отдаёт актуальные поля
     block_resp = await client.patch(f"/api/v1/accounts/{account_id}", json={"is_active": False})

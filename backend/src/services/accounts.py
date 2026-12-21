@@ -38,7 +38,7 @@ from src.services.security import generate_invite_token, hash_password, hash_tok
 
 
 def account_to_response(account: Account) -> AccountResponse:
-    """Преобразует ORM-модель Account (с загруженным employee) в AccountResponse."""
+    """Преобразует ORM-модель Account (с загруженными employee и scope_groups) в AccountResponse."""
     employee = account.employee
     return AccountResponse(
         id=account.id,
@@ -120,7 +120,9 @@ async def _resolve_account_scope(
                 "scope_department_id",
                 "Выберите подразделение для области ответственности",
             )
-        department = await db.get(Department, department_id)
+        department = (
+            await db.execute(select(Department).where(Department.id == department_id).with_for_update(read=True))
+        ).scalar_one_or_none()
         if department is None:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -143,7 +145,18 @@ async def _resolve_account_scope(
             "scope_group_ids",
             "Выберите хотя бы одну контрольную группу для области ответственности",
         )
-    groups = (await db.execute(select(ControlGroup).where(ControlGroup.id.in_(target_group_ids)))).scalars().all()
+    groups = (
+        (
+            await db.execute(
+                select(ControlGroup)
+                .where(ControlGroup.id.in_(target_group_ids))
+                .order_by(ControlGroup.id.asc())
+                .with_for_update(read=True)
+            )
+        )
+        .scalars()
+        .all()
+    )
     found = {group.id: group for group in groups}
     missing_ids = [group_id for group_id in target_group_ids if group_id not in found]
     if missing_ids:

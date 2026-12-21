@@ -132,7 +132,6 @@ class Account(Base):
     scope_groups: Mapped[list["AccountScopeGroup"]] = relationship(
         back_populates="account",
         cascade="all, delete-orphan",
-        lazy="selectin",
     )
 
 

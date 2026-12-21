@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import joinedload, selectinload
 
 from src.config import settings
 from src.models.account import Account, AccountInvite, RefreshToken, ResponsibilityScope, SystemRole
@@ -55,7 +55,8 @@ async def _issue_token_pair(
         replaced_token.replaced_by_token_id = refresh_row.id
     await db.commit()
     if replaced_token is None:
-        await db.refresh(account)
+        # Явно перечитываем scope_groups: после обычного db.refresh() коллекция сбрасывается в unloaded (MissingGreenlet в async).
+        await db.refresh(account, attribute_names=["last_login_at", "created_at", "updated_at", "scope_groups"])
     access_token, expires_in = create_access_token(account.id, account.system_role)
     return AuthTokenResponse(
         access_token=access_token,
@@ -73,7 +74,11 @@ async def issue_auth_tokens(db: AsyncSession, account: Account, *, now: datetime
 
 async def login_account(db: AsyncSession, payload: AuthLoginRequest) -> AuthTokenResponse:
     """Аутентифицирует учётную запись по email и паролю и выдаёт пару токенов."""
-    stmt = select(Account).options(joinedload(Account.employee)).where(func.lower(Account.email) == str(payload.email))
+    stmt = (
+        select(Account)
+        .options(joinedload(Account.employee), selectinload(Account.scope_groups))
+        .where(func.lower(Account.email) == str(payload.email))
+    )
     account = (await db.execute(stmt)).scalar_one_or_none()
     if account is None or not verify_password(payload.password, account.password_hash):
         raise HTTPException(
@@ -126,7 +131,7 @@ async def refresh_auth_tokens(db: AsyncSession, payload: AuthRefreshRequest) -> 
 
     acc_stmt = (
         select(Account)
-        .options(joinedload(Account.employee))
+        .options(joinedload(Account.employee), selectinload(Account.scope_groups))
         .where(Account.id == token_row.account_id)
         .with_for_update(of=Account)
     )

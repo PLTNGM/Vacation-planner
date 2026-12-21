@@ -350,7 +350,7 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
           {isSaving ? "Сохраняем…" : "Сохранить изменения"}
         </Button>
         <p className="mt-2 text-[10px] leading-[12px] text-faint">
-          Изменения фиксируются в журнале аудита
+          Изменения применяются сразу после сохранения
         </p>
 
         {resetPasswordOpen ? (

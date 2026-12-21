@@ -14,7 +14,7 @@ export type ResponsibilityScope = {
 };
 
 export const ROLE_DESCRIPTIONS: Record<SystemRole, string> = {
-  employee: "Вносит пожелания и следит за статусом",
+  employee: "Вносит заявки на отпуск и следит за статусом",
   manager: "Согласует заявки своей группы",
   admin: "Полный доступ к настройкам",
 };

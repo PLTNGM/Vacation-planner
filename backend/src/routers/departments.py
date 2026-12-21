@@ -24,6 +24,15 @@ from src.services.departments import (
 router = APIRouter(prefix="/api/v1/departments", tags=["departments"])
 
 
+async def _count_scope_accounts(db: AsyncSession, department_id: int) -> int:
+    """Считает количество учётных записей с областью ответственности, указывающей на подразделение."""
+    return int(
+        (
+            await db.execute(select(func.count()).select_from(Account).where(Account.scope_department_id == department_id))
+        ).scalar_one()
+    )
+
+
 def _raise_delete_conflict(
     department: Department,
     employees_count: int,
@@ -159,11 +168,7 @@ async def delete_department(
     """Физически удаляет подразделение при отсутствии привязанных сотрудников и дочерних подразделений."""
     department = await get_department_or_404(db, department_id, for_update=True)
     employees_count, children_count = await get_department_counts(db, department.id)
-    scope_accounts_count = int(
-        (
-            await db.execute(select(func.count()).select_from(Account).where(Account.scope_department_id == department.id))
-        ).scalar_one()
-    )
+    scope_accounts_count = await _count_scope_accounts(db, department.id)
     if employees_count > 0 or children_count > 0 or scope_accounts_count > 0:
         _raise_delete_conflict(department, employees_count, children_count, scope_accounts_count)
 
@@ -173,11 +178,7 @@ async def delete_department(
     except IntegrityError as exc:
         await db.rollback()
         employees_count, children_count = await get_department_counts(db, department_id)
-        scope_accounts_count = int(
-            (
-                await db.execute(select(func.count()).select_from(Account).where(Account.scope_department_id == department_id))
-            ).scalar_one()
-        )
+        scope_accounts_count = await _count_scope_accounts(db, department_id)
         if employees_count > 0 or children_count > 0 or scope_accounts_count > 0:
             _raise_delete_conflict(department, employees_count, children_count, scope_accounts_count)
         raise exc
