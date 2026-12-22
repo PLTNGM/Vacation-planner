@@ -16,6 +16,7 @@ from src.models.collision_notification import (
 from src.models.control_group import ControlGroup
 from src.models.department import Department
 from src.models.employee import Employee
+from src.models.export_journal import DEFAULT_EXPORT_TEMPLATE, ExportJournal
 from src.models.group_role_assignment import GroupRoleAssignment
 from src.models.planning_campaign import (
     CampaignEventType,
@@ -42,8 +43,10 @@ __all__ = [
     "ControlGroup",
     "DaySource",
     "DayType",
+    "DEFAULT_EXPORT_TEMPLATE",
     "Department",
     "Employee",
+    "ExportJournal",
     "GroupRoleAssignment",
     "Holiday",
     "NotificationSeverity",
