@@ -18,8 +18,12 @@ from src.schemas.notifications import (
     CollisionNotificationDispatchResponse,
     CollisionNotificationListResponse,
     CollisionNotificationResponse,
+    NotificationFeedReadAllResponse,
     NotificationReadAllRequest,
     NotificationReadAllResponse,
+    UnifiedNotificationFeedResponse,
+    UnifiedNotificationItemResponse,
+    UnifiedNotificationType,
 )
 from src.services.employees import get_employee_or_404
 from src.services.notifications import (
@@ -33,6 +37,11 @@ from src.services.scope import (
     ensure_group_in_scope,
     resolve_access_scope,
     resolve_list_employee_filter,
+)
+from src.services.workflow_notifications import (
+    get_notifications_feed,
+    mark_all_feed_notifications_read,
+    mark_feed_notification_read,
 )
 
 router = APIRouter(prefix="/api/v1/notifications", tags=["notifications"])
@@ -69,6 +78,45 @@ async def list_notifications_endpoint(
     )
 
 
+@router.get("/feed", response_model=UnifiedNotificationFeedResponse)
+async def get_notifications_feed_endpoint(
+    current_account: Annotated[Account, Depends(get_current_account)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    is_read: Annotated[bool | None, Query()] = None,
+    notification_type: Annotated[UnifiedNotificationType | None, Query(alias="type")] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> UnifiedNotificationFeedResponse:
+    """Возвращает объединённую ленту уведомлений текущего JWT-получателя (collision + workflow)."""
+    return await get_notifications_feed(
+        db,
+        current_account,
+        is_read=is_read,
+        notification_type=notification_type,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.post("/feed/read-all", response_model=NotificationFeedReadAllResponse)
+async def mark_all_feed_notifications_read_endpoint(
+    current_account: Annotated[Account, Depends(get_current_account)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> NotificationFeedReadAllResponse:
+    """Отмечает прочитанными все непрочитанные уведомления текущего JWT-получателя в обеих таблицах."""
+    return await mark_all_feed_notifications_read(db, current_account)
+
+
+@router.post("/feed/{feed_id}/read", response_model=UnifiedNotificationItemResponse)
+async def mark_feed_notification_read_endpoint(
+    feed_id: Annotated[str, Path(min_length=3, max_length=40)],
+    current_account: Annotated[Account, Depends(get_current_account)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> UnifiedNotificationItemResponse:
+    """Идемпотентно отмечает запись ленты (col:<id> / wf:<id>) прочитанной строго для текущего JWT-получателя."""
+    return await mark_feed_notification_read(db, current_account, feed_id)
+
+
 @router.post("/collisions", response_model=CollisionNotificationDispatchResponse)
 async def dispatch_collision_notifications_endpoint(
     payload: CollisionNotificationDispatchRequest,
@@ -92,6 +140,7 @@ async def dispatch_collision_notifications_endpoint(
         db,
         effective_payload,
         allowed_recipient_employee_ids=scope.employee_ids if not scope.is_unrestricted else None,
+        actor_account_id=current_account.id,
     )
 
 

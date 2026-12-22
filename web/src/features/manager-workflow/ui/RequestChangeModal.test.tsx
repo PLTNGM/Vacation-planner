@@ -168,6 +168,41 @@ describe("RequestChangeModal", () => {
     expect(within(dialog).getByText(/\d+ \/ 800/)).toBeInTheDocument();
   });
 
+  it("отправляет сообщение по заявке без вызова dispatch коллизий при source='vacation'", async () => {
+    const onSent = vi.fn();
+    const onClose = vi.fn();
+    const vacationTarget: ChangeRequestTarget = {
+      ...target,
+      source: "vacation",
+      recipients: [target.recipients[0]],
+    };
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <RequestChangeModal open target={vacationTarget} onClose={onClose} onSent={onSent} />
+      </QueryClientProvider>,
+    );
+
+    const dialog = screen.getByRole("dialog", { name: "Запросить изменение" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Отправить" }));
+
+    await waitFor(() => expect(onSent).toHaveBeenCalledTimes(1));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    const notificationCall = fetchMock.mock.calls.find(
+      ([input]) =>
+        new URL(String(input), "http://localhost").pathname === "/api/v1/notifications/collisions",
+    );
+    expect(notificationCall).toBeUndefined();
+    const messageCall = fetchMock.mock.calls.find(
+      ([input]) =>
+        new URL(String(input), "http://localhost").pathname ===
+        "/api/v1/vacation-requests/101/messages",
+    );
+    expect(messageCall).toBeDefined();
+  });
+
   it("показывает ошибку API, если отправить сообщение не удалось", async () => {
     fetchMock.mockImplementation(() =>
       Promise.resolve(jsonResponse({ detail: "Нельзя отправлять за прошедший период" }, 409)),

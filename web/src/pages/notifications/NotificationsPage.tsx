@@ -6,13 +6,12 @@ import { useAuth } from "@/app/providers/useAuth";
 import {
   countUnreadNotifications,
   filterUnifiedNotifications,
-  mapCollisionNotification,
+  mapWorkflowNotification,
   NOTIFICATION_TYPE_LABELS,
   resolveNotificationLinkForRole,
-  useMarkAllNotificationsReadMutation,
-  useMarkNotificationReadMutation,
-  useNotificationsQuery,
-  WORKFLOW_NOTIFICATIONS_CONTRACT,
+  useMarkAllFeedNotificationsReadMutation,
+  useMarkFeedNotificationReadMutation,
+  useWorkflowNotificationsQuery,
   type NotificationFilter,
   type UnifiedNotification,
 } from "@/entities/notification";
@@ -33,21 +32,16 @@ function formatNotificationDate(value: string): string {
 }
 
 /**
- * #89 · Страница уведомлений (`/notifications`).
- * Единый список для всех ролей: реальные уведомления о коллизиях уже подключены,
- * workflow-события подключатся после появления backend-эндпоинта /notifications/feed.
+ * #107, #89 · Страница уведомлений (`/notifications`).
+ * Единая лента `/api/v1/notifications/feed` для всех ролей (включая технического администратора).
  */
 export function NotificationsPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const [filter, setFilter] = useState<NotificationFilter>("all");
 
-  const notificationsParams =
-    user?.employeeId != null
-      ? { recipient_employee_id: user.employeeId, limit: 50 }
-      : { limit: 50 };
-  const notificationsEnabled =
-    Boolean(user) && (user?.systemRole !== "employee" || user.employeeId !== null);
+  const notificationsParams = { limit: 50 };
+  const notificationsEnabled = Boolean(user);
 
   const {
     data: notificationsData,
@@ -55,14 +49,14 @@ export function NotificationsPage() {
     isError,
     error,
     refetch,
-  } = useNotificationsQuery(notificationsParams, { enabled: notificationsEnabled });
-  const markReadMutation = useMarkNotificationReadMutation();
-  const markAllReadMutation = useMarkAllNotificationsReadMutation();
+  } = useWorkflowNotificationsQuery(notificationsParams, { enabled: notificationsEnabled });
+  const markReadMutation = useMarkFeedNotificationReadMutation();
+  const markAllReadMutation = useMarkAllFeedNotificationsReadMutation();
 
   const notifications = useMemo<UnifiedNotification[]>(
     () =>
       (notificationsData?.items ?? []).map((item) => {
-        const mapped = mapCollisionNotification(item);
+        const mapped = mapWorkflowNotification(item);
         return {
           ...mapped,
           link: resolveNotificationLinkForRole(mapped, user?.systemRole),
@@ -70,23 +64,23 @@ export function NotificationsPage() {
       }),
     [notificationsData?.items, user?.systemRole],
   );
-  const unreadCount = countUnreadNotifications(notifications);
+  const totalCount = notificationsData?.total ?? notifications.length;
+  const unreadCount =
+    notificationsData?.unread_count ?? countUnreadNotifications(notifications);
   const filtered = useMemo(
     () => filterUnifiedNotifications(notifications, filter),
     [notifications, filter],
   );
 
   const openNotification = (notification: UnifiedNotification) => {
-    if (!notification.isRead && notification.collisionNotificationId != null) {
-      markReadMutation.mutate(notification.collisionNotificationId);
+    if (!notification.isRead) {
+      markReadMutation.mutate(notification.id);
     }
     navigate(notification.link);
   };
 
   const handleMarkAllRead = () => {
-    if (user?.employeeId != null) {
-      markAllReadMutation.mutate({ recipient_employee_id: user.employeeId });
-    }
+    markAllReadMutation.mutate();
   };
 
   const errorMessage = isApiError(error)
@@ -102,7 +96,7 @@ export function NotificationsPage() {
             События по вашим заявкам, группам и кампаниям
           </p>
         </div>
-        {user?.employeeId != null ? (
+        {user ? (
           <Button
             variant="secondary"
             onClick={handleMarkAllRead}
@@ -116,7 +110,7 @@ export function NotificationsPage() {
 
       <Card
         title="Лента уведомлений"
-        subtitle={`Всего: ${notifications.length} · непрочитанных: ${unreadCount}`}
+        subtitle={`Всего: ${totalCount} · непрочитанных: ${unreadCount}`}
         count={filtered.length}
         className="mt-4 min-h-0 flex-1"
         bodyClassName="flex flex-col gap-3 py-3"
@@ -226,21 +220,19 @@ export function NotificationsPage() {
                     </StatusChip>
                     <span>
                       {notification.source === "collision"
-                        ? "Реальное уведомление о коллизии"
-                        : "Workflow-уведомление"}
+                        ? "Уведомление о коллизии"
+                        : "Событийное уведомление"}
                     </span>
                     {notification.actor ? <span>· {notification.actor}</span> : null}
                   </div>
                 </button>
-                {!notification.isRead && notification.collisionNotificationId != null ? (
+                {!notification.isRead ? (
                   <Button
                     variant="secondary"
                    
                     aria-label={`Отметить прочитанным: ${notification.title}`}
                     className="h-8 shrink-0 text-[11px]"
-                    onClick={() =>
-                      markReadMutation.mutate(notification.collisionNotificationId as number)
-                    }
+                    onClick={() => markReadMutation.mutate(notification.id)}
                   >
                     Прочитано
                   </Button>
@@ -250,14 +242,6 @@ export function NotificationsPage() {
           </ul>
         )}
       </Card>
-
-      <div
-        role="note"
-        aria-label="Контракт workflow-уведомлений"
-        className="mt-3 shrink-0 rounded-[10px] border border-line-soft bg-surface-soft px-4 py-2.5 text-[11px] leading-[15px] text-muted"
-      >
-        {WORKFLOW_NOTIFICATIONS_CONTRACT}
-      </div>
     </div>
   );
 }

@@ -13,8 +13,8 @@ import { ToastProvider } from "@/app/providers/ToastProvider";
 import { YearProvider } from "@/app/providers/YearProvider";
 import { endpoints } from "@/shared/api/endpoints";
 import type {
-  CollisionNotificationListResponse,
-  CollisionNotificationResponse,
+  WorkflowNotificationListResponse,
+  WorkflowNotificationResponse,
 } from "@/shared/api/types";
 
 import { NotificationsPage } from "./NotificationsPage";
@@ -26,30 +26,20 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-function makeNotification(
-  overrides?: Partial<CollisionNotificationResponse>,
-): CollisionNotificationResponse {
+function makeFeedItem(
+  overrides?: Partial<WorkflowNotificationResponse>,
+): WorkflowNotificationResponse {
   return {
-    id: 101,
-    recipient_employee_id: 42,
-    recipient_full_name: "Петрова Анна Сергеевна",
-    sender_employee_id: 7,
-    sender_full_name: "Иванов Иван",
-    control_group_id: 3,
-    control_group_name: "Платформа",
-    role_id: 2,
-    role_name: "Разработчик",
-    role_color: "#2563EB",
-    collision_start_date: "2026-07-01",
-    collision_end_date: "2026-07-14",
-    severity: "confirmed",
-    status: "active",
-    message: "Пересечение отпусков в группе «Платформа» по роли «Разработчик»",
+    id: "col:101",
+    source: "collision",
+    entity_id: 101,
+    type: "collision",
+    title: "Платформа · Разработчик",
+    text: "Пересечение отпусков в группе «Платформа» по роли «Разработчик»",
+    link: "/admin/graphics?group_id=3",
     is_read: false,
-    read_at: null,
-    resolved_at: null,
     created_at: "2026-06-15T10:30:00Z",
-    updated_at: "2026-06-15T10:30:00Z",
+    actor: "Иванов Иван",
     ...overrides,
   };
 }
@@ -91,7 +81,9 @@ function renderPage(user: AuthUser = makeUser()) {
               <Routes>
                 <Route path="/notifications" element={<NotificationsPage />} />
                 <Route path="/my-schedule" element={<div>График отпусков сотрудника</div>} />
+                <Route path="/my-vacations" element={<div>Мои отпуска</div>} />
                 <Route path="/admin/graphics" element={<div>Графики отпусков</div>} />
+                <Route path="/admin/campaigns" element={<div>Кампании</div>} />
               </Routes>
             </ToastProvider>
           </YearProvider>
@@ -101,7 +93,7 @@ function renderPage(user: AuthUser = makeUser()) {
   );
 }
 
-describe("NotificationsPage (#89)", () => {
+describe("NotificationsPage (#107, #89)", () => {
   const fetchMock = vi.fn<typeof fetch>();
 
   beforeEach(() => {
@@ -113,35 +105,39 @@ describe("NotificationsPage (#89)", () => {
     fetchMock.mockReset();
   });
 
-  it("показывает реальные уведомления о коллизиях, фильтрует, отмечает прочитанными и ведёт по ссылке", async () => {
-    let items: CollisionNotificationResponse[] = [
-      makeNotification({ id: 101, is_read: false }),
-      makeNotification({
-        id: 102,
+  it("читает единую ленту /notifications/feed (col: и wf:), отмечает прочитанным и ведёт по ссылке роли", async () => {
+    let items: WorkflowNotificationResponse[] = [
+      makeFeedItem({ id: "col:101", entity_id: 101, is_read: false }),
+      makeFeedItem({
+        id: "wf:101",
+        source: "workflow",
+        entity_id: 101,
+        type: "request_approved",
+        title: "Заявка согласована",
+        text: "Ваша заявка на июль согласована",
+        link: "/my-vacations?request_id=5",
         is_read: false,
-        control_group_name: "Аналитика",
-        role_name: "Аналитик",
-        message: "Потенциальное пересечение в группе «Аналитика»",
+        actor: "Руководитель",
       }),
     ];
-    const readAllPayloads: unknown[] = [];
+    let readAllCalled = 0;
 
     fetchMock.mockImplementation((input, init) => {
       const url = String(input);
-      if (url.includes(endpoints.notifications.read(101)) && init?.method === "POST") {
-        items = items.map((item) => (item.id === 101 ? { ...item, is_read: true } : item));
+      if (url.includes(endpoints.notifications.feedRead("col:101")) && init?.method === "POST") {
+        items = items.map((item) => (item.id === "col:101" ? { ...item, is_read: true } : item));
         return Promise.resolve(jsonResponse(items[0]));
       }
-      if (url.includes(endpoints.notifications.readAll) && init?.method === "POST") {
-        readAllPayloads.push(JSON.parse(String(init.body)));
+      if (url.includes(endpoints.notifications.feedReadAll) && init?.method === "POST") {
+        readAllCalled += 1;
         items = items.map((item) => ({ ...item, is_read: true }));
         return Promise.resolve(
-          jsonResponse({ recipient_employee_id: 42, control_group_id: null, updated_count: 1 }),
+          jsonResponse({ updated_count: 1, collision_updated_count: 0, workflow_updated_count: 1 }),
         );
       }
-      if (url.includes(endpoints.notifications.list)) {
-        expect(url).toContain("recipient_employee_id=42");
-        const response: CollisionNotificationListResponse = {
+      if (url.includes(endpoints.notifications.feed)) {
+        expect(url).not.toContain("recipient_account_id=");
+        const response: WorkflowNotificationListResponse = {
           items,
           total: items.length,
           unread_count: items.filter((item) => !item.is_read).length,
@@ -164,25 +160,15 @@ describe("NotificationsPage (#89)", () => {
         ),
       ).toBeInTheDocument();
     });
-    expect(
-      within(list).getByText("Потенциальное пересечение в группе «Аналитика»"),
-    ).toBeInTheDocument();
+    expect(within(list).getByText("Ваша заявка на июль согласована")).toBeInTheDocument();
     expect(screen.getByText(/Всего: 2 · непрочитанных: 2/)).toBeInTheDocument();
-
-    const contractNote = screen.getByRole("note", { name: "Контракт workflow-уведомлений" });
-    expect(contractNote).toHaveTextContent("GET /api/v1/notifications/feed");
-    expect(contractNote).toHaveTextContent("recipient_account_id");
-    expect(contractNote).toHaveTextContent("request_approved");
-    expect(contractNote).toHaveTextContent("campaign_completed");
+    // Заглушка контракта удалена.
+    expect(
+      screen.queryByRole("note", { name: "Контракт workflow-уведомлений" }),
+    ).not.toBeInTheDocument();
 
     // Фильтр «Непрочитанные»
     await userEvent.click(screen.getByRole("tab", { name: "Непрочитанные" }));
-    expect(screen.getByText(/Всего: 2 · непрочитанных: 2/)).toBeInTheDocument();
-    expect(
-      within(list).getByText("Потенциальное пересечение в группе «Аналитика»"),
-    ).toBeInTheDocument();
-
-    // Отметить одно прочитанным
     await userEvent.click(
       within(list).getByRole("button", { name: "Отметить прочитанным: Платформа · Разработчик" }),
     );
@@ -194,11 +180,12 @@ describe("NotificationsPage (#89)", () => {
       ).not.toBeInTheDocument();
     });
     expect(screen.getByText(/Всего: 2 · непрочитанных: 1/)).toBeInTheDocument();
+    expect(within(list).getByText("Ваша заявка на июль согласована")).toBeInTheDocument();
 
-    // Отметить все прочитанными
+    // Отметить все прочитанными (обе таблицы)
     await userEvent.click(screen.getByRole("tab", { name: "Все" }));
     await userEvent.click(screen.getByRole("button", { name: "Отметить все прочитанными" }));
-    expect(readAllPayloads).toEqual([{ recipient_employee_id: 42 }]);
+    expect(readAllCalled).toBe(1);
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Отметить все прочитанными" })).toBeDisabled();
     });
@@ -208,13 +195,11 @@ describe("NotificationsPage (#89)", () => {
     expect(await screen.findByText("Непрочитанных уведомлений нет")).toBeInTheDocument();
     expect(screen.getByText("Все уведомления прочитаны.")).toBeInTheDocument();
 
-    // Клик по уведомлению ведёт по ссылке в Гант
+    // Клик по workflow-уведомлению ведёт на /my-vacations?request_id=5
     await userEvent.click(screen.getByRole("tab", { name: "Все" }));
-    await userEvent.click(
-      screen.getByRole("button", { name: /Потенциальное пересечение в группе «Аналитика»/ }),
-    );
+    await userEvent.click(screen.getByRole("button", { name: /Ваша заявка на июль согласована/ }));
     await waitFor(() => {
-      expect(screen.getByTestId("location")).toHaveTextContent("/my-schedule");
+      expect(screen.getByTestId("location")).toHaveTextContent("/my-vacations?request_id=5");
     });
   });
 
@@ -222,7 +207,7 @@ describe("NotificationsPage (#89)", () => {
     let shouldFail = true;
     fetchMock.mockImplementation((input) => {
       const url = String(input);
-      if (url.includes(endpoints.notifications.list)) {
+      if (url.includes(endpoints.notifications.feed)) {
         if (shouldFail) {
           return Promise.resolve(jsonResponse({ detail: "Сервис уведомлений недоступен" }, 500));
         }
@@ -233,7 +218,7 @@ describe("NotificationsPage (#89)", () => {
             unread_count: 0,
             limit: 50,
             offset: 0,
-          } satisfies CollisionNotificationListResponse),
+          } satisfies WorkflowNotificationListResponse),
         );
       }
       throw new Error(`Unexpected URL: ${url}`);
@@ -245,25 +230,41 @@ describe("NotificationsPage (#89)", () => {
     shouldFail = false;
     await userEvent.click(screen.getByRole("button", { name: "Повторить" }));
     expect(await screen.findByText("Новых уведомлений нет")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Когда появятся уведомления о коллизиях или событиях кампании, они отобразятся здесь.",
-      ),
-    ).toBeInTheDocument();
   });
 
-  it("скрывает массовую отметку для технического администратора без employeeId", async () => {
-    fetchMock.mockImplementation((input) => {
+  it("показывает ленту и массовую отметку для технического администратора без employeeId", async () => {
+    let items: WorkflowNotificationResponse[] = [
+      makeFeedItem({
+        id: "wf:201",
+        source: "workflow",
+        entity_id: 201,
+        type: "campaign_completed",
+        title: "Кампания завершена",
+        text: "Кампания за 2027 год завершена",
+        link: "/admin/campaigns",
+        is_read: false,
+      }),
+    ];
+    let readAllCalled = 0;
+
+    fetchMock.mockImplementation((input, init) => {
       const url = String(input);
-      if (url.includes(endpoints.notifications.list)) {
+      if (url.includes(endpoints.notifications.feedReadAll) && init?.method === "POST") {
+        readAllCalled += 1;
+        items = items.map((item) => ({ ...item, is_read: true }));
+        return Promise.resolve(
+          jsonResponse({ updated_count: 1, collision_updated_count: 0, workflow_updated_count: 1 }),
+        );
+      }
+      if (url.includes(endpoints.notifications.feed)) {
         return Promise.resolve(
           jsonResponse({
-            items: [makeNotification({ id: 201, recipient_employee_id: 99 })],
-            total: 1,
-            unread_count: 1,
+            items,
+            total: items.length,
+            unread_count: items.filter((item) => !item.is_read).length,
             limit: 50,
             offset: 0,
-          } satisfies CollisionNotificationListResponse),
+          } satisfies WorkflowNotificationListResponse),
         );
       }
       throw new Error(`Unexpected URL: ${url}`);
@@ -272,8 +273,12 @@ describe("NotificationsPage (#89)", () => {
     renderPage(makeUser({ employeeId: null, systemRole: "admin", name: "admin@company.ru" }));
 
     expect(await screen.findByRole("list", { name: "Список уведомлений" })).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Отметить все прочитанными" }),
-    ).not.toBeInTheDocument();
+    const readAllButton = screen.getByRole("button", { name: "Отметить все прочитанными" });
+    expect(readAllButton).toBeEnabled();
+    await userEvent.click(readAllButton);
+    expect(readAllCalled).toBe(1);
+    await waitFor(() => {
+      expect(readAllButton).toBeDisabled();
+    });
   });
 });

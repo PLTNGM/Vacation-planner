@@ -39,8 +39,10 @@ export const endpoints = {
     read: (id: number | string) => `/notifications/${id}/read`,
     readAll: "/notifications/read-all",
     dispatchCollisions: "/notifications/collisions",
-    /** Контракт единой ленты workflow-уведомлений (issue #89, ожидает backend-реализации). */
+    /** Единая лента уведомлений (#107, #89): collision_notifications + workflow_notifications. */
     feed: "/notifications/feed",
+    feedRead: (feedId: string) => `/notifications/feed/${encodeURIComponent(feedId)}/read`,
+    feedReadAll: "/notifications/feed/read-all",
   },
   roles: {
     list: "/roles",

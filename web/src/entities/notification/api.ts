@@ -6,11 +6,13 @@ import type {
   CollisionNotificationDispatchResponse,
   CollisionNotificationListResponse,
   CollisionNotificationResponse,
+  NotificationFeedReadAllResponse,
   NotificationListQueryParams,
   NotificationReadAllRequest,
   NotificationReadAllResponse,
   WorkflowNotificationFeedParams,
   WorkflowNotificationListResponse,
+  WorkflowNotificationResponse,
 } from "@/shared/api/types";
 
 /** Загружает пагинированный список уведомлений о коллизиях. */
@@ -48,10 +50,7 @@ export function dispatchCollisionNotifications(
   );
 }
 
-/**
- * Загружает единую ленту workflow-уведомлений (контракт issue #89).
- * Вызывать после появления backend-эндпоинта GET /api/v1/notifications/feed.
- */
+/** Загружает объединённую ленту уведомлений текущего JWT-пользователя (#107, #89). */
 export function fetchWorkflowNotifications(
   params: WorkflowNotificationFeedParams = {},
   signal?: AbortSignal,
@@ -60,4 +59,16 @@ export function fetchWorkflowNotifications(
     withQueryString(endpoints.notifications.feed, params),
     { signal },
   );
+}
+
+/** Отмечает запись единой ленты (col:<id> / wf:<id>) прочитанной. */
+export function markFeedNotificationRead(
+  feedId: string,
+): Promise<WorkflowNotificationResponse> {
+  return api.post<WorkflowNotificationResponse>(endpoints.notifications.feedRead(feedId));
+}
+
+/** Массово отмечает все непрочитанные уведомления текущего JWT-пользователя в обеих таблицах. */
+export function markAllFeedNotificationsRead(): Promise<NotificationFeedReadAllResponse> {
+  return api.post<NotificationFeedReadAllResponse>(endpoints.notifications.feedReadAll);
 }
