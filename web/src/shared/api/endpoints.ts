@@ -23,6 +23,9 @@ export const endpoints = {
   vacationRequests: {
     list: "/vacation-requests",
     detail: (id: number | string) => `/vacation-requests/${id}`,
+    approve: (id: number | string) => `/vacation-requests/${id}/approve`,
+    reject: (id: number | string) => `/vacation-requests/${id}/reject`,
+    cancel: (id: number | string) => `/vacation-requests/${id}/cancel`,
   },
   notifications: {
     list: "/notifications",

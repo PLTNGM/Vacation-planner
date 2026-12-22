@@ -1,6 +1,7 @@
 import { Navigate, type RouteObject } from "react-router-dom";
 
 import { AccessPage } from "@/pages/access/AccessPage";
+import { ApprovalsPage } from "@/pages/approvals";
 import { CalendarPage } from "@/pages/calendar/CalendarPage";
 import { CampaignCreatePage } from "@/pages/campaigns/CampaignCreatePage";
 import { CampaignPreviewPage } from "@/pages/campaigns/CampaignPreviewPage";
@@ -77,6 +78,14 @@ export const routes: RouteObject[] = [
         element: (
           <RequireRole role="admin">
             <CampaignPreviewPage />
+          </RequireRole>
+        ),
+      },
+      {
+        path: "approvals",
+        element: (
+          <RequireRole role="manager">
+            <ApprovalsPage />
           </RequireRole>
         ),
       },

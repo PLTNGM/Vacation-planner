@@ -74,6 +74,10 @@ describe("AdminSidebar", () => {
     renderSidebar("admin");
 
     expect(screen.getByRole("link", { name: "Обзор" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "На согласовании" })).toHaveAttribute(
+      "href",
+      "/admin/approvals",
+    );
     expect(screen.getByRole("link", { name: "Графики отпусков" })).toHaveAttribute(
       "href",
       "/admin/graphics",
@@ -87,13 +91,14 @@ describe("AdminSidebar", () => {
     expect(screen.getByRole("link", { name: "Пользователи и доступы" })).toBeInTheDocument();
     expect(screen.getByText(/Текущая кампания/i)).toBeInTheDocument();
 
-    // «Справочники» идут сразу после «Обзора»
+    // «На согласовании» и «Графики отпусков» идут сразу после «Обзора»
     const nav = screen.getByRole("navigation", { name: "Разделы" });
     const links = within(nav)
       .getAllByRole("link")
       .map((link) => link.textContent?.trim());
-    expect(links.slice(0, 4)).toEqual([
+    expect(links.slice(0, 5)).toEqual([
       "Обзор",
+      "На согласовании",
       "Графики отпусков",
       "Справочники",
       "Кампании",
@@ -104,6 +109,10 @@ describe("AdminSidebar", () => {
     renderSidebar("manager");
 
     expect(screen.getByRole("link", { name: "Обзор" })).toHaveAttribute("href", "/dashboard");
+    expect(screen.getByRole("link", { name: "На согласовании" })).toHaveAttribute(
+      "href",
+      "/admin/approvals",
+    );
     expect(screen.getByRole("link", { name: "Графики отпусков" })).toHaveAttribute(
       "href",
       "/admin/graphics",
@@ -126,6 +135,7 @@ describe("AdminSidebar", () => {
     expect(screen.getByRole("link", { name: "Производственный календарь" })).toBeInTheDocument();
 
     expect(screen.queryByRole("link", { name: "Кампании" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "На согласовании" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Графики отпусков" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Сотрудники" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Справочники" })).not.toBeInTheDocument();

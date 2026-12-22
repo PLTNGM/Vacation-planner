@@ -1,0 +1,503 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { ToastProvider } from "@/app/providers/ToastProvider";
+import { YearProvider } from "@/app/providers/YearProvider";
+import {
+  getMockWorkflowSnapshot,
+  resetMockWorkflowStore,
+} from "@/features/manager-workflow";
+
+import { ApprovalsPage } from "./ApprovalsPage";
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function makeEmployee(id: number, fullName: string, department: string, position: string) {
+  const [lastName = "", firstName = "", middleName = ""] = fullName.split(" ");
+  return {
+    id,
+    last_name: lastName,
+    first_name: firstName,
+    middle_name: middleName || null,
+    full_name: fullName,
+    email: `employee${id}@company.ru`,
+    tab_number: `T-${id}`,
+    department,
+    position,
+    annual_vacation_days: 28,
+    is_active: true,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  };
+}
+
+function makeCompliance(employeeId: number, fullName: string) {
+  return {
+    employee_id: employeeId,
+    full_name: fullName,
+    is_active: true,
+    year: 2026,
+    annual_vacation_days: 28,
+    planned_vacation_days_in_year: 14,
+    has_violations: false,
+    checks: [
+      {
+        code: "min_continuous_days",
+        status: "ok",
+        message: "Минимальная непрерывная часть соблюдена",
+      },
+    ],
+  };
+}
+
+const employees = [
+  makeEmployee(1, "Кузнецова Анна Ивановна", "ИТ", "Аналитик"),
+  makeEmployee(2, "Соколов Дмитрий", "ИТ", "Программист"),
+  makeEmployee(3, "Морозова Елена", "Финансы", "Техпис"),
+];
+
+const groups = [
+  {
+    id: 10,
+    name: "Платёжный контур",
+    description: null,
+    is_active: true,
+    active_members_count: 2,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  },
+  {
+    id: 11,
+    name: "Финансовый учёт",
+    description: null,
+    is_active: true,
+    active_members_count: 1,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  },
+];
+
+function makeRequest(
+  id: number,
+  employeeId: number,
+  employeeName: string,
+  startDate: string,
+  endDate: string,
+  status: "pending" | "approved",
+) {
+  return {
+    id,
+    employee_id: employeeId,
+    employee_full_name: employeeName,
+    start_date: startDate,
+    end_date: endDate,
+    status,
+    calendar_days: 14,
+    vacation_days: 14,
+    excluded_holidays: 0,
+    unverified_years: [],
+    comment: null,
+    reviewer_id: null,
+    reviewer_full_name: null,
+    reviewed_at: null,
+    decision_comment: null,
+    created_at: "2026-02-01T00:00:00Z",
+    updated_at: "2026-02-01T00:00:00Z",
+  };
+}
+
+const requests = [
+  makeRequest(101, 1, "Кузнецова Анна Ивановна", "2026-06-01", "2026-06-14", "pending"),
+  makeRequest(102, 2, "Соколов Дмитрий", "2026-07-06", "2026-07-19", "pending"),
+  makeRequest(103, 3, "Морозова Елена", "2026-08-03", "2026-08-16", "approved"),
+];
+
+const ganttGroup10 = {
+  control_group_id: 10,
+  control_group_name: "Платёжный контур",
+  is_active: true,
+  year: 2026,
+  statuses: ["approved", "pending"],
+  members: [
+    {
+      employee_id: 1,
+      full_name: "Кузнецова Анна Ивановна",
+      is_active: true,
+      primary_color: "#2D6BFF",
+      roles: [{ id: 1, name: "Аналитик", color: "#2D6BFF" }],
+      vacations: [
+        {
+          request_id: 101,
+          start_date: "2026-06-01",
+          end_date: "2026-06-14",
+          display_start_date: "2026-06-01",
+          display_end_date: "2026-06-14",
+          status: "pending",
+          calendar_days: 14,
+          vacation_days: 14,
+          excluded_holidays: 0,
+          working_days: 10,
+          unverified_years: [],
+        },
+      ],
+      compliance: makeCompliance(1, "Кузнецова Анна Ивановна"),
+    },
+    {
+      employee_id: 2,
+      full_name: "Соколов Дмитрий",
+      is_active: true,
+      primary_color: "#C9A227",
+      roles: [{ id: 2, name: "Программист", color: "#C9A227" }],
+      vacations: [
+        {
+          request_id: 102,
+          start_date: "2026-07-06",
+          end_date: "2026-07-19",
+          display_start_date: "2026-07-06",
+          display_end_date: "2026-07-19",
+          status: "pending",
+          calendar_days: 14,
+          vacation_days: 14,
+          excluded_holidays: 0,
+          working_days: 10,
+          unverified_years: [],
+        },
+      ],
+      compliance: makeCompliance(2, "Соколов Дмитрий"),
+    },
+  ],
+  collisions: [
+    {
+      role_id: 1,
+      role_name: "Аналитик",
+      kind: "collision",
+      severity: "confirmed",
+      start_date: "2026-06-01",
+      end_date: "2026-06-05",
+      working_days_count: 5,
+      participants: [
+        {
+          employee_id: 1,
+          full_name: "Кузнецова Анна Ивановна",
+          request_id: 101,
+          request_status: "pending",
+        },
+      ],
+    },
+  ],
+};
+
+const ganttGroup11 = {
+  control_group_id: 11,
+  control_group_name: "Финансовый учёт",
+  is_active: true,
+  year: 2026,
+  statuses: ["approved"],
+  members: [
+    {
+      employee_id: 3,
+      full_name: "Морозова Елена",
+      is_active: true,
+      primary_color: "#8A8478",
+      roles: [{ id: 3, name: "Техпис", color: "#8A8478" }],
+      vacations: [
+        {
+          request_id: 103,
+          start_date: "2026-08-03",
+          end_date: "2026-08-16",
+          display_start_date: "2026-08-03",
+          display_end_date: "2026-08-16",
+          status: "approved",
+          calendar_days: 14,
+          vacation_days: 14,
+          excluded_holidays: 0,
+          working_days: 10,
+          unverified_years: [],
+        },
+      ],
+      compliance: makeCompliance(3, "Морозова Елена"),
+    },
+  ],
+  collisions: [],
+};
+
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="pathname">{location.pathname}</div>;
+}
+
+function renderPage() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+
+  return render(
+    <MemoryRouter initialEntries={["/admin/approvals"]}>
+      <QueryClientProvider client={client}>
+        <YearProvider defaultYear={2026} enabled={false}>
+          <ToastProvider>
+            <LocationProbe />
+            <Routes>
+              <Route path="/admin/approvals" element={<ApprovalsPage />} />
+              <Route path="/admin/graphics" element={<div>Графики отпусков</div>} />
+            </Routes>
+          </ToastProvider>
+        </YearProvider>
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+}
+
+type ApproveHandler = (requestId: number, body: Record<string, unknown>) => Response | null;
+
+function mockApi(options?: { onApprove?: ApproveHandler }) {
+  const fetchMock = vi.fn<typeof fetch>((input, init) => {
+    const url = new URL(String(input), "http://localhost");
+    const method = init?.method ?? "GET";
+
+    if (url.pathname === "/api/v1/employees" && method === "GET") {
+      return Promise.resolve(
+        jsonResponse({ items: employees, total: employees.length, limit: 200, offset: 0 }),
+      );
+    }
+    if (url.pathname === "/api/v1/control-groups" && method === "GET") {
+      return Promise.resolve(
+        jsonResponse({ items: groups, total: groups.length, limit: 200, offset: 0 }),
+      );
+    }
+    if (url.pathname === "/api/v1/vacation-requests" && method === "GET") {
+      return Promise.resolve(
+        jsonResponse({
+          items: requests,
+          total: requests.length,
+          limit: 200,
+          offset: 0,
+        }),
+      );
+    }
+    if (url.pathname === "/api/v1/control-groups/10/gantt" && method === "GET") {
+      return Promise.resolve(jsonResponse(ganttGroup10));
+    }
+    if (url.pathname === "/api/v1/control-groups/11/gantt" && method === "GET") {
+      return Promise.resolve(jsonResponse(ganttGroup11));
+    }
+
+    const approveMatch = /^\/api\/v1\/vacation-requests\/(\d+)\/approve$/.exec(url.pathname);
+    if (approveMatch && method === "POST") {
+      const requestId = Number(approveMatch[1]);
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      const custom = options?.onApprove?.(requestId, body);
+      if (custom) return Promise.resolve(custom);
+      const source = requests.find((item) => item.id === requestId);
+      return Promise.resolve(jsonResponse({ ...source, status: "approved" }));
+    }
+
+    throw new Error(`Unexpected request: ${method} ${url.pathname}${url.search}`);
+  });
+
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+describe("ApprovalsPage (R4)", () => {
+  beforeEach(() => {
+    resetMockWorkflowStore();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("показывает заявки, фильтрует по группе, сотруднику и статусу, открывает карточку и Гант", async () => {
+    mockApi();
+    renderPage();
+
+    expect(screen.getByRole("heading", { name: "На согласовании" })).toBeInTheDocument();
+    const list = await screen.findByRole("list", { name: "Список заявок на согласование" });
+    await waitFor(() => {
+      expect(within(list).getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
+      expect(within(list).getByText("Соколов Дмитрий")).toBeInTheDocument();
+      expect(within(list).queryByText("Морозова Елена")).not.toBeInTheDocument();
+    });
+
+    // Фильтр по статусу: показать все статусы
+    await userEvent.selectOptions(screen.getByLabelText("Статус"), "all");
+    await waitFor(() => {
+      expect(within(list).getByText("Морозова Елена")).toBeInTheDocument();
+    });
+
+    // Фильтр по контрольной группе
+    await userEvent.selectOptions(screen.getByLabelText("Контрольная группа"), "11");
+    await waitFor(() => {
+      expect(within(list).getByText("Морозова Елена")).toBeInTheDocument();
+      expect(within(list).queryByText("Кузнецова Анна Ивановна")).not.toBeInTheDocument();
+    });
+
+    await userEvent.selectOptions(screen.getByLabelText("Контрольная группа"), "all");
+    await userEvent.selectOptions(screen.getByLabelText("Статус"), "pending");
+    await userEvent.type(screen.getByLabelText("Поиск сотрудника"), "Соколов");
+    await waitFor(() => {
+      expect(within(list).getByText("Соколов Дмитрий")).toBeInTheDocument();
+      expect(within(list).queryByText("Кузнецова Анна Ивановна")).not.toBeInTheDocument();
+    });
+    await userEvent.clear(screen.getByLabelText("Поиск сотрудника"));
+    await waitFor(() => {
+      expect(within(list).getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
+    });
+
+    // Карточка заявки по умолчанию — первая в списке с коллизией и проверками
+    expect(screen.getByRole("heading", { name: "Карточка заявки" })).toBeInTheDocument();
+    expect(screen.getAllByText("Подтверждённая коллизия").length).toBeGreaterThan(0);
+    expect(screen.getByText("Коллизия взаимозаменяемости · Подтверждена")).toBeInTheDocument();
+    expect(screen.getByText("Минимальная непрерывная часть соблюдена")).toBeInTheDocument();
+
+    // Открытие второй заявки без коллизий
+    await userEvent.click(within(list).getByRole("button", { name: /Соколов Дмитрий/ }));
+    await waitFor(() => {
+      expect(screen.getByText("Коллизий по заявке не найдено")).toBeInTheDocument();
+    });
+
+    // Выбор чекбоксом и кнопка массового согласования
+    const selectSecond = screen.getByRole("checkbox", {
+      name: "Выбрать заявку: Соколов Дмитрий, 6 июля 2026 — 19 июля 2026",
+    });
+    expect(selectSecond).not.toBeDisabled();
+    await userEvent.click(selectSecond);
+    expect(screen.getByRole("button", { name: "Согласовать (1)" })).toBeEnabled();
+
+    // Переход в Гант
+    await userEvent.click(screen.getByRole("button", { name: "Открыть в Ганте" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("pathname")).toHaveTextContent("/admin/graphics");
+    });
+  });
+
+  it("массово согласует заявки через существующий API и фиксирует историю", async () => {
+    const fetchMock = mockApi();
+    renderPage();
+
+    const list = await screen.findByRole("list", { name: "Список заявок на согласование" });
+    await waitFor(() => {
+      expect(within(list).getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
+    });
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Выделить всё" }));
+    expect(screen.getByRole("button", { name: "Согласовать (2)" })).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "Согласовать (2)" }));
+
+    const confirmDialog = await screen.findByRole("dialog", {
+      name: "Подтвердить согласование",
+    });
+    expect(within(confirmDialog).getByText(/демо-заглушка/)).toBeInTheDocument();
+    await userEvent.click(
+      within(confirmDialog).getByRole("button", { name: "Согласовать (2)" }),
+    );
+
+    const resultDialog = await screen.findByRole("dialog", { name: "Заявки согласованы" });
+    expect(within(resultDialog).getByText("Согласовано: 2 · не удалось: 0")).toBeInTheDocument();
+    expect(within(resultDialog).getByText(/демо-заглушка/)).toBeInTheDocument();
+
+    const approveCalls = fetchMock.mock.calls.filter(([input, init]) => {
+      const pathname = new URL(String(input), "http://localhost").pathname;
+      return /\/approve$/.test(pathname) && init?.method === "POST";
+    });
+    expect(
+      approveCalls.map(([input]) => new URL(String(input), "http://localhost").pathname),
+    ).toEqual([
+      "/api/v1/vacation-requests/101/approve",
+      "/api/v1/vacation-requests/102/approve",
+    ]);
+    const events = getMockWorkflowSnapshot().auditEvents;
+    expect(events.filter((event) => event.type === "approved")).toHaveLength(2);
+  });
+
+  it("обрабатывает 409 по коллизии через force=true и показывает остальные ошибки", async () => {
+    const forceCalls: Record<string, unknown>[] = [];
+    const fetchMock = mockApi({
+      onApprove: (requestId, body) => {
+        if (requestId === 102) {
+          return jsonResponse(
+            { detail: "Недостаточно доступных дней отпуска для утверждения заявки" },
+            409,
+          );
+        }
+        if (requestId === 101 && !body.force) {
+          return jsonResponse(
+            {
+              detail: {
+                message:
+                  "Утверждение заявки id=101 создаёт подтверждённую коллизию (передайте force=true)",
+                collisions: [{ role_id: 1, kind: "collision", severity: "confirmed" }],
+              },
+            },
+            409,
+          );
+        }
+        forceCalls.push(body);
+        return jsonResponse({ ...requests[0], status: "approved" });
+      },
+    });
+    renderPage();
+
+    const list = await screen.findByRole("list", { name: "Список заявок на согласование" });
+    await waitFor(() => {
+      expect(within(list).getByText("Соколов Дмитрий")).toBeInTheDocument();
+    });
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Выделить всё" }));
+    await userEvent.click(screen.getByRole("button", { name: "Согласовать (2)" }));
+    const confirmDialog = await screen.findByRole("dialog", {
+      name: "Подтвердить согласование",
+    });
+    await userEvent.click(
+      within(confirmDialog).getByRole("button", { name: "Согласовать (2)" }),
+    );
+
+    const resultDialog = await screen.findByRole("dialog", {
+      name: "Согласование завершено с замечаниями",
+    });
+    expect(
+      within(resultDialog).getByText("Согласовано: 0 · не удалось: 2"),
+    ).toBeInTheDocument();
+    expect(
+      within(resultDialog).getByRole("region", {
+        name: "Коллизии, требующие подтверждения",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(resultDialog).getByText(/Недостаточно доступных дней отпуска/),
+    ).toBeInTheDocument();
+
+    await userEvent.click(
+      within(resultDialog).getByRole("button", { name: "Согласовать с коллизией (1)" }),
+    );
+
+    await waitFor(() => {
+      const updatedDialog = screen.getByRole("dialog", {
+        name: "Согласование завершено с замечаниями",
+      });
+      expect(within(updatedDialog).getByText("Согласовано: 1 · не удалось: 1")).toBeInTheDocument();
+    });
+    expect(forceCalls).toHaveLength(1);
+    expect(forceCalls[0]).toMatchObject({ force: true });
+    expect(String(forceCalls[0]?.comment)).toContain("подтверждённой коллизией");
+
+    const events = getMockWorkflowSnapshot().auditEvents;
+    expect(events.some((event) => event.type === "approved_with_reason")).toBe(true);
+
+    const postCalls = fetchMock.mock.calls.filter(
+      ([input, init]) =>
+        /\/approve$/.test(new URL(String(input), "http://localhost").pathname) &&
+        init?.method === "POST",
+    );
+    expect(postCalls).toHaveLength(3);
+  });
+});

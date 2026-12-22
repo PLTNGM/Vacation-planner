@@ -205,6 +205,34 @@ export function recordReturnForRevision(input: RecordReturnForRevisionInput): vo
   emit({ ...state, statusOverrides, messagesByRequest, auditEvents });
 }
 
+export function recordApprovalDecision(input: {
+  requestId: number;
+  groupId: number | null;
+  employeeName: string;
+  periodLabel: string;
+  authorName?: string;
+  note?: string | null;
+  withReason?: boolean;
+}): void {
+  const createdAt = new Date().toISOString();
+  const authorName = input.authorName ?? "Руководитель";
+  const auditEvents = [...state.auditEvents];
+  const note = input.note?.trim() || null;
+  auditEvents.push({
+    id: nextId("audit"),
+    requestId: input.requestId,
+    groupId: input.groupId,
+    type: input.withReason ? "approved_with_reason" : "approved",
+    title: input.withReason ? "Согласовано с обоснованием" : "Заявка согласована",
+    description: `Сотрудник: ${input.employeeName}. Период: ${input.periodLabel}.${
+      note ? ` Обоснование: ${note}` : ""
+    }`,
+    authorName,
+    createdAt,
+  });
+  emit({ ...state, auditEvents });
+}
+
 export function recordEmployeeReply(input: {
   requestId: number;
   groupId: number | null;

@@ -1,13 +1,21 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type { AllPagesResult } from "@/shared/api/pagination";
 import type {
+  VacationRequestApproveRequest,
+  VacationRequestDecisionRequest,
   VacationRequestListParams,
   VacationRequestListResponse,
   VacationRequestResponse,
 } from "@/shared/api/types";
 
-import { getVacationRequest, listAllVacationRequests, listVacationRequests } from "./api";
+import {
+  approveVacationRequest,
+  getVacationRequest,
+  listAllVacationRequests,
+  listVacationRequests,
+  rejectVacationRequest,
+} from "./api";
 
 /** Ключи TanStack Query для заявок на отпуск. */
 export const vacationRequestKeys = {
@@ -55,5 +63,49 @@ export function useVacationRequestQuery(
     queryKey: vacationRequestKeys.detail(isValidId ? requestId : 0),
     queryFn: ({ signal }) => getVacationRequest(requestId as number, signal),
     enabled: isValidId && (options?.enabled ?? true),
+  });
+}
+
+export type ApproveVacationRequestVariables = {
+  requestId: number;
+  payload?: VacationRequestApproveRequest;
+};
+
+export type RejectVacationRequestVariables = {
+  requestId: number;
+  payload?: VacationRequestDecisionRequest;
+};
+
+function invalidateRequestDecisionCaches(queryClient: ReturnType<typeof useQueryClient>): Promise<void> {
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: vacationRequestKeys.all }),
+    queryClient.invalidateQueries({ queryKey: ["gantt"] }),
+    queryClient.invalidateQueries({ queryKey: ["notifications"] }),
+  ]).then(() => undefined);
+}
+
+/** Мутация согласования заявки на отпуск (R4). */
+export function useApproveVacationRequestMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ requestId, payload = {} }: ApproveVacationRequestVariables) =>
+      approveVacationRequest(requestId, payload),
+    onSuccess: async () => {
+      await invalidateRequestDecisionCaches(queryClient);
+    },
+  });
+}
+
+/** Мутация отклонения/возврата заявки на отпуск (R5). */
+export function useRejectVacationRequestMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ requestId, payload = {} }: RejectVacationRequestVariables) =>
+      rejectVacationRequest(requestId, payload),
+    onSuccess: async () => {
+      await invalidateRequestDecisionCaches(queryClient);
+    },
   });
 }

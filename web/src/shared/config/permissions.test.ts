@@ -35,6 +35,7 @@ describe("RBAC permissions & navigation matrix", () => {
       .map((item) => item.to);
     expect(managerPaths).toEqual([
       "/dashboard",
+      "/admin/approvals",
       "/admin/graphics",
       "/admin/dictionaries",
       "/admin/employees",
@@ -48,6 +49,7 @@ describe("RBAC permissions & navigation matrix", () => {
       .map((item) => item.to);
     expect(adminPaths).toEqual([
       "/dashboard",
+      "/admin/approvals",
       "/admin/graphics",
       "/admin/dictionaries",
       "/admin/campaigns",

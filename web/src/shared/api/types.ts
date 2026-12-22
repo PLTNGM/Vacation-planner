@@ -586,6 +586,16 @@ export type VacationRequestListParams = {
   offset?: number;
 };
 
+export type VacationRequestDecisionRequest = {
+  comment?: string | null;
+  reviewer_id?: number | null;
+};
+
+export type VacationRequestApproveRequest = VacationRequestDecisionRequest & {
+  /** Принудительное согласование при подтверждённой коллизии (обработка 409). */
+  force?: boolean;
+};
+
 export type ComplianceRuleCode =
   | "tk_125_min_14_days"
   | "annual_quota_distribution"

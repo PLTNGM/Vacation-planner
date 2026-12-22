@@ -297,6 +297,22 @@ describe("RBAC-маршрутизация и домашние редиректы
     });
   });
 
+  it("открывает «На согласовании» для manager и admin, но запрещает employee", async () => {
+    for (const role of ["manager", "admin"] as const) {
+      const view = renderRoutes("/admin/approvals", makeUser(role));
+      await waitFor(() => {
+        expect(screen.getByTestId("pathname")).toHaveTextContent("/admin/approvals");
+        expect(screen.getByRole("heading", { name: "На согласовании" })).toBeInTheDocument();
+      });
+      view.unmount();
+    }
+
+    renderRoutes("/admin/approvals", makeUser("employee"));
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Нет доступа" })).toBeInTheDocument();
+    });
+  });
+
   it("разрешает employee доступ к /admin/groups и /admin/calendar, но запрещает /admin/employees", async () => {
     const calendarView = renderRoutes("/admin/calendar", makeUser("employee"));
     await waitFor(() => {
