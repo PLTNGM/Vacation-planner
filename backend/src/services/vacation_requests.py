@@ -2,18 +2,21 @@ from collections.abc import Sequence
 from datetime import UTC, date, datetime
 
 from fastapi import HTTPException, status
-from sqlalchemy import ColumnElement, Select, String, cast, exists, func, select, update
+from sqlalchemy import ColumnElement, Select, String, cast, exists, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
+from src.models.account import Account, SystemRole
 from src.models.control_group import ControlGroup
 from src.models.employee import Employee
 from src.models.planning_campaign import CampaignStatus, PlanningCampaign
+from src.models.request_message import RequestMessage, RequestMessageAuthorRole, RequestMessageKind
 from src.models.vacation_balance import BalanceEntryType
 from src.models.vacation_request import VacationRequest, VacationRequestPeriod, VacationRequestStatus
 from src.routers._helpers import ensure_patch_fields_not_null
 from src.schemas.errors import validation_error_item
 from src.schemas.vacation_request import (
+    REVISION_REASON_LABELS,
     CollisionPreviewRequest,
     CollisionPreviewResponse,
     VacationRequestApproveDecision,
@@ -24,8 +27,10 @@ from src.schemas.vacation_request import (
     VacationRequestPeriodInput,
     VacationRequestPeriodResponse,
     VacationRequestResponse,
+    VacationRequestReturn,
     VacationRequestSubmit,
     VacationRequestUpdate,
+    VacationRequestWithdraw,
 )
 from src.schemas.vacations import VacationPeriodResult
 from src.services.collisions import (
@@ -56,6 +61,20 @@ ACTIVE_REQUEST_STATUSES = (
 )
 EDITABLE_REQUEST_STATUSES = (
     VacationRequestStatus.DRAFT,
+    VacationRequestStatus.REVISION,
+)
+WITHDRAWABLE_REQUEST_STATUSES = (
+    VacationRequestStatus.DRAFT,
+    VacationRequestStatus.PENDING,
+    VacationRequestStatus.REVISION,
+)
+CANCELLABLE_NON_APPROVED_STATUSES = (
+    VacationRequestStatus.DRAFT,
+    VacationRequestStatus.PENDING,
+    VacationRequestStatus.REVISION,
+)
+REJECTABLE_REQUEST_STATUSES = (
+    VacationRequestStatus.PENDING,
     VacationRequestStatus.REVISION,
 )
 AUTO_CANCEL_REQUEST_STATUSES = (
@@ -317,6 +336,7 @@ async def list_vacation_requests(
     employee_id: int | None,
     allowed_employee_ids: frozenset[int] | None = None,
     exclude_drafts: bool = False,
+    visible_draft_owner_employee_id: int | None = None,
     planning_year: int | None = None,
     status_filter: VacationRequestStatus | None,
     date_from: date | None,
@@ -336,7 +356,11 @@ async def list_vacation_requests(
     if scope_cond is not None:
         conditions.append(scope_cond)
     if exclude_drafts:
-        conditions.append(cast(VacationRequest.status, String) != "draft")
+        not_draft = cast(VacationRequest.status, String) != "draft"
+        if visible_draft_owner_employee_id is not None:
+            conditions.append(or_(not_draft, VacationRequest.employee_id == visible_draft_owner_employee_id))
+        else:
+            conditions.append(not_draft)
     if employee_id is not None:
         conditions.append(VacationRequest.employee_id == employee_id)
     if planning_year is not None:
@@ -520,8 +544,8 @@ async def delete_vacation_request(
 ) -> None:
     """Физически удаляет черновик заявки (доступно только владельцу и admin)."""
     employee_id, _ = await _get_request_meta_or_404(db, request_id)
-    is_owner = scope.is_employee and scope.own_employee_id == employee_id
-    if not (is_owner or scope.role.value == "admin"):
+    is_owner = scope.own_employee_id is not None and scope.own_employee_id == employee_id
+    if not (is_owner or scope.role == SystemRole.ADMIN):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Удалять черновик заявки может только её владелец или администратор",
@@ -724,28 +748,6 @@ async def _lock_employee_and_load_request(
     return employee, request
 
 
-async def _prepare_pending_decision(
-    db: AsyncSession,
-    request_id: int,
-    payload: VacationRequestDecision,
-    *,
-    target_status: VacationRequestStatus,
-    scope: AccessScope | None = None,
-) -> tuple[Employee, VacationRequest, Employee | None]:
-    """Валидирует область ответственности, ревьюера, блокирует сотрудника, перечитывает заявку и проверяет статус pending."""
-    employee_id, _ = await _get_scoped_request_employee_id_or_404(db, request_id, scope=scope)
-    reviewer = await _validate_reviewer(db, reviewer_id=payload.reviewer_id, employee_id=employee_id)
-    employee, request = await _lock_employee_and_load_request(db, request_id=request_id, employee_id=employee_id)
-
-    if request.status != VacationRequestStatus.PENDING:
-        action_verb = _DECISION_ACTION_VERB[target_status]
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"{action_verb} можно только заявку в статусе 'pending' (текущий статус: '{request.status.value}')",
-        )
-    return employee, request, reviewer
-
-
 async def _apply_decision(
     db: AsyncSession,
     *,
@@ -899,14 +901,22 @@ async def reject_vacation_request(
     *,
     scope: AccessScope | None = None,
 ) -> VacationRequestResponse:
-    """Отклоняет pending-заявку на отпуск с освобождением резерва без записи в журнал."""
-    employee, request, reviewer = await _prepare_pending_decision(
-        db,
-        request_id,
-        payload,
-        target_status=VacationRequestStatus.REJECTED,
-        scope=scope,
-    )
+    """Отклоняет pending- или revision-заявку на отпуск с освобождением резерва без записи в журнал."""
+    employee_id, _ = await _get_scoped_request_employee_id_or_404(db, request_id, scope=scope)
+    reviewer = await _validate_reviewer(db, reviewer_id=payload.reviewer_id, employee_id=employee_id)
+    employee, request = await _lock_employee_and_load_request(db, request_id=request_id, employee_id=employee_id)
+
+    if request.status not in REJECTABLE_REQUEST_STATUSES:
+        action_verb = _DECISION_ACTION_VERB[VacationRequestStatus.REJECTED]
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"{action_verb} можно только заявку в статусе 'pending' или 'revision' (текущий статус: '{request.status.value}')"
+            ),
+        )
+    for period in request.periods:
+        period.needs_revision = False
+        period.revision_note = None
     return await _apply_decision(
         db,
         request=request,
@@ -917,6 +927,113 @@ async def reject_vacation_request(
     )
 
 
+async def return_vacation_request(
+    db: AsyncSession,
+    request_id: int,
+    payload: VacationRequestReturn,
+    *,
+    author: Account,
+    scope: AccessScope,
+) -> VacationRequestResponse:
+    """Возвращает pending-заявку на доработку (pending -> revision) с сохранением резерва и 1 сообщением."""
+    employee_id, _ = await _get_scoped_request_employee_id_or_404(db, request_id, scope=scope)
+    reviewer = await _validate_reviewer(db, reviewer_id=payload.reviewer_id, employee_id=employee_id)
+    employee, request = await _lock_employee_and_load_request(db, request_id=request_id, employee_id=employee_id)
+
+    if request.status != VacationRequestStatus.PENDING:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(f"Вернуть на доработку можно только заявку в статусе 'pending' (текущий статус: '{request.status.value}')"),
+        )
+
+    period_by_id = {period.id: period for period in request.periods}
+    for idx, period_id in enumerate(payload.period_ids):
+        if period_id not in period_by_id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=[
+                    validation_error_item(
+                        ("body", "period_ids", idx),
+                        f"Период с id={period_id} не принадлежит заявке id={request.id}",
+                    )
+                ],
+            )
+
+    selected_id_set = set(payload.period_ids)
+    note_text = payload.comment if payload.comment is not None else REVISION_REASON_LABELS[payload.reason]
+    for period in request.periods:
+        if period.id in selected_id_set:
+            period.needs_revision = True
+            period.revision_note = note_text
+        else:
+            period.needs_revision = False
+            period.revision_note = None
+
+    request.status = VacationRequestStatus.REVISION
+    request.reviewer_id = payload.reviewer_id
+    request.reviewed_at = datetime.now(UTC)
+    request.decision_comment = note_text
+
+    # При возврате одного периода связываем сообщение с ним; при нескольких — period_id = NULL (без дублей в ленте).
+    message = RequestMessage(
+        request_id=request.id,
+        period_id=payload.period_ids[0] if len(payload.period_ids) == 1 else None,
+        author_account_id=author.id,
+        author_role=RequestMessageAuthorRole(author.system_role.value),
+        kind=RequestMessageKind.REVISION,
+        reason=payload.reason,
+        text=note_text,
+    )
+    db.add(message)
+    await db.flush()
+    await reconcile_collision_notifications(db, employee_id=employee.id)
+    await db.commit()
+    reloaded = await _reload_request_with_periods(db, request.id)
+    return build_vacation_request_response(reloaded, employee, reviewer)
+
+
+async def withdraw_vacation_request(
+    db: AsyncSession,
+    request_id: int,
+    payload: VacationRequestWithdraw,
+    *,
+    scope: AccessScope,
+) -> VacationRequestResponse:
+    """Отзывает заявку её владельцем (draft | pending | revision -> withdrawn) с освобождением резерва."""
+    employee_id, _ = await _get_request_meta_or_404(db, request_id)
+    if scope.own_employee_id is None or scope.own_employee_id != employee_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Отозвать заявку может только её владелец",
+        )
+
+    employee, request = await _lock_employee_and_load_request(db, request_id=request_id, employee_id=employee_id)
+    if request.status not in WITHDRAWABLE_REQUEST_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Отозвать можно только заявку в статусе 'draft', 'pending' или 'revision' "
+                f"(текущий статус: '{request.status.value}')"
+            ),
+        )
+
+    for period in request.periods:
+        period.needs_revision = False
+        period.revision_note = None
+
+    request.status = VacationRequestStatus.WITHDRAWN
+    request.reviewed_at = datetime.now(UTC)
+    if payload.comment is not None:
+        request.decision_comment = payload.comment
+
+    reviewer = await db.get(Employee, request.reviewer_id) if request.reviewer_id is not None else None
+    await db.flush()
+    await reconcile_collision_notifications(db, employee_id=employee.id)
+    await db.commit()
+    reloaded = await _reload_request_with_periods(db, request.id)
+    return build_vacation_request_response(reloaded, employee, reviewer)
+
+
 async def cancel_vacation_request(
     db: AsyncSession,
     request_id: int,
@@ -925,13 +1042,25 @@ async def cancel_vacation_request(
     scope: AccessScope | None = None,
     owner_employee_id: int | None = None,
 ) -> VacationRequestResponse:
-    """Отменяет pending-, revision- или approved-заявку; для approved создаёт запись возврата vacation_refund."""
-    employee_id, _ = await _get_scoped_request_employee_id_or_404(
+    """Отменяет заявку: draft/pending/revision (manager/admin), approved — строго admin с обоснованием и vacation_refund."""
+    if scope is not None and scope.is_employee:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Сотрудник не может отменить заявку — используйте отзыв /withdraw",
+        )
+
+    employee_id, initial_status = await _get_scoped_request_employee_id_or_404(
         db,
         request_id,
         scope=scope,
         owner_employee_id=owner_employee_id,
     )
+    if scope is not None and initial_status == VacationRequestStatus.APPROVED and scope.role != SystemRole.ADMIN:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Отменять согласованную заявку может только администратор",
+        )
+
     await resolve_employee_or_404(
         db,
         payload.actor_employee_id,
@@ -941,16 +1070,36 @@ async def cancel_vacation_request(
     )
     employee, request = await _lock_employee_and_load_request(db, request_id=request_id, employee_id=employee_id)
 
-    if request.status not in ACTIVE_REQUEST_STATUSES:
+    if request.status == VacationRequestStatus.APPROVED:
+        if scope is not None and scope.role != SystemRole.ADMIN:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Отменять согласованную заявку может только администратор",
+            )
+        if payload.comment is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=[
+                    validation_error_item(
+                        ("body", "comment"),
+                        "Для отмены согласованной заявки обязательно обоснование",
+                    )
+                ],
+            )
+    elif request.status not in CANCELLABLE_NON_APPROVED_STATUSES:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
-                "Отменить можно только заявку в статусе 'pending', 'revision' или 'approved' "
+                "Отменить можно только заявку в статусе 'draft', 'pending', 'revision' или 'approved' "
                 f"(текущий статус: '{request.status.value}')"
             ),
         )
 
     was_approved = request.status == VacationRequestStatus.APPROVED
+    for period in request.periods:
+        period.needs_revision = False
+        period.revision_note = None
+
     request.status = VacationRequestStatus.CANCELLED
     request.reviewed_at = datetime.now(UTC)
     request.decision_comment = payload.comment

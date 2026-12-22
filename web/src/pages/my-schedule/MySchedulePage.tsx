@@ -9,9 +9,7 @@ import { useAllVacationRequestsQuery } from "@/entities/vacation-request";
 import {
   isEditableEmployeeStatus,
   resolveEmployeeRequests,
-  useEmployeeStore,
 } from "@/features/employee-vacations";
-import { useMockWorkflow } from "@/features/manager-workflow";
 import { VacationGantt } from "@/features/vacation-gantt";
 import { isApiError } from "@/shared/api/errors";
 import type {
@@ -57,8 +55,6 @@ function calendarDaysBetween(startDate: string, endDate: string): number {
 export function MySchedulePage() {
   const { user } = useAuth();
   const { selectedYear } = useSelectedYear();
-  const workflow = useMockWorkflow();
-  const employeeStore = useEmployeeStore();
   const employeeId = user?.employeeId ?? null;
 
   const groupsQuery = useAllControlGroupsQuery({ status: "active" });
@@ -96,24 +92,14 @@ export function MySchedulePage() {
     { enabled: employeeId !== null },
   );
 
-  const localRequests = useMemo(
-    () =>
-      employeeStore.requests.filter(
-        (request) => request.employeeId === employeeId && request.year === selectedYear,
-      ),
-    [employeeStore.requests, employeeId, selectedYear],
-  );
-
   const ownRequests = useMemo(() => {
     if (employeeId === null) return [];
     return resolveEmployeeRequests({
       apiRequests: requestsQuery.data?.items ?? [],
-      localRequests,
       employeeId,
       year: selectedYear,
-      workflow,
     });
-  }, [employeeId, requestsQuery.data?.items, localRequests, selectedYear, workflow]);
+  }, [employeeId, requestsQuery.data?.items, selectedYear]);
 
   const extraVacationsByEmployee = useMemo<Record<number, GanttVacationBarResponse[]>>(() => {
     if (employeeId === null) return {};

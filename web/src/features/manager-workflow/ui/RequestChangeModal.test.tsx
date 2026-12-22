@@ -61,9 +61,29 @@ describe("RequestChangeModal", () => {
   beforeEach(() => {
     resetMockWorkflowStore();
     vi.stubGlobal("fetch", fetchMock);
-    fetchMock.mockImplementation(() =>
-      Promise.resolve(jsonResponse({ created: 1, updated: 0, skipped: 0, items: [] })),
-    );
+    fetchMock.mockImplementation((input) => {
+      const url = new URL(String(input), "http://localhost");
+      if (/\/api\/v1\/vacation-requests\/\d+\/messages$/.test(url.pathname)) {
+        return Promise.resolve(
+          jsonResponse(
+            {
+              id: 1,
+              request_id: 101,
+              period_id: null,
+              author_account_id: 1,
+              author_name: "Руководитель",
+              author_role: "manager",
+              kind: "message",
+              reason: null,
+              text: "ok",
+              created_at: "2026-02-01T10:00:00Z",
+            },
+            201,
+          ),
+        );
+      }
+      return Promise.resolve(jsonResponse({ created: 1, updated: 0, skipped: 0, items: [] }));
+    });
   });
 
   afterEach(() => {
@@ -122,13 +142,13 @@ describe("RequestChangeModal", () => {
 
     await waitFor(() => expect(onSent).toHaveBeenCalledTimes(1));
     expect(onClose).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchMock.mock.calls[0] ?? [];
-    expect(new URL(String(url), "http://localhost").pathname).toBe(
-      "/api/v1/notifications/collisions",
+    const notificationCall = fetchMock.mock.calls.find(
+      ([input]) =>
+        new URL(String(input), "http://localhost").pathname === "/api/v1/notifications/collisions",
     );
-    expect(init?.method).toBe("POST");
-    const payload = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    expect(notificationCall).toBeDefined();
+    expect(notificationCall?.[1]?.method).toBe("POST");
+    const payload = JSON.parse(String(notificationCall?.[1]?.body)) as Record<string, unknown>;
     expect(payload).toMatchObject({
       control_group_id: 10,
       role_id: 1,
@@ -137,6 +157,15 @@ describe("RequestChangeModal", () => {
       recipient_employee_ids: [1],
     });
     expect(String(payload.message)).toContain("Просим согласовать замену");
+
+    const messageCall = fetchMock.mock.calls.find(
+      ([input]) =>
+        new URL(String(input), "http://localhost").pathname ===
+        "/api/v1/vacation-requests/101/messages",
+    );
+    expect(messageCall).toBeDefined();
+    expect(messageCall?.[1]?.method).toBe("POST");
+    expect(within(dialog).getByText(/\d+ \/ 800/)).toBeInTheDocument();
   });
 
   it("показывает ошибку API, если отправить сообщение не удалось", async () => {

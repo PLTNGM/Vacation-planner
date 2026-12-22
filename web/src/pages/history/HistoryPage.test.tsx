@@ -307,7 +307,7 @@ describe("HistoryPage (R7)", () => {
     // Фильтр по типу события
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Тип события" }), "returned");
     await waitFor(() => {
-      expect(screen.getByText("Показано событий: 1 из 6")).toBeInTheDocument();
+      expect(screen.getByText("Показано событий: 1 из 5")).toBeInTheDocument();
     });
     expect(within(timeline).getByText("Заявка возвращена на доработку")).toBeInTheDocument();
     expect(within(timeline).queryByText("Заявка создана")).not.toBeInTheDocument();
@@ -320,7 +320,7 @@ describe("HistoryPage (R7)", () => {
       expect(within(timeline).getByText("Заявка возвращена на доработку")).toBeInTheDocument();
     });
     expect(within(timeline).queryByText("Заявка создана")).not.toBeInTheDocument();
-    expect(within(timeline).getByText("Изменение статуса")).toBeInTheDocument();
+    expect(within(timeline).getByText("Возврат на доработку")).toBeInTheDocument();
     await userEvent.selectOptions(screen.getByRole("combobox", { name: "Автор" }), "all");
 
     // Фильтр по дате: 1 декабря 2026 — только согласование из API

@@ -6,11 +6,11 @@ import { useSelectedYear } from "@/app/providers/useSelectedYear";
 import { useToast } from "@/app/providers/useToast";
 import {
   RequestChangeModal,
-  useMockWorkflow,
   type ChangeRequestTarget,
 } from "@/features/manager-workflow";
 import {
   createReturnTargetFromPeriod,
+  createRevisionPeriod,
   ReturnForRevisionModal,
   type ReturnForRevisionMode,
   type ReturnForRevisionResult,
@@ -84,7 +84,6 @@ export function VacationGraphicsPage() {
   const navigate = useNavigate();
   const { notify } = useToast();
   const { selectedYear } = useSelectedYear();
-  const workflow = useMockWorkflow();
   const auth = useContext(AuthContext);
   const [changeTarget, setChangeTarget] = useState<ChangeRequestTarget | null>(null);
   const [revisionRequest, setRevisionRequest] = useState<{
@@ -107,15 +106,29 @@ export function VacationGraphicsPage() {
 
   const handleReturnForRevision = (context: GanttVacationActionContext) => {
     const { group, member, vacation } = context;
-    const effectiveStatus = workflow.statusOverrides[vacation.request_id] ?? vacation.status;
+    const effectiveStatus = vacation.status;
+    const seenPeriodIds = new Set<number>();
+    const requestPeriods = member.vacations
+      .filter((item) => item.request_id === vacation.request_id)
+      .filter((item) => {
+        const key = item.period_id ?? item.request_id;
+        if (seenPeriodIds.has(key)) return false;
+        seenPeriodIds.add(key);
+        return true;
+      })
+      .map((item) =>
+        createRevisionPeriod(item.period_id ?? item.request_id, item.start_date, item.end_date),
+      );
     const target = createReturnTargetFromPeriod({
       requestId: vacation.request_id,
+      periodId: vacation.period_id,
       groupId: group.control_group_id,
       groupName: group.control_group_name,
       employeeId: member.employee_id,
       employeeName: member.full_name,
       startDate: vacation.start_date,
       endDate: vacation.end_date,
+      periods: requestPeriods,
       status: effectiveStatus,
       source: "gantt",
     });

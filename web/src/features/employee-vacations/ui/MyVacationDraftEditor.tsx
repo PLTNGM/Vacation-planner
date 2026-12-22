@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { useToast } from "@/app/providers/useToast";
 import {
   useCreateVacationDraftMutation,
+  useCreateVacationRequestMessageMutation,
   useDeleteVacationDraftMutation,
   useSubmitVacationRequestMutation,
   useUpdateVacationDraftMutation,
@@ -13,7 +14,6 @@ import {
   recordEmployeeReply,
   recordEmployeeResubmission,
   recordEmployeeSubmission,
-  useMockWorkflow,
 } from "@/features/manager-workflow";
 import { useVacationCalculationQuery } from "@/entities/vacation";
 import { isApiError } from "@/shared/api/errors";
@@ -25,7 +25,6 @@ import type {
 } from "@/shared/api/types";
 import { Button, Card } from "@/shared/ui";
 
-import type { EmployeePeriodDraft } from "../model/employee-store";
 import { usePeriodConflicts } from "../model/usePeriodConflicts";
 import {
   applyPeriodResults,
@@ -33,6 +32,7 @@ import {
   matchRevisionPeriods,
   validateEmployeeDraft,
   type EmployeeCampaignRules,
+  type EmployeePeriodDraft,
   type EmployeeRequestView,
 } from "../model/vacations";
 import { PeriodEditorCard } from "./PeriodEditorCard";
@@ -83,11 +83,11 @@ export function MyVacationDraftEditor({
   onDeleted,
 }: MyVacationDraftEditorProps) {
   const { notify } = useToast();
-  const workflow = useMockWorkflow();
   const createDraftMutation = useCreateVacationDraftMutation();
   const updateDraftMutation = useUpdateVacationDraftMutation();
   const deleteDraftMutation = useDeleteVacationDraftMutation();
   const submitMutation = useSubmitVacationRequestMutation();
+  const createMessageMutation = useCreateVacationRequestMessageMutation();
   const isRevision = request?.status === "revision";
 
   const [periods, setPeriods] = useState<EmployeePeriodDraft[]>(() =>
@@ -322,7 +322,7 @@ export function MyVacationDraftEditor({
         comment: comment.trim() || null,
         authorName: employeeName,
       };
-      if (isRevision || workflow.statusOverrides[submitted.id] === "revision") {
+      if (isRevision) {
         recordEmployeeResubmission(submissionInput);
       } else {
         recordEmployeeSubmission(submissionInput);
@@ -345,22 +345,37 @@ export function MyVacationDraftEditor({
     }
   };
 
-  const handleReply = () => {
-    if (!request) return;
+  const handleReply = async () => {
+    const targetRequestId = savedApiRequestId ?? request?.id ?? null;
+    if (targetRequestId === null) return;
     const text = replyText.trim();
     if (!text) return;
-    recordEmployeeReply({
-      requestId: request.id,
-      groupId: null,
-      employeeName,
-      text,
-    });
-    setReplyText("");
-    notify({
-      title: "Комментарий отправлен",
-      description: "Демо-режим: комментарий сохранён в локальной ленте сообщений.",
-      tone: "success",
-    });
+    try {
+      await createMessageMutation.mutateAsync({
+        requestId: targetRequestId,
+        payload: { text, kind: "comment" },
+      });
+      recordEmployeeReply({
+        requestId: targetRequestId,
+        groupId: null,
+        employeeName,
+        text,
+      });
+      setReplyText("");
+      notify({
+        title: "Комментарий отправлен",
+        description: "Комментарий сохранён в ленте заявки.",
+        tone: "success",
+      });
+    } catch (error) {
+      notify({
+        title: "Не удалось отправить комментарий",
+        description: isApiError(error)
+          ? error.message
+          : "Проверьте соединение и попробуйте снова.",
+        tone: "error",
+      });
+    }
   };
 
   const notice = request?.revisionNotice ?? null;
@@ -482,6 +497,7 @@ export function MyVacationDraftEditor({
             </span>
             <textarea
               rows={2}
+              maxLength={800}
               value={replyText}
               onChange={(event) => setReplyText(event.target.value)}
               placeholder="Например, уточнение по выбранным датам"
@@ -490,14 +506,16 @@ export function MyVacationDraftEditor({
           </label>
           <div className="flex items-center justify-between gap-2">
             <span className="text-[10.5px] leading-[14px] text-faint">
-              Демо-слой сообщений; контракт: GET/POST /api/v1/vacation-requests/{"{id}"}/messages.
+              Сообщение сохраняется на сервере в ленте заявки (до 800 символов).
             </span>
             <Button
               variant="secondary"
-              onClick={handleReply}
-              disabled={replyText.trim().length === 0}
+              onClick={() => {
+                void handleReply();
+              }}
+              disabled={replyText.trim().length === 0 || createMessageMutation.isPending}
             >
-              Отправить комментарий
+              {createMessageMutation.isPending ? "Отправка..." : "Отправить комментарий"}
             </Button>
           </div>
         </Card>

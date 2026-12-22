@@ -65,7 +65,6 @@ export function buildApprovalItems(
   requests: readonly VacationRequestResponse[],
   employees: readonly EmployeeResponse[],
   gantts: readonly ControlGroupGanttResponse[],
-  statusOverrides: Partial<Record<number, ApprovalDisplayStatus>> = {},
 ): ApprovalRequestItem[] {
   const employeesById = new Map<number, EmployeeResponse>();
   for (const employee of employees) {
@@ -145,7 +144,7 @@ export function buildApprovalItems(
 
     return {
       request,
-      effectiveStatus: statusOverrides[request.id] ?? request.status,
+      effectiveStatus: request.status,
       employee: employeesById.get(request.employee_id) ?? null,
       groups,
       member,

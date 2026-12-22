@@ -383,53 +383,57 @@ async def test_vacation_request_cancel_ownership_and_actor_rules(
     for req in (emp2_approved_1, emp2_approved_2, emp2_approved_3):
         assert (await mgr_client.post(f"/api/v1/vacation-requests/{req['id']}/approve")).status_code == 200
 
-    # employee: 404 для отсутствующей заявки (без подмены актора)
-    assert (await emp1_client.post("/api/v1/vacation-requests/999999/cancel")).status_code == 404
-
-    # employee: 403 на чужую заявку (даже если она rejected — раньше 409)
+    # employee: /cancel запрещён (403), используется /withdraw
+    assert (await emp1_client.post("/api/v1/vacation-requests/999999/cancel")).status_code == 403
+    assert (await emp1_client.post(f"/api/v1/vacation-requests/{emp1_pending['id']}/cancel")).status_code == 403
+    assert (await emp1_client.post(f"/api/v1/vacation-requests/{emp1_approved['id']}/cancel")).status_code == 403
     assert (await emp1_client.post(f"/api/v1/vacation-requests/{emp2_rejected['id']}/cancel")).status_code == 403
     assert (await emp1_client.post(f"/api/v1/vacation-requests/{emp2_approved_1['id']}/cancel")).status_code == 403
 
-    # employee: подмена actor_employee_id на своей заявке -> 403
-    assert (
-        await emp1_client.post(
-            f"/api/v1/vacation-requests/{emp1_pending['id']}/cancel",
-            json={"actor_employee_id": emp2_acc.employee_id},
-        )
-    ).status_code == 403
+    # employee: /withdraw (404 для отсутствующей, 403 для чужой, 200 для своей pending, 409 для approved)
+    assert (await emp1_client.post("/api/v1/vacation-requests/999999/withdraw")).status_code == 404
+    assert (await emp1_client.post(f"/api/v1/vacation-requests/{emp2_rejected['id']}/withdraw")).status_code == 403
+    assert (await emp1_client.post(f"/api/v1/vacation-requests/{emp2_approved_1['id']}/withdraw")).status_code == 403
 
-    # employee: отмена своей pending и approved заявки (без actor_employee_id -> автоподстановка)
-    cancel_emp1_pending = await emp1_client.post(f"/api/v1/vacation-requests/{emp1_pending['id']}/cancel")
-    assert cancel_emp1_pending.status_code == 200
-    assert cancel_emp1_pending.json()["status"] == "cancelled"
+    withdraw_emp1_pending = await emp1_client.post(f"/api/v1/vacation-requests/{emp1_pending['id']}/withdraw")
+    assert withdraw_emp1_pending.status_code == 200
+    assert withdraw_emp1_pending.json()["status"] == "withdrawn"
+    assert (await emp1_client.post(f"/api/v1/vacation-requests/{emp1_approved['id']}/withdraw")).status_code == 409
 
-    cancel_emp1_approved = await emp1_client.post(f"/api/v1/vacation-requests/{emp1_approved['id']}/cancel")
-    assert cancel_emp1_approved.status_code == 200
-    assert cancel_emp1_approved.json()["status"] == "cancelled"
-
-    emp1_refunds = [
-        item
-        for item in (await emp1_client.get(f"/api/v1/employees/{emp1_acc.employee_id}/vacation-balance/entries")).json()["items"]
-        if item["entry_type"] == "vacation_refund"
-    ]
-    assert len(emp1_refunds) == 1
-    assert emp1_refunds[0]["created_by_employee_id"] == emp1_acc.employee_id
-
-    # manager: не может подменить actor_employee_id, при отсутствии подставляется свой
+    # manager: /cancel на approved запрещён (403, строго admin), но pending в scope отменять можно (без подмены actor_employee_id)
     assert (
         await mgr_client.post(
             f"/api/v1/vacation-requests/{emp2_approved_1['id']}/cancel",
+            json={"comment": "Нет прав"},
+        )
+    ).status_code == 403
+    emp2_pending = await _create_submitted(emp2_client, emp2_acc.employee_id, "2026-07-10", "2026-07-12")
+    assert (
+        await mgr_client.post(
+            f"/api/v1/vacation-requests/{emp2_pending['id']}/cancel",
             json={"actor_employee_id": emp1_acc.employee_id},
         )
     ).status_code == 403
-    assert (await mgr_client.post(f"/api/v1/vacation-requests/{emp2_approved_1['id']}/cancel")).status_code == 200
+    assert (await mgr_client.post(f"/api/v1/vacation-requests/{emp2_pending['id']}/cancel")).status_code == 200
 
-    # admin с привязанным employee_id: {} -> автоподстановка, explicit null -> None
-    assert (await admin_emp_client.post(f"/api/v1/vacation-requests/{emp2_approved_2['id']}/cancel", json={})).status_code == 200
+    # admin: отмена approved требует обоснования (422 без comment); автоподстановка и explicit null для actor_employee_id
+    assert (await admin_emp_client.post(f"/api/v1/vacation-requests/{emp2_approved_1['id']}/cancel", json={})).status_code == 422
+    assert (
+        await admin_emp_client.post(
+            f"/api/v1/vacation-requests/{emp2_approved_1['id']}/cancel",
+            json={"comment": "Отмена администратором"},
+        )
+    ).status_code == 200
+    assert (
+        await admin_emp_client.post(
+            f"/api/v1/vacation-requests/{emp2_approved_2['id']}/cancel",
+            json={"comment": "Отмена с автоподстановкой"},
+        )
+    ).status_code == 200
     assert (
         await admin_emp_client.post(
             f"/api/v1/vacation-requests/{emp2_approved_3['id']}/cancel",
-            json={"actor_employee_id": None},
+            json={"actor_employee_id": None, "comment": "Отмена без актора"},
         )
     ).status_code == 200
 
@@ -438,7 +442,7 @@ async def test_vacation_request_cancel_ownership_and_actor_rules(
         for item in (await client.get(f"/api/v1/employees/{emp2_acc.employee_id}/vacation-balance/entries")).json()["items"]
         if item["entry_type"] == "vacation_refund"
     }
-    assert emp2_refunds[emp2_approved_1["id"]] == mgr_acc.employee_id
+    assert emp2_refunds[emp2_approved_1["id"]] == admin_emp_acc.employee_id
     assert emp2_refunds[emp2_approved_2["id"]] == admin_emp_acc.employee_id
     assert emp2_refunds[emp2_approved_3["id"]] is None
 

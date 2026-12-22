@@ -1,14 +1,14 @@
 import type { VacationRequestStatus } from "@/shared/api/types";
 
 /**
- * Локальные mock-данные для сценариев руководителя (R3, R5, R7).
+ * Локальные mock-данные для истории заявок (R7).
  *
- * ВАЖНО: это временный frontend-слой до появления backend-контрактов
- * `request_messages`, `request_workflow_events` и статуса `revision`.
- * Все записи живут только в памяти вкладки и помечаются в UI как демо.
+ * ВАЖНО: это временный frontend-слой до появления backend-контракта
+ * `vacation_request_events` и `audit/protocol` (#106).
+ * Статусы и переписка (`request_messages`) переведены на реальный API (#105).
  */
 
-export type MockRequestStatus = VacationRequestStatus | "revision";
+export type MockRequestStatus = VacationRequestStatus;
 
 export type RequestMessageKind = "message" | "revision" | "comment";
 
@@ -16,7 +16,7 @@ export type RequestMessage = {
   id: string;
   requestId: number;
   authorName: string;
-  authorRole: "manager" | "employee" | "system";
+  authorRole: "manager" | "employee" | "admin" | "system";
   text: string;
   kind: RequestMessageKind;
   createdAt: string;
@@ -64,7 +64,6 @@ export type RevisionNotice = {
 };
 
 export type MockWorkflowState = {
-  statusOverrides: Record<number, MockRequestStatus>;
   messagesByRequest: Record<number, RequestMessage[]>;
   revisionByRequest: Record<number, RevisionNotice>;
   auditEvents: AuditEvent[];
@@ -98,7 +97,6 @@ export type RecordEmployeeResubmissionInput = {
 };
 
 const EMPTY_STATE: MockWorkflowState = {
-  statusOverrides: {},
   messagesByRequest: {},
   revisionByRequest: {},
   auditEvents: [],
@@ -145,13 +143,11 @@ export function recordChangeRequest(input: RecordChangeRequestInput): void {
   const authorName = input.authorName ?? "Руководитель";
   const text = input.message.trim();
   const requestIds = Array.from(new Set(input.requestIds));
-  const statusOverrides = { ...state.statusOverrides };
   const messagesByRequest = { ...state.messagesByRequest };
   const revisionByRequest = { ...state.revisionByRequest };
   const auditEvents = [...state.auditEvents];
 
   for (const requestId of requestIds) {
-    statusOverrides[requestId] = "revision";
     revisionByRequest[requestId] = {
       reasonLabel: "Запрошено изменение периода",
       comment: text,
@@ -181,25 +177,14 @@ export function recordChangeRequest(input: RecordChangeRequestInput): void {
       authorName,
       createdAt,
     });
-    auditEvents.push({
-      id: nextId("audit"),
-      requestId,
-      groupId: input.groupId,
-      type: "status_changed",
-      title: "Статус изменён на «На доработке»",
-      description: "Демо-переход статуса до появления backend-статуса revision.",
-      authorName,
-      createdAt,
-    });
   }
 
-  emit({ ...state, statusOverrides, messagesByRequest, revisionByRequest, auditEvents });
+  emit({ ...state, messagesByRequest, revisionByRequest, auditEvents });
 }
 
 export function recordReturnForRevision(input: RecordReturnForRevisionInput): void {
   const createdAt = new Date().toISOString();
   const authorName = input.authorName ?? "Руководитель";
-  const statusOverrides = { ...state.statusOverrides, [input.requestId]: "revision" as const };
   const messagesByRequest = { ...state.messagesByRequest };
   const revisionByRequest = { ...state.revisionByRequest };
   const auditEvents = [...state.auditEvents];
@@ -238,24 +223,13 @@ export function recordReturnForRevision(input: RecordReturnForRevisionInput): vo
     authorName,
     createdAt,
   });
-  auditEvents.push({
-    id: nextId("audit"),
-    requestId: input.requestId,
-    groupId: input.groupId,
-    type: "status_changed",
-    title: "Статус изменён на «На доработке»",
-    description: "Демо-переход статуса до появления backend-статуса revision.",
-    authorName,
-    createdAt,
-  });
 
-  emit({ ...state, statusOverrides, messagesByRequest, revisionByRequest, auditEvents });
+  emit({ ...state, messagesByRequest, revisionByRequest, auditEvents });
 }
 
 export function recordEmployeeSubmission(input: RecordEmployeeResubmissionInput): void {
   const createdAt = new Date().toISOString();
   const authorName = input.authorName ?? input.employeeName;
-  const statusOverrides = { ...state.statusOverrides, [input.requestId]: "pending" as const };
   const auditEvents = [...state.auditEvents];
   const comment = input.comment?.trim() || null;
   auditEvents.push({
@@ -270,23 +244,12 @@ export function recordEmployeeSubmission(input: RecordEmployeeResubmissionInput)
     authorName,
     createdAt,
   });
-  auditEvents.push({
-    id: nextId("audit"),
-    requestId: input.requestId,
-    groupId: input.groupId,
-    type: "status_changed",
-    title: "Статус изменён на «На проверке»",
-    description: "Демо-переход статуса после отправки заявки сотрудником.",
-    authorName,
-    createdAt,
-  });
-  emit({ ...state, statusOverrides, auditEvents });
+  emit({ ...state, auditEvents });
 }
 
 export function recordEmployeeResubmission(input: RecordEmployeeResubmissionInput): void {
   const createdAt = new Date().toISOString();
   const authorName = input.authorName ?? input.employeeName;
-  const statusOverrides = { ...state.statusOverrides, [input.requestId]: "pending" as const };
   const revisionByRequest = { ...state.revisionByRequest };
   delete revisionByRequest[input.requestId];
   const messagesByRequest = { ...state.messagesByRequest };
@@ -321,18 +284,8 @@ export function recordEmployeeResubmission(input: RecordEmployeeResubmissionInpu
     authorName,
     createdAt,
   });
-  auditEvents.push({
-    id: nextId("audit"),
-    requestId: input.requestId,
-    groupId: input.groupId,
-    type: "status_changed",
-    title: "Статус изменён на «На проверке»",
-    description: "Демо-переход статуса после повторной отправки сотрудником.",
-    authorName,
-    createdAt,
-  });
 
-  emit({ ...state, statusOverrides, messagesByRequest, revisionByRequest, auditEvents });
+  emit({ ...state, messagesByRequest, revisionByRequest, auditEvents });
 }
 
 export function recordApprovalCancellation(input: {
@@ -345,26 +298,19 @@ export function recordApprovalCancellation(input: {
 }): void {
   const createdAt = new Date().toISOString();
   const authorName = input.authorName ?? "Администратор";
-  const statusOverrides = { ...state.statusOverrides, [input.requestId]: "revision" as const };
   const messagesByRequest = { ...state.messagesByRequest };
   const auditEvents = [...state.auditEvents];
   const comment = input.comment.trim();
   const revisionByRequest = {
     ...state.revisionByRequest,
-    [input.requestId]: {
-      reasonLabel: "Согласование отменено",
-      comment,
-      periods: [],
-      authorName,
-      createdAt,
-    },
   };
+  delete revisionByRequest[input.requestId];
 
   const message: RequestMessage = {
     id: nextId("message"),
     requestId: input.requestId,
     authorName,
-    authorRole: "manager",
+    authorRole: "admin",
     text: `Согласование отменено (${input.periodLabel}). Обоснование: ${comment}`,
     kind: "revision",
     createdAt,
@@ -383,19 +329,8 @@ export function recordApprovalCancellation(input: {
     authorName,
     createdAt,
   });
-  auditEvents.push({
-    id: nextId("audit"),
-    requestId: input.requestId,
-    groupId: input.groupId,
-    type: "status_changed",
-    title: "Статус изменён на «На доработке»",
-    description:
-      "Демо-переход статуса после отмены согласования до появления backend-статуса revision.",
-    authorName,
-    createdAt,
-  });
 
-  emit({ ...state, statusOverrides, messagesByRequest, revisionByRequest, auditEvents });
+  emit({ ...state, messagesByRequest, revisionByRequest, auditEvents });
 }
 
 export function recordApprovalDecision(input: {

@@ -13,7 +13,9 @@ import type {
   VacationRequestMessageCreateRequest,
   VacationRequestMessageResponse,
   VacationRequestResponse,
+  VacationRequestReturnRequest,
   VacationRequestSubmitRequest,
+  VacationRequestWithdrawRequest,
 } from "@/shared/api/types";
 
 import {
@@ -28,6 +30,7 @@ import {
   listVacationRequestMessages,
   listVacationRequests,
   rejectVacationRequest,
+  returnVacationRequest,
   submitVacationRequest,
   updateVacationDraft,
   withdrawVacationRequest,
@@ -87,6 +90,11 @@ export type ApproveVacationRequestVariables = {
   payload?: VacationRequestApproveRequest;
 };
 
+export type ReturnVacationRequestVariables = {
+  requestId: number;
+  payload: VacationRequestReturnRequest;
+};
+
 export type RejectVacationRequestVariables = {
   requestId: number;
   payload?: VacationRequestDecisionRequest;
@@ -104,7 +112,7 @@ export type SubmitVacationRequestVariables = {
 
 export type WithdrawVacationRequestVariables = {
   requestId: number;
-  payload?: VacationRequestCancelRequest;
+  payload?: VacationRequestWithdrawRequest;
 };
 
 function invalidateRequestDecisionCaches(queryClient: ReturnType<typeof useQueryClient>): Promise<void> {
@@ -128,7 +136,20 @@ export function useApproveVacationRequestMutation() {
   });
 }
 
-/** Мутация отклонения/возврата заявки на отпуск (R5). */
+/** Мутация возврата заявки на доработку (R5, pending -> revision). */
+export function useReturnVacationRequestMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ requestId, payload }: ReturnVacationRequestVariables) =>
+      returnVacationRequest(requestId, payload),
+    onSuccess: async () => {
+      await invalidateRequestDecisionCaches(queryClient);
+    },
+  });
+}
+
+/** Мутация отклонения заявки на отпуск (pending | revision -> rejected). */
 export function useRejectVacationRequestMutation() {
   const queryClient = useQueryClient();
 
@@ -222,7 +243,7 @@ export function useWithdrawVacationRequestMutation() {
   });
 }
 
-/** Лента сообщений по заявке (контракт #99); по умолчанию выключена до backend. */
+/** Лента сообщений по заявке (#105). */
 export function useVacationRequestMessagesQuery(
   requestId: number | undefined,
   options?: { enabled?: boolean },
@@ -230,7 +251,7 @@ export function useVacationRequestMessagesQuery(
   return useQuery<VacationRequestMessageResponse[]>({
     queryKey: [...vacationRequestKeys.detail(requestId ?? 0), "messages"],
     queryFn: ({ signal }) => listVacationRequestMessages(requestId as number, signal),
-    enabled: requestId !== undefined && (options?.enabled ?? false),
+    enabled: requestId !== undefined && (options?.enabled ?? true),
   });
 }
 

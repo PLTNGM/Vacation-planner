@@ -15,10 +15,8 @@ import {
   EMPLOYEE_STATUS_META,
   formatEmployeePeriodLabel,
   resolveEmployeeRequests,
-  useEmployeeStore,
   type EmployeeRequestView,
 } from "@/features/employee-vacations";
-import { useMockWorkflow } from "@/features/manager-workflow";
 import type { EmployeeVacationStatus } from "@/shared/api/types";
 import { formatDateRu } from "@/shared/lib/date";
 import { formatNumber, pluralize } from "@/shared/lib/format";
@@ -42,8 +40,6 @@ export function EmployeeDashboardPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const { selectedYear } = useSelectedYear();
-  const workflow = useMockWorkflow();
-  const employeeStore = useEmployeeStore();
 
   const currentCampaignQuery = useCurrentCampaignQuery({ enabled: Boolean(user) });
   const campaignsQuery = useAllCampaignsQuery({}, { enabled: Boolean(user) });
@@ -83,23 +79,12 @@ export function EmployeeDashboardPage() {
 
   const requests = useMemo(() => {
     if (employeeId === undefined) return [];
-    const localForYear = employeeStore.requests.filter(
-      (request) => request.employeeId === employeeId && request.year === displayYear,
-    );
     return resolveEmployeeRequests({
       apiRequests: requestsQuery.data?.items ?? [],
-      localRequests: localForYear,
       employeeId,
       year: displayYear,
-      workflow,
     });
-  }, [
-    employeeId,
-    requestsQuery.data?.items,
-    employeeStore.requests,
-    displayYear,
-    workflow,
-  ]);
+  }, [employeeId, requestsQuery.data?.items, displayYear]);
   const requestStatus = statusOfLatestRequest(requests);
   const hasPendingRequest = requests.some(
     (request) =>

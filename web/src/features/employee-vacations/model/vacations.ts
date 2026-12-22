@@ -1,5 +1,4 @@
 import type { RevisionNotice } from "@/features/manager-workflow";
-import { getMockWorkflowSnapshot } from "@/features/manager-workflow";
 import type {
   CollisionPreviewResponse,
   EmployeeVacationStatus,
@@ -9,8 +8,18 @@ import type {
 } from "@/shared/api/types";
 import { formatDateRu } from "@/shared/lib/date";
 
-import type { EmployeePeriodDraft, LocalEmployeeRequest } from "./employee-store";
 import { mapBackendStatus } from "./status";
+
+export type EmployeePeriodDraft = {
+  id: string;
+  startDate: string;
+  endDate: string;
+  calendarDays?: number;
+  vacationDays?: number;
+  excludedHolidays?: number;
+  needsRevision?: boolean;
+  revisionNote?: string | null;
+};
 
 export type EmployeeCampaignRules = {
   year: number;
@@ -41,13 +50,13 @@ export type EmployeeRequestView = {
 };
 
 export const EMPLOYEE_MOCK_CONTRACT_NOTE =
-  "Демо-данные: черновик, отправка, отзыв и доработка хранятся локально до появления backend-контракта multi-period заявок (#99).";
+  "Заявки, черновики, отправка, отзыв и доработка сохраняются на сервере.";
 
 export const EMPLOYEE_SUBMIT_CONTRACT_NOTE =
-  "Отправка выполняется в mock-слое. Ожидаемый контракт: POST /api/v1/vacation-requests/{id}/submit (draft/revision → pending).";
+  "Заявка будет отправлена на согласование руководителю через серверный API.";
 
 export const EMPLOYEE_WITHDRAW_CONTRACT_NOTE =
-  "Отзыв выполняется через существующий POST /api/v1/vacation-requests/{id}/cancel для заявок из API или в mock-слое для локальных черновиков; целевой контракт — POST /api/v1/vacation-requests/{id}/withdraw.";
+  "Заявка отозвана; зарезервированные дни освобождены.";
 
 export function formatEmployeePeriodLabel(period: Pick<EmployeePeriodDraft, "startDate" | "endDate">): string {
   if (!period.startDate || !period.endDate) return "Даты не указаны";
@@ -75,6 +84,32 @@ export function getPeriodCalendarDays(period: EmployeePeriodDraft): number {
   return period.calendarDays ?? daysBetweenInclusive(period.startDate, period.endDate);
 }
 
+function buildRevisionNoticeFromRequest(request: VacationRequestResponse): RevisionNotice | null {
+  if (request.status !== "revision") return null;
+  const flaggedPeriods = request.periods
+    .filter((period) => period.needs_revision)
+    .map((period) => ({
+      id: String(period.id),
+      label: formatEmployeePeriodLabel({
+        startDate: period.start_date,
+        endDate: period.end_date,
+      }),
+      startDate: period.start_date,
+      endDate: period.end_date,
+    }));
+  const firstNote =
+    request.decision_comment ??
+    request.periods.find((period) => period.revision_note)?.revision_note ??
+    null;
+  return {
+    reasonLabel: "Замечания руководителя",
+    comment: firstNote,
+    periods: flaggedPeriods,
+    authorName: request.reviewer_full_name ?? "Руководитель",
+    createdAt: request.reviewed_at ?? request.updated_at,
+  };
+}
+
 export function mapApiRequestToView(request: VacationRequestResponse): EmployeeRequestView {
   const periods: EmployeePeriodDraft[] = request.periods.map((period) => ({
     id: String(period.id),
@@ -83,6 +118,8 @@ export function mapApiRequestToView(request: VacationRequestResponse): EmployeeR
     calendarDays: period.calendar_days,
     vacationDays: period.vacation_days,
     excludedHolidays: period.excluded_holidays,
+    needsRevision: period.needs_revision,
+    revisionNote: period.revision_note,
   }));
   return {
     id: request.id,
@@ -98,85 +135,26 @@ export function mapApiRequestToView(request: VacationRequestResponse): EmployeeR
     createdAt: request.created_at,
     updatedAt: request.updated_at,
     submittedAt: request.submitted_at,
-    revisionNotice: null,
+    revisionNotice: buildRevisionNoticeFromRequest(request),
     originalApiRequest: request,
   };
 }
 
-function mapLocalRequestToView(request: LocalEmployeeRequest): EmployeeRequestView {
-  return {
-    id: request.id,
-    source: "local",
-    employeeId: request.employeeId,
-    employeeName: request.employeeName,
-    year: request.year,
-    status: request.status,
-    periods: request.periods,
-    comment: request.comment,
-    reviewerName: request.reviewerName,
-    decisionComment: request.decisionComment,
-    createdAt: request.createdAt,
-    updatedAt: request.updatedAt,
-    submittedAt: request.submittedAt,
-    revisionNotice: null,
-    originalApiRequest: null,
-  };
-}
-
 /**
- * Объединяет заявки из API и локального mock-слоя и применяет mock-переопределения
- * статуса/замечаний руководителя (R3/R5) для текущей сессии.
+ * Преобразует и фильтрует заявки сотрудника из API за указанный год планирования.
  */
 export function resolveEmployeeRequests(input: {
   apiRequests: readonly VacationRequestResponse[];
-  localRequests: readonly LocalEmployeeRequest[];
   employeeId: number;
   year: number;
-  workflow?: ReturnType<typeof getMockWorkflowSnapshot>;
 }): EmployeeRequestView[] {
-  const workflow = input.workflow ?? getMockWorkflowSnapshot();
-  const localById = new Map(input.localRequests.map((request) => [request.id, request]));
-  const views = new Map<number, EmployeeRequestView>();
-
-  for (const apiRequest of input.apiRequests) {
-    if (apiRequest.employee_id !== input.employeeId) continue;
-    if (apiRequest.planning_year !== input.year) continue;
-    const local = localById.get(apiRequest.id);
-    views.set(apiRequest.id, local ? mapLocalRequestToView(local) : mapApiRequestToView(apiRequest));
-  }
-
-  for (const localRequest of input.localRequests) {
-    if (localRequest.employeeId !== input.employeeId) continue;
-    if (localRequest.year !== input.year) continue;
-    if (!views.has(localRequest.id)) {
-      views.set(localRequest.id, mapLocalRequestToView(localRequest));
-    }
-  }
-
-  return Array.from(views.values())
-    .map((view) => {
-      const override = workflow.statusOverrides[view.id];
-      const notice = workflow.revisionByRequest[view.id] ?? null;
-      let status = view.status;
-      const isTerminalApiStatus =
-        view.source === "api" &&
-        (view.status === "cancelled" ||
-          view.status === "withdrawn" ||
-          view.status === "approved" ||
-          view.status === "rejected");
-      if (
-        override &&
-        !isTerminalApiStatus &&
-        !(view.source === "local" && override !== "revision")
-      ) {
-        status = override === "revision" ? "revision" : mapBackendStatus(override);
-      }
-      return {
-        ...view,
-        status,
-        revisionNotice: status === "revision" ? notice : null,
-      };
-    })
+  return input.apiRequests
+    .filter(
+      (apiRequest) =>
+        apiRequest.employee_id === input.employeeId &&
+        apiRequest.planning_year === input.year,
+    )
+    .map(mapApiRequestToView)
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 }
 

@@ -5,10 +5,10 @@ import type { CalendarDayResponse } from "@/shared/api/types";
 import { cn } from "@/shared/lib/cn";
 import { Button, Card } from "@/shared/ui";
 
-import type { EmployeePeriodDraft } from "../model/employee-store";
 import {
   formatEmployeePeriodRange,
   type DraftValidationError,
+  type EmployeePeriodDraft,
   type PeriodConflictInfo,
 } from "../model/vacations";
 import { PeriodCalendar } from "./PeriodCalendar";

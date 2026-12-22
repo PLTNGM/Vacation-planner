@@ -10,6 +10,7 @@ import {
 
 import {
   createReturnTargetFromPeriod,
+  createRevisionPeriod,
   type ReturnForRevisionResult,
   type ReturnForRevisionTarget,
 } from "../model/revision";
@@ -32,16 +33,12 @@ const target: ReturnForRevisionTarget = {
     employeeName: "Кузнецова Анна Ивановна",
     startDate: "2026-06-01",
     endDate: "2026-06-14",
+    periods: [
+      createRevisionPeriod(501, "2026-06-01", "2026-06-14"),
+      createRevisionPeriod(502, "2026-06-12", "2026-06-12"),
+    ],
     status: "pending",
     source: "approval",
-    extraPeriods: [
-      {
-        id: "101-2",
-        label: "12 июня 2026 — 12 июня 2026",
-        startDate: "2026-06-12",
-        endDate: "2026-06-12",
-      },
-    ],
   }),
 };
 
@@ -80,9 +77,9 @@ describe("ReturnForRevisionModal (R5)", () => {
     fetchMock.mockReset();
   });
 
-  it("валидирует причину, комментарий и периоды и отправляет reject с выбранными периодами", async () => {
+  it("валидирует причину, комментарий и периоды и вызывает POST /return с числовыми period_ids", async () => {
     fetchMock.mockResolvedValue(
-      jsonResponse({ ...target, id: 101, status: "rejected" }),
+      jsonResponse({ ...target, id: 101, status: "revision" }),
     );
     const onSubmitted = vi.fn<(result: ReturnForRevisionResult) => void>();
     const onClose = vi.fn();
@@ -110,7 +107,7 @@ describe("ReturnForRevisionModal (R5)", () => {
     );
     await userEvent.click(
       within(modal).getByRole("checkbox", {
-        name: "Изменить период: 12 июня 2026 — 12 июня 2026",
+        name: "Изменить период: 12 июня 2026",
       }),
     );
     await userEvent.click(within(modal).getByRole("button", { name: "Отправить" }));
@@ -123,7 +120,7 @@ describe("ReturnForRevisionModal (R5)", () => {
     await userEvent.click(within(modal).getByLabelText(/Коллизия взаимозаменяемости/));
     await userEvent.click(
       within(modal).getByRole("checkbox", {
-        name: "Изменить период: 12 июня 2026 — 12 июня 2026",
+        name: "Изменить период: 12 июня 2026",
       }),
     );
     await userEvent.type(
@@ -137,13 +134,14 @@ describe("ReturnForRevisionModal (R5)", () => {
     });
 
     const [url, init] = fetchMock.mock.calls[0] ?? [];
-    expect(String(url)).toContain("/api/v1/vacation-requests/101/reject");
+    expect(String(url)).toContain("/api/v1/vacation-requests/101/return");
     expect(init?.method).toBe("POST");
     const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
-    expect(String(body.comment)).toContain("Причина возврата: Коллизия взаимозаменяемости");
-    expect(String(body.comment)).toContain("Периоды к изменению: 12 июня 2026 — 12 июня 2026");
-    expect(String(body.comment)).not.toContain("1 июня 2026 — 14 июня 2026");
-    expect(String(body.comment)).toContain("На эти даты не остаётся аналитиков");
+    expect(body).toEqual({
+      reason: "collision",
+      period_ids: [502],
+      comment: "На эти даты не остаётся аналитиков",
+    });
 
     expect(onSubmitted).toHaveBeenCalledTimes(1);
     const result = onSubmitted.mock.calls[0]?.[0];
@@ -155,13 +153,9 @@ describe("ReturnForRevisionModal (R5)", () => {
       reasonLabel: "Коллизия взаимозаменяемости",
       comment: "На эти даты не остаётся аналитиков",
     });
-    expect(result?.periods.map((period) => period.id)).toEqual(["101-2"]);
-    expect(result?.notificationStub).toContain("демо-заглушка");
+    expect(result?.periods.map((period) => period.id)).toEqual(["502"]);
 
     const snapshot = getMockWorkflowSnapshot();
-    expect(snapshot.statusOverrides[101]).toBe("revision");
-    expect(snapshot.messagesByRequest[101]?.[0]?.kind).toBe("revision");
-    expect(snapshot.messagesByRequest[101]?.[0]?.text).toContain("Возврат на доработку");
     expect(
       snapshot.auditEvents.some(
         (event) => event.requestId === 101 && event.type === "returned",
@@ -212,11 +206,10 @@ describe("ReturnForRevisionModal (R5)", () => {
     expect(onSubmitted.mock.calls[0]?.[0]).toMatchObject({
       mode: "cancel-approval",
       reasonLabel: "Отмена согласования",
-      status: "revision",
+      status: "cancelled",
     });
 
     const snapshot = getMockWorkflowSnapshot();
-    expect(snapshot.statusOverrides[101]).toBe("revision");
     expect(
       snapshot.auditEvents.some(
         (event) => event.requestId === 101 && event.type === "approval_cancelled",
@@ -242,6 +235,5 @@ describe("ReturnForRevisionModal (R5)", () => {
       await within(modal).findByText("Заявка уже не может быть возвращена на доработку"),
     ).toBeInTheDocument();
     expect(onClose).not.toHaveBeenCalled();
-    expect(getMockWorkflowSnapshot().statusOverrides[101]).toBeUndefined();
   });
 });

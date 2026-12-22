@@ -334,7 +334,12 @@ async def test_cancel_approved_vacation_request_refunds_balance_including_past_d
     assert refund["created_by_employee_id"] == boss["id"]
     assert refund["created_by_employee_full_name"] == "Начальников Олег"
 
-    await cancel_vacation_request(client, future_request["id"], actor_employee_id=employee["id"])
+    await cancel_vacation_request(
+        client,
+        future_request["id"],
+        actor_employee_id=employee["id"],
+        comment="Отмена второго отпуска",
+    )
     balance_after_second = await get_vacation_balance(client, employee["id"])
     assert balance_after_second["used_days"] == 0
     assert balance_after_second["available_balance"] == 28
@@ -657,8 +662,8 @@ async def test_concurrent_cancel_approved_creates_single_refund(client: AsyncCli
     await approve_vacation_request(client, approved_request["id"])
 
     results = await asyncio.gather(
-        client.post(f"/api/v1/vacation-requests/{approved_request['id']}/cancel"),
-        client.post(f"/api/v1/vacation-requests/{approved_request['id']}/cancel"),
+        client.post(f"/api/v1/vacation-requests/{approved_request['id']}/cancel", json={"comment": "Конкурентная отмена"}),
+        client.post(f"/api/v1/vacation-requests/{approved_request['id']}/cancel", json={"comment": "Конкурентная отмена"}),
     )
     assert sorted(response.status_code for response in results) == [200, 409]
 

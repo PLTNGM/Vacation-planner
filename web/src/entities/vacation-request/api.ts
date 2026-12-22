@@ -16,7 +16,9 @@ import type {
   VacationRequestMessageCreateRequest,
   VacationRequestMessageResponse,
   VacationRequestResponse,
+  VacationRequestReturnRequest,
   VacationRequestSubmitRequest,
+  VacationRequestWithdrawRequest,
 } from "@/shared/api/types";
 
 /** Загружает пагинированный список заявок на отпуск с фильтрацией по сотруднику, статусу и диапазону дат. */
@@ -59,7 +61,15 @@ export function approveVacationRequest(
   return api.post<VacationRequestResponse>(endpoints.vacationRequests.approve(requestId), payload);
 }
 
-/** Отклоняет заявку на отпуск (временная основа возврата на доработку до появления статуса revision). */
+/** Возвращает pending-заявку на доработку (pending -> revision) с сохранением резерва (#105). */
+export function returnVacationRequest(
+  requestId: number,
+  payload: VacationRequestReturnRequest,
+): Promise<VacationRequestResponse> {
+  return api.post<VacationRequestResponse>(endpoints.vacationRequests.return(requestId), payload);
+}
+
+/** Отклоняет pending- или revision-заявку на отпуск с освобождением резерва. */
 export function rejectVacationRequest(
   requestId: number,
   payload: VacationRequestDecisionRequest = {},
@@ -67,7 +77,7 @@ export function rejectVacationRequest(
   return api.post<VacationRequestResponse>(endpoints.vacationRequests.reject(requestId), payload);
 }
 
-/** Отменяет согласование заявки на отпуск (R5, отдельное действие администратора). */
+/** Отменяет заявку: draft/pending/revision (manager/admin), approved — строго admin (#105). */
 export function cancelVacationRequest(
   requestId: number,
   payload: VacationRequestCancelRequest = {},
@@ -75,14 +85,14 @@ export function cancelVacationRequest(
   return api.post<VacationRequestResponse>(endpoints.vacationRequests.cancel(requestId), payload);
 }
 
-/** Создаёт черновик заявки с несколькими периодами (контракт #99). */
+/** Создаёт черновик заявки с несколькими периодами (контракт #104). */
 export function createVacationDraft(
   payload: VacationRequestDraftCreateRequest,
 ): Promise<VacationRequestResponse> {
   return api.post<VacationRequestResponse>(endpoints.vacationRequests.list, payload);
 }
 
-/** Обновляет черновик/заявку на доработке (контракт #99). */
+/** Обновляет черновик/заявку на доработке (контракт #104). */
 export function updateVacationDraft(
   requestId: number,
   payload: VacationRequestDraftUpdateRequest,
@@ -106,15 +116,15 @@ export function submitVacationRequest(
   return api.post<VacationRequestResponse>(endpoints.vacationRequests.submit(requestId), payload);
 }
 
-/** Отзывает pending-заявку до начала проверки руководителем (контракт #99). */
+/** Отзывает заявку её владельцем (draft | pending | revision -> withdrawn, #105). */
 export function withdrawVacationRequest(
   requestId: number,
-  payload: VacationRequestCancelRequest = {},
+  payload: VacationRequestWithdrawRequest = {},
 ): Promise<VacationRequestResponse> {
   return api.post<VacationRequestResponse>(endpoints.vacationRequests.withdraw(requestId), payload);
 }
 
-/** Загружает ленту сообщений по заявке (контракт #99). */
+/** Загружает ленту сообщений по заявке (#105). */
 export function listVacationRequestMessages(
   requestId: number,
   signal?: AbortSignal,
@@ -125,7 +135,7 @@ export function listVacationRequestMessages(
   );
 }
 
-/** Добавляет сообщение/комментарий сотрудника в ленту заявки (контракт #99). */
+/** Добавляет сообщение/комментарий в ленту заявки (#105). */
 export function createVacationRequestMessage(
   requestId: number,
   payload: VacationRequestMessageCreateRequest,

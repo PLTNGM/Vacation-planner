@@ -1,9 +1,10 @@
 from collections.abc import Sequence
 from datetime import date, datetime
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
+from src.models.request_message import RequestMessageAuthorRole, RequestMessageKind
 from src.models.vacation_request import VacationRequestStatus
 from src.schemas.collisions import ActiveVacationStatus, CollisionIntervalResponse
 from src.schemas.common import normalize_optional_text
@@ -11,6 +12,15 @@ from src.schemas.compliance import EmployeeComplianceResponse
 from src.schemas.vacations import MAX_PERIODS, MAX_TOTAL_CALENDAR_DAYS, VacationPeriodInput
 
 MAX_COMMENT_LENGTH = 800
+
+RevisionReasonCode = Literal["collision", "forbidden_dates", "min_continuous", "other"]
+
+REVISION_REASON_LABELS: dict[RevisionReasonCode, str] = {
+    "collision": "Коллизия взаимозаменяемости",
+    "forbidden_dates": "Запретные даты",
+    "min_continuous": "Не хватает непрерывной части",
+    "other": "Другая причина",
+}
 
 
 class PeriodBoundsError(ValueError):
@@ -137,10 +147,66 @@ class VacationRequestApproveDecision(VacationRequestDecision):
     force: bool = False
 
 
+class VacationRequestReturn(VacationRequestDecision):
+    """Схема возврата pending-заявки на доработку (R5)."""
+
+    reason: RevisionReasonCode
+    period_ids: list[StrictInt] = Field(min_length=1)
+
+    @field_validator("period_ids")
+    @classmethod
+    def _validate_period_ids(cls, period_ids: list[int]) -> list[int]:
+        """Проверяет положительность и уникальность идентификаторов периодов в запросе."""
+        seen: set[int] = set()
+        for period_id in period_ids:
+            if period_id < 1:
+                raise ValueError("Идентификатор периода должен быть положительным целым числом")
+            if period_id in seen:
+                raise ValueError(f"Дублирующийся идентификатор периода id={period_id} в одном запросе")
+            seen.add(period_id)
+        return period_ids
+
+    @model_validator(mode="after")
+    def _require_comment_for_other_reason(self) -> Self:
+        """Требует непустой комментарий при причине возврата 'other'."""
+        if self.reason == "other" and self.comment is None:
+            raise ValueError("Для причины 'other' комментарий обязателен")
+        return self
+
+
+class VacationRequestWithdraw(_VacationRequestCommentBase):
+    """Схема отзыва заявки её владельцем (draft | pending | revision -> withdrawn)."""
+
+
 class VacationRequestCancel(_VacationRequestCommentBase):
     """Схема отмены заявки на отпуск."""
 
     actor_employee_id: StrictInt | None = Field(default=None, ge=1)
+
+
+class RequestMessageCreate(BaseModel):
+    """Схема создания сообщения или комментария в ленте заявки."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    text: str = Field(min_length=1, max_length=MAX_COMMENT_LENGTH)
+    period_id: StrictInt | None = Field(default=None, ge=1)
+    kind: Literal["message", "comment"] = "message"
+
+
+class RequestMessageResponse(BaseModel):
+    """Сообщение ленты переписки по заявке на отпуск."""
+
+    id: int
+    request_id: int
+    period_id: int | None
+    author_account_id: int | None
+    author_name: str
+    author_role: RequestMessageAuthorRole
+    kind: RequestMessageKind
+    reason: str | None
+    text: str
+    created_at: datetime
 
 
 class VacationRequestPeriodResponse(BaseModel):

@@ -4,7 +4,7 @@ import { useCallback, useContext, useId, useState } from "react";
 import { AuthContext } from "@/app/providers/auth-context";
 import {
   useCancelVacationRequestMutation,
-  useRejectVacationRequestMutation,
+  useReturnVacationRequestMutation,
 } from "@/entities/vacation-request";
 import {
   recordApprovalCancellation,
@@ -39,8 +39,8 @@ export type ReturnForRevisionModalProps = {
 
 /**
  * R5 · «Вернуть на доработку» (а также «Отменить согласование» для администратора).
- * Причина и периоды обязательны; действие вызывает существующий reject/cancel API,
- * а статус «На доработке» и события истории фиксируются в mock-слое до backend-контракта.
+ * Вызывает реальные API POST /return и POST /cancel (#105); события истории
+ * временно дублируются в mock-слое до появления audit/protocol (#106).
  */
 export function ReturnForRevisionModal({
   open,
@@ -64,9 +64,9 @@ export function ReturnForRevisionModal({
   const [touched, setTouched] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
-  const rejectMutation = useRejectVacationRequestMutation();
+  const returnMutation = useReturnVacationRequestMutation();
   const cancelMutation = useCancelVacationRequestMutation();
-  const isSubmitting = rejectMutation.isPending || cancelMutation.isPending;
+  const isSubmitting = returnMutation.isPending || cancelMutation.isPending;
   const isCancel = mode === "cancel-approval";
   const handleClose = useCallback(() => {
     if (!isSubmitting) onClose();
@@ -123,9 +123,20 @@ export function ReturnForRevisionModal({
           authorName: resolvedAuthor,
         });
       } else {
-        await rejectMutation.mutateAsync({
+        const numericPeriodIds = selectedPeriods
+          .map((period) => Number(period.id))
+          .filter((id) => Number.isInteger(id) && id >= 1);
+        if (numericPeriodIds.length !== selectedPeriods.length) {
+          setSubmitError("Не удалось определить идентификаторы выбранных периодов.");
+          return;
+        }
+        await returnMutation.mutateAsync({
           requestId: target.requestId,
-          payload: { comment: composedComment },
+          payload: {
+            reason: reasonCode as RevisionReasonCode,
+            period_ids: numericPeriodIds,
+            comment: comment.trim() || null,
+          },
         });
         recordReturnForRevision({
           requestId: target.requestId,
@@ -150,7 +161,7 @@ export function ReturnForRevisionModal({
         periods: selectedPeriods,
         mode,
         composedComment,
-        status: "revision",
+        status: isCancel ? "cancelled" : "revision",
         notificationStub: isCancel
           ? CANCEL_APPROVAL_NOTIFICATION_STUB
           : REVISION_NOTIFICATION_STUB,

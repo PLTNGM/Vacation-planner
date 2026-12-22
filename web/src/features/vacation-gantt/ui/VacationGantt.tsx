@@ -21,10 +21,7 @@ import { useNavigate } from "react-router-dom";
 import { useCalendarQuery } from "@/entities/calendar";
 import { useAllControlGroupsQuery } from "@/entities/control-group";
 import { useControlGroupGanttQueries } from "@/entities/gantt";
-import {
-  RequestMessageFeed,
-  useMockWorkflow,
-} from "@/features/manager-workflow";
+import { RequestMessageFeed } from "@/features/manager-workflow";
 import { isApiError } from "@/shared/api/errors";
 import type {
   CollisionIntervalResponse,
@@ -339,14 +336,13 @@ function SelectionPanel({
   onReturnForRevision?: (context: GanttVacationActionContext) => void;
   readOnly?: boolean;
 }) {
-  const workflow = useMockWorkflow();
   let eyebrow = "";
   let title = "";
   let body: ReactNode = null;
 
   if (selection.type === "vacation") {
     const { member, vacation } = selection;
-    const effectiveStatus = workflow.statusOverrides[vacation.request_id] ?? vacation.status;
+    const effectiveStatus = vacation.status;
     eyebrow = "Период отпуска";
     title = member.full_name;
     body = (
@@ -469,12 +465,7 @@ function SelectionPanel({
               <span className="min-w-0 truncate font-semibold text-ink">
                 {participant.full_name}
               </span>
-              <StatusBadge
-                status={
-                  workflow.statusOverrides[participant.request_id] ??
-                  participant.request_status
-                }
-              />
+              <StatusBadge status={participant.request_status} />
             </li>
           ))}
         </ul>
@@ -643,7 +634,6 @@ export function VacationGantt({
   subtitle,
 }: VacationGanttProps) {
   const navigate = useNavigate();
-  const workflow = useMockWorkflow();
   const groupsQuery = useAllControlGroupsQuery({ status: "active" });
   const calendarQuery = useCalendarQuery({ year });
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -1560,12 +1550,11 @@ export function VacationGantt({
                           selection.vacation.request_id === vacation.request_id &&
                           selection.member.employee_id === member.employee_id &&
                           selection.group.control_group_id === group.control_group_id;
-                        const effectiveStatus =
-                          workflow.statusOverrides[vacation.request_id] ?? vacation.status;
+                        const effectiveStatus = vacation.status;
                         const effectiveStatusLabel = getStatusLabel(effectiveStatus);
                         return (
                           <button
-                            key={vacation.request_id}
+                            key={vacation.period_id ?? vacation.request_id}
                             type="button"
                             title={getVacationBarTitle(
                               member,

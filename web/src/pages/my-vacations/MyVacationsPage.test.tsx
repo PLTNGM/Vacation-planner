@@ -12,14 +12,10 @@ import {
 import { ToastProvider } from "@/app/providers/ToastProvider";
 import { YearProvider } from "@/app/providers/YearProvider";
 import {
-  resetEmployeeStore,
-} from "@/features/employee-vacations";
-import {
   getMockWorkflowSnapshot,
-  recordReturnForRevision,
   resetMockWorkflowStore,
 } from "@/features/manager-workflow";
-import type { VacationRequestResponse } from "@/shared/api/types";
+import type { VacationRequestMessageResponse, VacationRequestResponse } from "@/shared/api/types";
 
 import { MyVacationsPage } from "./MyVacationsPage";
 
@@ -170,13 +166,18 @@ function renderPage() {
 
 type MockOptions = {
   requests?: VacationRequestResponse[];
+  messagesByRequest?: Record<number, VacationRequestMessageResponse[]>;
   cancelled?: boolean;
 };
 
 function mockApi(options: MockOptions = {}) {
   const requests: VacationRequestResponse[] = (options.requests ?? []).map((req) => ({ ...req }));
+  const messagesByRequest: Record<number, VacationRequestMessageResponse[]> = {
+    ...(options.messagesByRequest ?? {}),
+  };
   let nextId = 700;
   let nextPeriodId = 7000;
+  let nextMessageId = 9000;
   const fetchMock = vi.fn<typeof fetch>((input, init) => {
     const url = new URL(String(input), "http://localhost");
     const method = init?.method ?? "GET";
@@ -384,16 +385,43 @@ function mockApi(options: MockOptions = {}) {
         }),
       );
     }
-    const cancelMatch = /^\/api\/v1\/vacation-requests\/(\d+)\/cancel$/.exec(url.pathname);
-    if (cancelMatch && method === "POST") {
-      const requestId = Number(cancelMatch[1]);
+    const withdrawMatch = /^\/api\/v1\/vacation-requests\/(\d+)\/withdraw$/.exec(url.pathname);
+    if (withdrawMatch && method === "POST") {
+      const requestId = Number(withdrawMatch[1]);
       const target = requests.find((item) => item.id === requestId);
       if (target) {
-        target.status = "cancelled";
+        target.status = "withdrawn";
         target.updated_at = "2026-01-15T13:00:00Z";
         return Promise.resolve(jsonResponse(target));
       }
-      return Promise.resolve(jsonResponse({ ...requests[0], status: "cancelled" }));
+      return Promise.resolve(jsonResponse({ ...requests[0], status: "withdrawn" }));
+    }
+    const messagesMatch = /^\/api\/v1\/vacation-requests\/(\d+)\/messages$/.exec(url.pathname);
+    if (messagesMatch && method === "GET") {
+      const requestId = Number(messagesMatch[1]);
+      return Promise.resolve(jsonResponse(messagesByRequest[requestId] ?? []));
+    }
+    if (messagesMatch && method === "POST") {
+      const requestId = Number(messagesMatch[1]);
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        text: string;
+        period_id?: number | null;
+        kind?: "message" | "comment";
+      };
+      const createdMessage: VacationRequestMessageResponse = {
+        id: nextMessageId++,
+        request_id: requestId,
+        period_id: body.period_id ?? null,
+        author_account_id: employeeUser.id,
+        author_name: employeeUser.name,
+        author_role: "employee",
+        kind: body.kind ?? "message",
+        reason: null,
+        text: body.text,
+        created_at: "2026-01-16T12:00:00Z",
+      };
+      messagesByRequest[requestId] = [...(messagesByRequest[requestId] ?? []), createdMessage];
+      return Promise.resolve(jsonResponse(createdMessage, 201));
     }
     throw new Error(`Unexpected request: ${method} ${url.pathname}${url.search}`);
   });
@@ -412,7 +440,6 @@ function fillPeriod(index: number, startDate: string, endDate: string) {
 
 describe("MyVacationsPage (C2–C4)", () => {
   beforeEach(() => {
-    resetEmployeeStore();
     resetMockWorkflowStore();
     window.localStorage.clear();
   });
@@ -492,12 +519,12 @@ describe("MyVacationsPage (C2–C4)", () => {
     expect(
       fetchMock.mock.calls.some(
         ([input, init]) =>
-          /\/api\/v1\/vacation-requests\/700\/cancel$/.test(
+          /\/api\/v1\/vacation-requests\/700\/withdraw$/.test(
             new URL(String(input), "http://localhost").pathname,
           ) && init?.method === "POST",
       ),
     ).toBe(true);
-    expect((await screen.findAllByText("Отменена")).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText("Отозвана")).length).toBeGreaterThan(0);
 
     const calculateCalls = fetchMock.mock.calls.filter(
       ([input]) => new URL(String(input), "http://localhost").pathname === "/api/v1/vacations/calculate",
@@ -533,28 +560,51 @@ describe("MyVacationsPage (C2–C4)", () => {
   });
 
   it("показывает замечания руководителя, конфликтный период, ответ и повторную отправку", async () => {
-    recordReturnForRevision({
-      requestId: 501,
-      groupId: 1,
-      reasonLabel: "Коллизия взаимозаменяемости",
-      comment: "Выберите другие даты",
-      periodLabel: "1 июня 2026 — 14 июня 2026",
-      periods: [
-        {
-          id: "501",
-          label: "1 июня 2026 — 14 июня 2026",
-          startDate: "2026-06-01",
-          endDate: "2026-06-14",
-        },
+    const fetchMock = mockApi({
+      requests: [
+        makeApiRequest({
+          status: "revision",
+          reviewer_id: 1,
+          reviewer_full_name: "Ярослав Вотинов",
+          reviewed_at: "2026-01-16T10:00:00Z",
+          decision_comment: "Выберите другие даты",
+          periods: [
+            {
+              id: 5010,
+              start_date: "2026-06-01",
+              end_date: "2026-06-14",
+              calendar_days: 14,
+              vacation_days: 14,
+              excluded_holidays: 0,
+              unverified_years: [],
+              needs_revision: true,
+              revision_note: "Выберите другие даты",
+              sort_order: 0,
+            },
+          ],
+        }),
       ],
-      authorName: "Ярослав Вотинов",
+      messagesByRequest: {
+        501: [
+          {
+            id: 1,
+            request_id: 501,
+            period_id: 5010,
+            author_account_id: 1,
+            author_name: "Ярослав Вотинов",
+            author_role: "manager",
+            kind: "revision",
+            reason: "collision",
+            text: "Коллизия взаимозаменяемости: Выберите другие даты",
+            created_at: "2026-01-16T10:00:00Z",
+          },
+        ],
+      },
     });
-    mockApi({ requests: [makeApiRequest()] });
     renderPage();
 
     const banner = await screen.findByRole("status", { name: "Замечания руководителя" });
     expect(banner).toHaveTextContent("Заявка возвращена на доработку");
-    expect(banner).toHaveTextContent("Коллизия взаимозаменяемости");
     expect(banner).toHaveTextContent("Выберите другие даты");
 
     expect(
@@ -563,9 +613,9 @@ describe("MyVacationsPage (C2–C4)", () => {
     ).toBeGreaterThan(0);
     expect(screen.getByText("Нужно изменить")).toBeInTheDocument();
 
-    const feed = screen.getByRole("region", { name: "Сообщения по заявке" });
+    const feed = await screen.findByRole("region", { name: "Сообщения по заявке" });
     expect(
-      within(feed).getByText(/Возврат на доработку \(1 июня 2026/),
+      within(feed).getByText("Коллизия взаимозаменяемости: Выберите другие даты"),
     ).toBeInTheDocument();
 
     await userEvent.type(
@@ -576,7 +626,14 @@ describe("MyVacationsPage (C2–C4)", () => {
     await waitFor(() => {
       expect(within(feed).getByText("Согласна перенести на июль")).toBeInTheDocument();
     });
-    expect(getMockWorkflowSnapshot().messagesByRequest[501]?.some((message) => message.authorRole === "employee")).toBe(true);
+    expect(
+      fetchMock.mock.calls.some(
+        ([input, init]) =>
+          /\/api\/v1\/vacation-requests\/501\/messages$/.test(
+            new URL(String(input), "http://localhost").pathname,
+          ) && init?.method === "POST",
+      ),
+    ).toBe(true);
 
     fillPeriod(1, "2026-07-01", "2026-07-14");
     await waitFor(() => {
@@ -594,8 +651,6 @@ describe("MyVacationsPage (C2–C4)", () => {
     );
 
     expect(await screen.findByText("Заявка отправлена повторно")).toBeInTheDocument();
-    expect(getMockWorkflowSnapshot().statusOverrides[501]).toBe("pending");
-    expect(getMockWorkflowSnapshot().revisionByRequest[501]).toBeUndefined();
     expect(
       getMockWorkflowSnapshot().auditEvents.some((event) => event.type === "resubmitted"),
     ).toBe(true);
@@ -621,7 +676,7 @@ describe("MyVacationsPage (C2–C4)", () => {
     ).toBe(true);
   });
 
-  it("отзывает заявку из существующего API через cancel", async () => {
+  it("отзывает заявку через POST /withdraw", async () => {
     const fetchMock = mockApi({ requests: [makeApiRequest()] });
     renderPage();
 
@@ -631,12 +686,12 @@ describe("MyVacationsPage (C2–C4)", () => {
     await userEvent.click(within(confirm).getByRole("button", { name: "Отозвать" }));
 
     expect(await screen.findByText("Заявка отозвана")).toBeInTheDocument();
-    const cancelCall = fetchMock.mock.calls.find(
+    const withdrawCall = fetchMock.mock.calls.find(
       ([input, init]) =>
-        /\/api\/v1\/vacation-requests\/501\/cancel$/.test(
+        /\/api\/v1\/vacation-requests\/501\/withdraw$/.test(
           new URL(String(input), "http://localhost").pathname,
         ) && init?.method === "POST",
     );
-    expect(cancelCall).toBeDefined();
+    expect(withdrawCall).toBeDefined();
   });
 });

@@ -1,11 +1,7 @@
-import type { VacationRequestStatus } from "@/shared/api/types";
+import type { RevisionReasonCode, VacationRequestStatus } from "@/shared/api/types";
 import { formatDateRu } from "@/shared/lib/date";
 
-export type RevisionReasonCode =
-  | "collision"
-  | "forbidden_dates"
-  | "min_continuous"
-  | "other";
+export type { RevisionReasonCode };
 
 export type RevisionReason = {
   code: RevisionReasonCode;
@@ -81,7 +77,7 @@ export type ReturnForRevisionPayload = {
 };
 
 export type ReturnForRevisionResult = ReturnForRevisionPayload & {
-  status: "revision";
+  status: "revision" | "cancelled";
   notificationStub: string;
   createdAt: string;
 };
@@ -92,10 +88,10 @@ export const REVISION_FORM_LIMITS = {
 } as const;
 
 export const REVISION_NOTIFICATION_STUB =
-  "Уведомление сотруднику «Заявка возвращена на доработку» — демо-заглушка до появления backend-контракта workflow-уведомлений (#89).";
+  "Заявка переведена в статус «На доработке» на сервере; замечание сохранено в ленте заявки (request_messages).";
 
 export const CANCEL_APPROVAL_NOTIFICATION_STUB =
-  "Уведомление сотруднику об отмене согласования — демо-заглушка до появления backend-контракта workflow-уведомлений (#89).";
+  "Согласование отменено на сервере; списанные дни возвращены на баланс сотрудника.";
 
 export function formatRevisionPeriod(startDate: string, endDate: string): string {
   return startDate === endDate
@@ -118,6 +114,7 @@ export function createRevisionPeriod(
 
 export function createReturnTargetFromPeriod(input: {
   requestId: number;
+  periodId?: number;
   groupId: number | null;
   groupName: string | null;
   employeeId: number | null;
@@ -126,17 +123,22 @@ export function createReturnTargetFromPeriod(input: {
   endDate: string;
   status: RevisionRequestStatus;
   source: "approval" | "gantt";
+  periods?: RevisionPeriod[];
   extraPeriods?: RevisionPeriod[];
 }): ReturnForRevisionTarget {
-  const basePeriods = [createRevisionPeriod(input.requestId, input.startDate, input.endDate)];
+  const basePeriods =
+    input.periods && input.periods.length > 0
+      ? input.periods
+      : [createRevisionPeriod(input.periodId ?? input.requestId, input.startDate, input.endDate)];
   const periods = [...basePeriods, ...(input.extraPeriods ?? [])];
+  const periodLabel = basePeriods.map((period) => period.label).join("; ");
   return {
     requestId: input.requestId,
     groupId: input.groupId,
     groupName: input.groupName,
     employeeId: input.employeeId,
     employeeName: input.employeeName,
-    periodLabel: basePeriods[0].label,
+    periodLabel,
     periods,
     status: input.status,
     source: input.source,

@@ -211,9 +211,11 @@ def ensure_employee_visible_in_directory(scope: AccessScope, employee_id: int) -
 
 
 def ensure_request_visible_to_viewer(scope: AccessScope, employee_id: int, request_status: StrEnum | str) -> None:
-    """Проверяет доступ к заявке по области ответственности и скрывает черновики от manager и коллег."""
-    ensure_employee_in_strict_scope(scope, employee_id)
-    if scope.role == SystemRole.MANAGER and is_draft_status(request_status):
+    """Проверяет доступ к заявке по области ответственности и скрывает чужие черновики от manager и коллег."""
+    is_own_request = scope.own_employee_id is not None and employee_id == scope.own_employee_id
+    if not is_own_request:
+        ensure_employee_in_strict_scope(scope, employee_id)
+    if scope.role == SystemRole.MANAGER and is_draft_status(request_status) and not is_own_request:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=FORBIDDEN_DRAFT_DETAIL)
 
 
