@@ -24,12 +24,13 @@ export const endpoints = {
     list: "/vacation-requests",
     detail: (id: number | string) => `/vacation-requests/${id}`,
     approve: (id: number | string) => `/vacation-requests/${id}/approve`,
+    return: (id: number | string) => `/vacation-requests/${id}/return`,
     reject: (id: number | string) => `/vacation-requests/${id}/reject`,
     cancel: (id: number | string) => `/vacation-requests/${id}/cancel`,
-    /** Контракты сценариев сотрудника (#99, ожидают backend-реализации). */
     submit: (id: number | string) => `/vacation-requests/${id}/submit`,
     withdraw: (id: number | string) => `/vacation-requests/${id}/withdraw`,
     messages: (id: number | string) => `/vacation-requests/${id}/messages`,
+    /** Контракт истории заявки (#106). */
     history: (id: number | string) => `/vacation-requests/${id}/history`,
     previewCollisions: "/vacation-requests/preview-collisions",
   },

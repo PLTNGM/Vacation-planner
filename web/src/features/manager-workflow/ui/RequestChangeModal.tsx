@@ -1,6 +1,7 @@
 import { useId, useMemo, useState } from "react";
 
 import { useDispatchCollisionNotificationsMutation } from "@/entities/notification";
+import { useCreateVacationRequestMessageMutation } from "@/entities/vacation-request";
 import { isApiError } from "@/shared/api/errors";
 import type {
   CollisionNotificationDispatchResponse,
@@ -31,7 +32,7 @@ export type ChangeRequestTarget = {
 
 type TemplateId = "move" | "substitute" | "custom";
 
-const MAX_MESSAGE_LENGTH = 500;
+const MAX_MESSAGE_LENGTH = 800;
 
 const TEMPLATE_OPTIONS: { value: TemplateId; label: string }[] = [
   { value: "move", label: "Перенести отпуск из-за коллизии" },
@@ -80,6 +81,7 @@ export function RequestChangeModal({
   const [touched, setTouched] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const dispatchMutation = useDispatchCollisionNotificationsMutation();
+  const createMessageMutation = useCreateVacationRequestMessageMutation();
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const selectedRecipients = target.recipients.filter((recipient) =>
@@ -92,7 +94,7 @@ export function RequestChangeModal({
   const isTooLong = trimmedMessage.length > MAX_MESSAGE_LENGTH;
   const noRecipients = selectedRecipients.length === 0;
   const isValid = !isEmpty && !isTooLong && !noRecipients;
-  const isSubmitting = dispatchMutation.isPending;
+  const isSubmitting = dispatchMutation.isPending || createMessageMutation.isPending;
 
   const toggleRecipient = (employeeId: number) => {
     setSelectedIds((current) =>
@@ -124,9 +126,13 @@ export function RequestChangeModal({
     if (!isValid) return;
     setSubmitError(null);
     try {
-      const requestIds = selectedRecipients
-        .map((recipient) => recipient.requestId)
-        .filter((requestId): requestId is number => typeof requestId === "number");
+      const requestIds = Array.from(
+        new Set(
+          selectedRecipients
+            .map((recipient) => recipient.requestId)
+            .filter((requestId): requestId is number => typeof requestId === "number"),
+        ),
+      );
       const response = await dispatchMutation.mutateAsync({
         control_group_id: target.groupId,
         role_id: target.roleId ?? null,
@@ -135,6 +141,14 @@ export function RequestChangeModal({
         recipient_employee_ids: selectedRecipients.map((recipient) => recipient.employeeId),
         message: trimmedMessage,
       });
+      await Promise.all(
+        requestIds.map((requestId) =>
+          createMessageMutation.mutateAsync({
+            requestId,
+            payload: { text: trimmedMessage, kind: "message" },
+          }),
+        ),
+      );
       recordChangeRequest({
         groupId: target.groupId,
         requestIds,
@@ -332,9 +346,8 @@ export function RequestChangeModal({
         ) : null}
 
         <p className="rounded-[8px] border border-line-soft bg-surface-soft px-3 py-2 text-[10.5px] leading-[14px] text-muted">
-          После отправки заявка получит демо-статус «На доработке», сообщение появится в
-          ленте по заявке и в истории. Отправка уведомления выполняется через существующий
-          API; хранение сообщений требует будущего контракта request_messages.
+          После отправки уведомление о коллизии и сообщение в ленте заявки сохраняются на
+          сервере (request_messages).
         </p>
       </div>
     </Modal>

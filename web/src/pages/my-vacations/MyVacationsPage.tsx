@@ -13,7 +13,7 @@ import { useResponsibleManagersQuery } from "@/entities/employee";
 import { useVacationBalanceQuery } from "@/entities/vacation-balance";
 import {
   useAllVacationRequestsQuery,
-  useCancelVacationRequestMutation,
+  useWithdrawVacationRequestMutation,
 } from "@/entities/vacation-request";
 import {
   buildRequestHistoryEvents,
@@ -28,8 +28,6 @@ import {
   localTodayIso,
   MyVacationDraftEditor,
   resolveEmployeeRequests,
-  useEmployeeStore,
-  withdrawEmployeeRequest,
   type EmployeeRequestView,
 } from "@/features/employee-vacations";
 import { formatWorkflowTime, useMockWorkflow } from "@/features/manager-workflow";
@@ -187,7 +185,7 @@ export function MyVacationsPage() {
   const [selectedRequestId, setSelectedRequestId] = useState<number | null>(null);
   const [newDraftOpen, setNewDraftOpen] = useState(false);
   const [withdrawOpen, setWithdrawOpen] = useState(false);
-  const cancelMutation = useCancelVacationRequestMutation();
+  const withdrawMutation = useWithdrawVacationRequestMutation();
 
   const campaignsQuery = useAllCampaignsQuery();
   const campaigns = useMemo(
@@ -211,30 +209,14 @@ export function MyVacationsPage() {
   );
   const calendarQuery = useCalendarQuery({ year: selectedYear }, { enabled: Boolean(selectedYear) });
 
-  const employeeStore = useEmployeeStore();
-  const localStoreRequests = useMemo(
-    () =>
-      employeeStore.requests.filter(
-        (request) => request.employeeId === employeeId && request.year === selectedYear,
-      ),
-    [employeeStore.requests, employeeId, selectedYear],
-  );
   const allRequests = useMemo(() => {
     if (employeeId === null) return [];
     return resolveEmployeeRequests({
       apiRequests: requestsQuery.data?.items ?? [],
-      localRequests: localStoreRequests,
       employeeId,
       year: selectedYear,
-      workflow,
     });
-  }, [
-    employeeId,
-    requestsQuery.data?.items,
-    localStoreRequests,
-    selectedYear,
-    workflow,
-  ]);
+  }, [employeeId, requestsQuery.data?.items, selectedYear]);
 
   const activeRequest =
     allRequests.find((request) => request.id === selectedRequestId) ??
@@ -317,14 +299,10 @@ export function MyVacationsPage() {
   const handleConfirmWithdraw = async () => {
     if (!activeRequest) return;
     try {
-      if (activeRequest.source === "api") {
-        await cancelMutation.mutateAsync({
-          requestId: activeRequest.id,
-          payload: { comment: "Отзыв заявки сотрудником" },
-        });
-      } else {
-        withdrawEmployeeRequest(activeRequest.id);
-      }
+      await withdrawMutation.mutateAsync({
+        requestId: activeRequest.id,
+        payload: { comment: "Отзыв заявки сотрудником" },
+      });
       setWithdrawOpen(false);
       notify({
         title: "Заявка отозвана",
@@ -455,7 +433,7 @@ export function MyVacationsPage() {
             руководителю до дедлайна. Черновик можно сохранить и вернуться к нему позже.
           </p>
           <p className="mt-1.5 text-[10.5px] leading-[13px] text-faint">
-            Черновик, отправка и доработка работают в демо-режиме до реализации backend-контракта #99.
+            Черновик, отправка, отзыв и доработка сохраняются на сервере.
           </p>
         </Card>
       </section>
@@ -554,7 +532,7 @@ export function MyVacationsPage() {
         {showReadOnly && activeRequest ? (
           <ReadOnlyRequestCard
             request={activeRequest}
-            isWithdrawing={cancelMutation.isPending}
+            isWithdrawing={withdrawMutation.isPending}
             canCreateNew={campaignAllowsNew}
             onWithdraw={() => setWithdrawOpen(true)}
             onCreateNew={() => setNewDraftOpen(true)}
@@ -662,12 +640,12 @@ export function MyVacationsPage() {
       <ConfirmModal
         open={withdrawOpen}
         title="Отозвать заявку?"
-        description="Заявка вернётся в редактирование; руководитель увидит, что она отозвана сотрудником."
+        description="Заявка получит статус «Отозвана»; зарезервированные дни будут освобождены."
         confirmLabel="Отозвать"
-        isLoading={cancelMutation.isPending}
+        isLoading={withdrawMutation.isPending}
         onConfirm={handleConfirmWithdraw}
         onCancel={() => {
-          if (!cancelMutation.isPending) setWithdrawOpen(false);
+          if (!withdrawMutation.isPending) setWithdrawOpen(false);
         }}
       />
     </div>

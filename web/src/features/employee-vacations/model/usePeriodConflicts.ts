@@ -2,9 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 
 import { previewVacationCollisions } from "@/entities/vacation-request";
 
-import type { EmployeePeriodDraft } from "./employee-store";
 import {
   getRevisionConflictMessages,
+  type EmployeePeriodDraft,
   type PeriodConflictInfo,
 } from "./vacations";
 

@@ -299,20 +299,8 @@ export function ApprovalDetailCard({
         ) : item.effectiveStatus === "revision" ? (
           <div className="flex flex-col gap-2">
             <p className="rounded-[8px] border border-line-soft bg-surface-soft px-3 py-2 text-[11px] leading-[15px] text-muted">
-              Заявка возвращена на доработку. Демо-статус «На доработке» хранится в памяти вкладки
-              до появления backend-статуса revision.
+              Заявка возвращена на доработку и ожидает повторной отправки сотрудником.
             </p>
-            {onReturnForRevision ? (
-              <div>
-                <Button
-                  variant="secondary"
-                  onClick={onReturnForRevision}
-                  disabled={isApproving}
-                >
-                  Вернуть на доработку
-                </Button>
-              </div>
-            ) : null}
           </div>
         ) : null}
 

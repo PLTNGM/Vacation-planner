@@ -21,6 +21,7 @@ import {
 } from "@/features/approval";
 import {
   createReturnTargetFromPeriod,
+  createRevisionPeriod,
   ReturnForRevisionModal,
   type ReturnForRevisionMode,
   type ReturnForRevisionResult,
@@ -33,7 +34,7 @@ import {
   useAllVacationRequestsQuery,
   useApproveVacationRequestMutation,
 } from "@/entities/vacation-request";
-import { recordApprovalDecision, useMockWorkflow } from "@/features/manager-workflow";
+import { recordApprovalDecision } from "@/features/manager-workflow";
 import { isApiError } from "@/shared/api/errors";
 import { Card, EmptyState, Skeleton } from "@/shared/ui";
 
@@ -48,7 +49,6 @@ export function ApprovalsPage() {
   const navigate = useNavigate();
   const { notify } = useToast();
   const { selectedYear } = useSelectedYear();
-  const workflow = useMockWorkflow();
   const approveMutation = useApproveVacationRequestMutation();
 
   const [groupFilter, setGroupFilter] = useState<number | "all">("all");
@@ -89,8 +89,8 @@ export function ApprovalsPage() {
   );
 
   const items = useMemo(
-    () => buildApprovalItems(requests, employees, ganttsQuery.data, workflow.statusOverrides),
-    [requests, employees, ganttsQuery.data, workflow.statusOverrides],
+    () => buildApprovalItems(requests, employees, ganttsQuery.data),
+    [requests, employees, ganttsQuery.data],
   );
 
   const filteredItems = useMemo(
@@ -187,6 +187,9 @@ export function ApprovalsPage() {
         employeeName,
         startDate: firstPeriod?.start_date ?? "",
         endDate: firstPeriod?.end_date ?? "",
+        periods: request.periods.map((period) =>
+          createRevisionPeriod(period.id, period.start_date, period.end_date),
+        ),
         status: item.effectiveStatus,
         source: "approval",
       }),
@@ -207,6 +210,9 @@ export function ApprovalsPage() {
         employeeName,
         startDate: firstPeriod?.start_date ?? "",
         endDate: firstPeriod?.end_date ?? "",
+        periods: request.periods.map((period) =>
+          createRevisionPeriod(period.id, period.start_date, period.end_date),
+        ),
         status: item.effectiveStatus,
         source: "approval",
       }),

@@ -703,6 +703,23 @@ export type VacationRequestApproveRequest = VacationRequestDecisionRequest & {
   force?: boolean;
 };
 
+export type RevisionReasonCode =
+  | "collision"
+  | "forbidden_dates"
+  | "min_continuous"
+  | "other";
+
+export type VacationRequestReturnRequest = {
+  reason: RevisionReasonCode;
+  period_ids: number[];
+  comment?: string | null;
+  reviewer_id?: number | null;
+};
+
+export type VacationRequestWithdrawRequest = {
+  comment?: string | null;
+};
+
 export type VacationRequestCancelRequest = {
   comment?: string | null;
   actor_employee_id?: number | null;
@@ -737,20 +754,24 @@ export type VacationRequestDraftUpdateRequest = {
   comment?: string | null;
 };
 
-/** Сообщение ленты по заявке (контракт #99, request_messages). */
+/** Сообщение ленты по заявке (контракт #105, request_messages). */
 export type VacationRequestMessageResponse = {
   id: number;
   request_id: number;
-  author_id: number | null;
+  period_id: number | null;
+  author_account_id: number | null;
   author_name: string;
   author_role: "employee" | "manager" | "admin" | "system";
-  text: string;
   kind: "message" | "revision" | "comment";
+  reason: RevisionReasonCode | null;
+  text: string;
   created_at: string;
 };
 
 export type VacationRequestMessageCreateRequest = {
   text: string;
+  period_id?: number | null;
+  kind?: "message" | "comment";
 };
 
 /** Событие истории заявки (контракт #99 / R7). */

@@ -11,10 +11,6 @@ import {
 } from "@/app/providers/auth-context";
 import { ToastProvider } from "@/app/providers/ToastProvider";
 import { YearProvider } from "@/app/providers/YearProvider";
-import {
-  resetEmployeeStore,
-  saveEmployeeDraft,
-} from "@/features/employee-vacations";
 import { resetMockWorkflowStore } from "@/features/manager-workflow";
 
 import { MySchedulePage } from "./MySchedulePage";
@@ -190,6 +186,40 @@ const ownRejectedRequest = {
   updated_at: "2026-02-01T10:00:00Z",
 };
 
+const ownDraftRequest = {
+  id: 503,
+  employee_id: 10,
+  employee_full_name: "Кузнецова Анна Ивановна",
+  planning_year: 2026,
+  status: "draft",
+  periods: [
+    {
+      id: 5030,
+      start_date: "2026-09-01",
+      end_date: "2026-09-07",
+      calendar_days: 7,
+      vacation_days: 7,
+      excluded_holidays: 0,
+      unverified_years: [],
+      needs_revision: false,
+      revision_note: null,
+      sort_order: 0,
+    },
+  ],
+  total_calendar_days: 7,
+  total_vacation_days: 7,
+  total_excluded_holidays: 0,
+  unverified_years: [],
+  comment: null,
+  submitted_at: null,
+  reviewer_id: null,
+  reviewer_full_name: null,
+  reviewed_at: null,
+  decision_comment: null,
+  created_at: "2026-01-21T10:00:00Z",
+  updated_at: "2026-01-21T10:00:00Z",
+};
+
 function renderPage() {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -244,8 +274,8 @@ function mockApi(options?: { includeCurrentInGroup?: boolean }) {
     if (url.pathname === "/api/v1/vacation-requests") {
       return Promise.resolve(
         jsonResponse({
-          items: [ownRejectedRequest],
-          total: 1,
+          items: [ownRejectedRequest, ownDraftRequest],
+          total: 2,
           limit: 200,
           offset: 0,
         }),
@@ -259,7 +289,6 @@ function mockApi(options?: { includeCurrentInGroup?: boolean }) {
 
 describe("MySchedulePage (C5)", () => {
   beforeEach(() => {
-    resetEmployeeStore();
     resetMockWorkflowStore();
   });
 
@@ -268,12 +297,6 @@ describe("MySchedulePage (C5)", () => {
   });
 
   it("показывает только свои группы, выделяет свою строку и добавляет свои периоды во всех статусах", async () => {
-    saveEmployeeDraft({
-      employeeId: 10,
-      employeeName: "Кузнецова Анна Ивановна",
-      year: 2026,
-      periods: [{ id: "draft-1", startDate: "2026-09-01", endDate: "2026-09-07" }],
-    });
     mockApi();
     renderPage();
 

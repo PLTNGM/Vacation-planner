@@ -11,6 +11,7 @@ export {
   listVacationRequests,
   previewVacationCollisions,
   rejectVacationRequest,
+  returnVacationRequest,
   submitVacationRequest,
   updateVacationDraft,
   withdrawVacationRequest,
@@ -23,6 +24,7 @@ export {
   useCreateVacationRequestMessageMutation,
   useDeleteVacationDraftMutation,
   useRejectVacationRequestMutation,
+  useReturnVacationRequestMutation,
   useSubmitVacationRequestMutation,
   useUpdateVacationDraftMutation,
   useVacationRequestHistoryQuery,
@@ -34,6 +36,7 @@ export {
   type ApproveVacationRequestVariables,
   type CancelVacationRequestVariables,
   type RejectVacationRequestVariables,
+  type ReturnVacationRequestVariables,
   type SubmitVacationRequestVariables,
   type WithdrawVacationRequestVariables,
 } from "./queries";

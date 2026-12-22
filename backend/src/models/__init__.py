@@ -25,6 +25,7 @@ from src.models.planning_campaign import (
     PlanningCampaignEvent,
 )
 from src.models.position import Position
+from src.models.request_message import RequestMessage, RequestMessageAuthorRole, RequestMessageKind
 from src.models.role import Role
 from src.models.vacation_balance import BalanceEntryType, VacationBalanceEntry
 from src.models.vacation_request import VacationRequest, VacationRequestPeriod, VacationRequestStatus
@@ -55,6 +56,9 @@ __all__ = [
     "PlanningCampaignEvent",
     "Position",
     "RefreshToken",
+    "RequestMessage",
+    "RequestMessageAuthorRole",
+    "RequestMessageKind",
     "ResponsibilityScope",
     "Role",
     "SystemRole",

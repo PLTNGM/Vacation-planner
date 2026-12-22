@@ -6,8 +6,8 @@ import {
   EMPLOYEE_SUBMIT_CONTRACT_NOTE,
   formatEmployeePeriodLabel,
   type DraftValidationError,
+  type EmployeePeriodDraft,
 } from "../model/vacations";
-import type { EmployeePeriodDraft } from "../model/employee-store";
 
 type SubmitRequestModalProps = {
   open: boolean;

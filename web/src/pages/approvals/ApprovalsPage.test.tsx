@@ -15,6 +15,7 @@ import {
   getMockWorkflowSnapshot,
   resetMockWorkflowStore,
 } from "@/features/manager-workflow";
+import type { VacationRequestResponse, VacationRequestStatus } from "@/shared/api/types";
 import type { SystemRole } from "@/shared/config/permissions";
 
 import { ApprovalsPage } from "./ApprovalsPage";
@@ -97,8 +98,8 @@ function makeRequest(
   employeeName: string,
   startDate: string,
   endDate: string,
-  status: "pending" | "approved",
-) {
+  status: VacationRequestStatus,
+): VacationRequestResponse {
   return {
     id,
     employee_id: employeeId,
@@ -295,6 +296,8 @@ function renderPage(options?: { systemRole?: SystemRole }) {
 type ApproveHandler = (requestId: number, body: Record<string, unknown>) => Response | null;
 
 function mockApi(options?: { onApprove?: ApproveHandler }) {
+  const mutableRequests = requests.map((item) => ({ ...item }));
+  const messagesByRequest: Record<number, Record<string, unknown>[]> = {};
   const fetchMock = vi.fn<typeof fetch>((input, init) => {
     const url = new URL(String(input), "http://localhost");
     const method = init?.method ?? "GET";
@@ -312,8 +315,8 @@ function mockApi(options?: { onApprove?: ApproveHandler }) {
     if (url.pathname === "/api/v1/vacation-requests" && method === "GET") {
       return Promise.resolve(
         jsonResponse({
-          items: requests,
-          total: requests.length,
+          items: mutableRequests,
+          total: mutableRequests.length,
           limit: 200,
           offset: 0,
         }),
@@ -326,27 +329,67 @@ function mockApi(options?: { onApprove?: ApproveHandler }) {
       return Promise.resolve(jsonResponse(ganttGroup11));
     }
 
+    const messagesMatch = /^\/api\/v1\/vacation-requests\/(\d+)\/messages$/.exec(url.pathname);
+    if (messagesMatch && method === "GET") {
+      const requestId = Number(messagesMatch[1]);
+      return Promise.resolve(jsonResponse(messagesByRequest[requestId] ?? []));
+    }
+
     const approveMatch = /^\/api\/v1\/vacation-requests\/(\d+)\/approve$/.exec(url.pathname);
     if (approveMatch && method === "POST") {
       const requestId = Number(approveMatch[1]);
       const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
       const custom = options?.onApprove?.(requestId, body);
       if (custom) return Promise.resolve(custom);
-      const source = requests.find((item) => item.id === requestId);
+      const source = mutableRequests.find((item) => item.id === requestId);
+      if (source) source.status = "approved";
       return Promise.resolve(jsonResponse({ ...source, status: "approved" }));
+    }
+
+    const returnMatch = /^\/api\/v1\/vacation-requests\/(\d+)\/return$/.exec(url.pathname);
+    if (returnMatch && method === "POST") {
+      const requestId = Number(returnMatch[1]);
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        reason: string;
+        period_ids: number[];
+        comment?: string | null;
+      };
+      const source = mutableRequests.find((item) => item.id === requestId);
+      if (source) {
+        source.status = "revision";
+        source.decision_comment = body.comment ?? body.reason;
+      }
+      messagesByRequest[requestId] = [
+        ...(messagesByRequest[requestId] ?? []),
+        {
+          id: 1,
+          request_id: requestId,
+          period_id: body.period_ids.length === 1 ? body.period_ids[0] : null,
+          author_account_id: 1,
+          author_name: "Ярослав Вотинов",
+          author_role: "manager",
+          kind: "revision",
+          reason: body.reason,
+          text: body.comment ?? body.reason,
+          created_at: "2026-02-02T10:00:00Z",
+        },
+      ];
+      return Promise.resolve(jsonResponse({ ...source, status: "revision" }));
     }
 
     const rejectMatch = /^\/api\/v1\/vacation-requests\/(\d+)\/reject$/.exec(url.pathname);
     if (rejectMatch && method === "POST") {
       const requestId = Number(rejectMatch[1]);
-      const source = requests.find((item) => item.id === requestId);
+      const source = mutableRequests.find((item) => item.id === requestId);
+      if (source) source.status = "rejected";
       return Promise.resolve(jsonResponse({ ...source, status: "rejected" }));
     }
 
     const cancelMatch = /^\/api\/v1\/vacation-requests\/(\d+)\/cancel$/.exec(url.pathname);
     if (cancelMatch && method === "POST") {
       const requestId = Number(cancelMatch[1]);
-      const source = requests.find((item) => item.id === requestId);
+      const source = mutableRequests.find((item) => item.id === requestId);
+      if (source) source.status = "cancelled";
       return Promise.resolve(jsonResponse({ ...source, status: "cancelled" }));
     }
 
@@ -562,9 +605,6 @@ describe("ApprovalsPage (R4)", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Вернуть на доработку" }));
     const modal = await screen.findByRole("dialog", { name: "Вернуть заявку на доработку" });
-    expect(
-      within(modal).getByText(/Уведомление сотруднику «Заявка возвращена на доработку»/),
-    ).toBeInTheDocument();
 
     // Без причины возврат невозможен
     await userEvent.click(within(modal).getByRole("button", { name: "Отправить" }));
@@ -583,17 +623,19 @@ describe("ApprovalsPage (R4)", () => {
       ).not.toBeInTheDocument();
     });
 
-    const rejectCall = fetchMock.mock.calls.find(
+    const returnCall = fetchMock.mock.calls.find(
       ([input, init]) =>
-        /\/api\/v1\/vacation-requests\/101\/reject$/.test(
+        /\/api\/v1\/vacation-requests\/101\/return$/.test(
           new URL(String(input), "http://localhost").pathname,
         ) && init?.method === "POST",
     );
-    expect(rejectCall).toBeDefined();
-    const payload = JSON.parse(String(rejectCall?.[1]?.body ?? "{}")) as Record<string, unknown>;
-    expect(String(payload.comment)).toContain("Причина возврата: Коллизия взаимозаменяемости");
-    expect(String(payload.comment)).toContain("Периоды к изменению: 1 июня 2026 — 14 июня 2026");
-    expect(String(payload.comment)).toContain("На эти даты не остаётся аналитиков");
+    expect(returnCall).toBeDefined();
+    const payload = JSON.parse(String(returnCall?.[1]?.body ?? "{}")) as Record<string, unknown>;
+    expect(payload).toEqual({
+      reason: "collision",
+      period_ids: [requests[0].periods[0].id],
+      comment: "На эти даты не остаётся аналитиков",
+    });
 
     expect(await screen.findByText("Заявка возвращена на доработку")).toBeInTheDocument();
 
@@ -602,21 +644,17 @@ describe("ApprovalsPage (R4)", () => {
       expect(within(list).queryByText("Кузнецова Анна Ивановна")).not.toBeInTheDocument();
     });
 
-    // В фильтре «На доработке» отображается демо-статус, причина и лента сообщений
+    // В фильтре «На доработке» отображается серверный статус и лента сообщений
     await userEvent.selectOptions(screen.getByLabelText("Статус"), "revision");
     await waitFor(() => {
       expect(within(list).getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
     });
     expect(screen.getAllByText("На доработке").length).toBeGreaterThan(0);
     expect(
-      screen.getByText(/Возврат на доработку \(1 июня 2026 — 14 июня 2026\)/),
+      await screen.findByText("На эти даты не остаётся аналитиков"),
     ).toBeInTheDocument();
 
     const snapshot = getMockWorkflowSnapshot();
-    expect(snapshot.statusOverrides[101]).toBe("revision");
-    expect(snapshot.messagesByRequest[101]?.some((message) => message.kind === "revision")).toBe(
-      true,
-    );
     expect(
       snapshot.auditEvents.some(
         (event) => event.requestId === 101 && event.type === "returned",
@@ -697,7 +735,6 @@ describe("ApprovalsPage (R4)", () => {
 
     expect(await screen.findByText("Согласование отменено")).toBeInTheDocument();
     const snapshot = getMockWorkflowSnapshot();
-    expect(snapshot.statusOverrides[103]).toBe("revision");
     expect(
       snapshot.auditEvents.some(
         (event) => event.requestId === 103 && event.type === "approval_cancelled",
