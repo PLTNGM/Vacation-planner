@@ -6,7 +6,6 @@ import {
   formatFileSize,
   formatJournalDate,
   type ExportJournalEntry,
-  type ExportJournalSource,
 } from "../model/report";
 
 type LastExportCardProps = {
@@ -14,7 +13,6 @@ type LastExportCardProps = {
   onDownload: () => void;
   onOpenJournal: () => void;
   isDownloading?: boolean;
-  journalSource?: ExportJournalSource;
 };
 
 /** A10 / R6 · карточка «Последняя выгрузка» с переходом в журнал. */
@@ -23,7 +21,6 @@ export function LastExportCard({
   onDownload,
   onOpenJournal,
   isDownloading = false,
-  journalSource = "local",
 }: LastExportCardProps) {
   return (
     <section
@@ -55,14 +52,8 @@ export function LastExportCard({
       </div>
 
       <div className="flex shrink-0 items-center gap-4">
-        <span
-          className={
-            journalSource === "server"
-              ? "rounded-[8px] bg-surface-muted px-2 py-1 text-[10px] leading-[12px] font-semibold text-ink-soft"
-              : "rounded-[8px] bg-[#FFF3D6] px-2 py-1 text-[10px] leading-[12px] font-semibold text-[#8A6D00]"
-          }
-        >
-          {journalSource === "server" ? "Серверный журнал" : "Локальный журнал (временно)"}
+        <span className="rounded-[8px] bg-surface-muted px-2 py-1 text-[10px] leading-[12px] font-semibold text-ink-soft">
+          Серверный журнал
         </span>
         <button
           type="button"

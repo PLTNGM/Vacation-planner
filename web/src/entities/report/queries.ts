@@ -1,10 +1,7 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 
 import {
-  createExportJournalEntry,
   listExportJournal,
-  type ExportJournalCreateRequest,
-  type ExportJournalEntryResponse,
   type ExportJournalListResponse,
   type ExportJournalParams,
 } from "./api";
@@ -26,17 +23,5 @@ export function useExportJournalQuery(
     queryFn: ({ signal }) => listExportJournal(params, signal),
     enabled: options?.enabled ?? true,
     retry: false,
-  });
-}
-
-/** Мутация добавления записи в серверный журнал выгрузок (R6). */
-export function useCreateExportJournalEntryMutation() {
-  const queryClient = useQueryClient();
-
-  return useMutation<ExportJournalEntryResponse, Error, ExportJournalCreateRequest>({
-    mutationFn: (payload) => createExportJournalEntry(payload),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: [...reportKeys.all, "export-journal"] });
-    },
   });
 }

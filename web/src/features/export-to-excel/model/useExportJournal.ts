@@ -3,46 +3,26 @@ import { useMemo } from "react";
 import { useExportJournalQuery } from "@/entities/report";
 import { isApiError } from "@/shared/api/errors";
 
-import {
-  isExportJournalUnavailableError,
-  mapServerJournalEntry,
-  type ExportJournalEntry,
-  type ExportJournalSource,
-} from "./report";
-
-export const EXPORT_JOURNAL_CONTRACT_NOTE =
-  "Ожидаемый контракт backend (R6): GET /api/v1/reports/export-journal — список записей с пагинацией; POST /api/v1/reports/export-journal — фиксация выгрузки. Фильтрация по responsibility_scope руководителя.";
+import { mapServerJournalEntry, type ExportJournalEntry } from "./report";
 
 export type ExportJournalState = {
   entries: ExportJournalEntry[];
-  source: ExportJournalSource;
   isLoading: boolean;
   isError: boolean;
   errorMessage: string | null;
-  isFallback: boolean;
-  fallbackNote: string | null;
-  contractNote: string;
   retry: () => void;
 };
 
-/**
- * R6 · Журнал выгрузок с приоритетом серверного API и временным локальным fallback.
- * Если серверный эндпоинт ещё не реализован (404/405/501 или сеть недоступна) —
- * показываются локальные записи с явной пометкой. Прочие ошибки API (403, 500) — состояние ошибки.
- */
-export function useExportJournal(localEntries: readonly ExportJournalEntry[]): ExportJournalState {
+/** R6 · Серверный журнал выгрузок Excel для 1С. */
+export function useExportJournal(): ExportJournalState {
   const query = useExportJournalQuery({ limit: 50 });
-  const isFallback = query.isError && isExportJournalUnavailableError(query.error);
-  const isServerError = query.isError && !isFallback;
 
   const entries = useMemo(() => {
-    if (query.isSuccess) {
-      return query.data.items.map(mapServerJournalEntry);
-    }
-    return [...localEntries];
-  }, [query.isSuccess, query.data, localEntries]);
+    if (!query.data) return [];
+    return query.data.items.map(mapServerJournalEntry);
+  }, [query.data]);
 
-  const errorMessage = isServerError
+  const errorMessage = query.isError
     ? isApiError(query.error)
       ? query.error.message
       : "Не удалось загрузить журнал выгрузок. Проверьте соединение и попробуйте снова."
@@ -50,15 +30,9 @@ export function useExportJournal(localEntries: readonly ExportJournalEntry[]): E
 
   return {
     entries,
-    source: query.isSuccess ? "server" : "local",
     isLoading: query.isPending,
-    isError: isServerError,
+    isError: query.isError,
     errorMessage,
-    isFallback,
-    fallbackNote: isFallback
-      ? "Серверный журнал ещё не подключён — показан локальный журнал на этом устройстве."
-      : null,
-    contractNote: EXPORT_JOURNAL_CONTRACT_NOTE,
     retry: () => {
       void query.refetch();
     },
