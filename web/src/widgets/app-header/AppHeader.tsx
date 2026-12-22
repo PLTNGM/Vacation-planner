@@ -7,11 +7,11 @@ import { useSelectedYear } from "@/app/providers/useSelectedYear";
 import {
   countUnreadNotifications,
   filterUnifiedNotifications,
-  mapCollisionNotification,
+  mapWorkflowNotification,
   resolveNotificationLinkForRole,
-  useMarkAllNotificationsReadMutation,
-  useMarkNotificationReadMutation,
-  useNotificationsQuery,
+  useMarkAllFeedNotificationsReadMutation,
+  useMarkFeedNotificationReadMutation,
+  useWorkflowNotificationsQuery,
   type NotificationFilter,
   type UnifiedNotification,
 } from "@/entities/notification";
@@ -49,26 +49,22 @@ export function AppHeader() {
   const [notificationFilter, setNotificationFilter] = useState<NotificationFilter>("all");
   const [yearMenuOpen, setYearMenuOpen] = useState(false);
 
-  const notificationsParams =
-    user?.employeeId != null
-      ? { recipient_employee_id: user.employeeId, limit: 20 }
-      : { limit: 20 };
-  const notificationsEnabled =
-    Boolean(user) && (user?.systemRole !== "employee" || user.employeeId !== null);
+  const notificationsParams = { limit: 20 };
+  const notificationsEnabled = Boolean(user);
 
   const {
     data: notificationsData,
     isLoading: notificationsLoading,
     isError: notificationsError,
-  } = useNotificationsQuery(notificationsParams, { enabled: notificationsEnabled });
+  } = useWorkflowNotificationsQuery(notificationsParams, { enabled: notificationsEnabled });
 
-  const markReadMutation = useMarkNotificationReadMutation();
-  const markAllReadMutation = useMarkAllNotificationsReadMutation();
+  const markReadMutation = useMarkFeedNotificationReadMutation();
+  const markAllReadMutation = useMarkAllFeedNotificationsReadMutation();
 
   const notifications = useMemo<UnifiedNotification[]>(
     () =>
       (notificationsData?.items ?? []).map((item) => {
-        const mapped = mapCollisionNotification(item);
+        const mapped = mapWorkflowNotification(item);
         return {
           ...mapped,
           link: resolveNotificationLinkForRole(mapped, user?.systemRole),
@@ -84,8 +80,8 @@ export function AppHeader() {
   );
 
   const openNotification = (notification: UnifiedNotification) => {
-    if (!notification.isRead && notification.collisionNotificationId != null) {
-      markReadMutation.mutate(notification.collisionNotificationId);
+    if (!notification.isRead) {
+      markReadMutation.mutate(notification.id);
     }
     setNotificationsOpen(false);
     navigate(notification.link);
@@ -225,14 +221,12 @@ export function AppHeader() {
             >
               <div className="flex items-center justify-between gap-2 px-3 pt-2 pb-1.5">
                 <p className="text-[14px] leading-[18px] font-bold text-onDark">Уведомления</p>
-                {user?.employeeId != null ? (
+                {user ? (
                   <button
                     type="button"
                     disabled={unreadCount === 0 || markAllReadMutation.isPending}
                     onClick={() => {
-                      if (user.employeeId != null) {
-                        markAllReadMutation.mutate({ recipient_employee_id: user.employeeId });
-                      }
+                      markAllReadMutation.mutate();
                     }}
                     className="text-[12px] leading-[16px] font-semibold text-accent transition-opacity hover:underline disabled:cursor-default disabled:opacity-45 disabled:no-underline"
                   >

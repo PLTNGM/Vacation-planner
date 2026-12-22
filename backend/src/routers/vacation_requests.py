@@ -156,7 +156,13 @@ async def submit_vacation_request_endpoint(
 ) -> VacationRequestResponse:
     """Отправляет заявку (draft/revision -> pending) с проверкой баланса, пересечений и правил кампании."""
     scope = await resolve_access_scope(db, current_account)
-    return await submit_vacation_request(db, request_id, payload, scope=scope)
+    return await submit_vacation_request(
+        db,
+        request_id,
+        payload,
+        scope=scope,
+        actor_account_id=current_account.id,
+    )
 
 
 @router.post("/{request_id}/approve", response_model=VacationRequestResponse)
@@ -169,7 +175,13 @@ async def approve_vacation_request_endpoint(
     """Утверждает заявку на отпуск в статусе pending со списанием дней в журнал баланса."""
     effective_payload = resolve_actor_field(payload or VacationRequestApproveDecision(), current_account, "reviewer_id")
     scope = await resolve_access_scope(db, current_account)
-    return await approve_vacation_request(db, request_id, effective_payload, scope=scope)
+    return await approve_vacation_request(
+        db,
+        request_id,
+        effective_payload,
+        scope=scope,
+        actor_account_id=current_account.id,
+    )
 
 
 @router.post("/{request_id}/return", response_model=VacationRequestResponse)
@@ -195,7 +207,13 @@ async def reject_vacation_request_endpoint(
     """Отклоняет заявку на отпуск в статусе pending или revision с освобождением резерва."""
     effective_payload = resolve_actor_field(payload or VacationRequestDecision(), current_account, "reviewer_id")
     scope = await resolve_access_scope(db, current_account)
-    return await reject_vacation_request(db, request_id, effective_payload, scope=scope)
+    return await reject_vacation_request(
+        db,
+        request_id,
+        effective_payload,
+        scope=scope,
+        actor_account_id=current_account.id,
+    )
 
 
 @router.post("/{request_id}/withdraw", response_model=VacationRequestResponse)
@@ -228,6 +246,7 @@ async def cancel_vacation_request_endpoint(
         request_id,
         effective_payload,
         scope=scope,
+        actor_account_id=current_account.id,
     )
 
 

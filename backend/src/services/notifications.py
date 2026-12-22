@@ -15,6 +15,7 @@ from src.models.control_group import ControlGroup
 from src.models.employee import Employee
 from src.models.group_role_assignment import GroupRoleAssignment
 from src.models.role import Role
+from src.models.workflow_notification import WorkflowNotificationType
 from src.routers._helpers import get_entity_or_404
 from src.schemas.collisions import CollisionIntervalResponse
 from src.schemas.notifications import (
@@ -32,6 +33,10 @@ from src.services.scope import (
     employee_id_in_set_condition,
     ensure_employee_in_strict_scope,
     ensure_group_in_scope,
+)
+from src.services.workflow_notifications import (
+    emit_workflow_notifications,
+    resolve_responsible_recipient_ids_for_group,
 )
 
 
@@ -216,6 +221,7 @@ async def dispatch_collision_notifications(
     payload: CollisionNotificationDispatchRequest,
     *,
     allowed_recipient_employee_ids: frozenset[int] | None = None,
+    actor_account_id: int | None = None,
 ) -> CollisionNotificationDispatchResponse:
     """Создаёт или дедуплицирует внутренние уведомления по актуальным error-коллизиям группы."""
     today = date.today()
@@ -316,6 +322,22 @@ async def dispatch_collision_notifications(
                 active_by_key.setdefault((recipient_id, interval.role_id), []).append(notif)
                 touched_notifications.append(notif)
                 created_count += 1
+
+    if touched_notifications:
+        manager_recipient_ids = await resolve_responsible_recipient_ids_for_group(db, group.id)
+        if manager_recipient_ids:
+            intervals_count = len(target_intervals)
+            await emit_workflow_notifications(
+                db,
+                recipient_account_ids=manager_recipient_ids,
+                notification_type=WorkflowNotificationType.COLLISION_IN_GROUP,
+                title=f"Коллизия в группе «{group.name}»",
+                notification_text=(
+                    payload.message or f"Зафиксированы пересечения отпусков ({intervals_count}) в группе «{group.name}»."
+                ),
+                actor_account_id=actor_account_id,
+                link=f"/admin/graphics?group_id={group.id}",
+            )
 
     await db.commit()
     item_ids = [notif.id for notif in touched_notifications]

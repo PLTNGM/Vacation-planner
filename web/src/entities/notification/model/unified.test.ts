@@ -12,7 +12,6 @@ import {
   mapWorkflowNotification,
   NOTIFICATION_TYPE_META,
   resolveNotificationLinkForRole,
-  WORKFLOW_NOTIFICATIONS_CONTRACT,
 } from "./unified";
 
 const collision: CollisionNotificationResponse = {
@@ -39,8 +38,9 @@ const collision: CollisionNotificationResponse = {
 };
 
 const workflowNotification: WorkflowNotificationResponse = {
-  id: 501,
-  recipient_account_id: 12,
+  id: "wf:501",
+  source: "workflow",
+  entity_id: 501,
   type: "request_returned",
   title: "Заявка возвращена на доработку",
   text: "Укажите другие даты",
@@ -50,12 +50,13 @@ const workflowNotification: WorkflowNotificationResponse = {
   actor: "Руководитель",
 };
 
-describe("unified notifications model (#89)", () => {
-  it("преобразует реальное уведомление о коллизии в единый формат и ведёт в Гант", () => {
+describe("unified notifications model (#107, #89)", () => {
+  it("преобразует реальное уведомление о коллизии в единый формат с col:<id> и ведёт в Гант", () => {
     const mapped = mapCollisionNotification(collision);
     expect(mapped).toMatchObject({
-      id: "collision-101",
+      id: "col:101",
       source: "collision",
+      entityId: 101,
       type: "collision",
       title: "Платформа · Разработчик",
       text: "Пересечение отпусков в группе «Платформа» по роли «Разработчик»",
@@ -68,19 +69,31 @@ describe("unified notifications model (#89)", () => {
     });
   });
 
-  it("преобразует workflow-уведомление, подставляет fallback-ссылку и фильтрует все/непрочитанные", () => {
+  it("преобразует запись ленты /notifications/feed, подставляет fallback-ссылку и фильтрует все/непрочитанные", () => {
     const mapped = mapWorkflowNotification(workflowNotification);
     expect(mapped).toMatchObject({
-      id: "workflow-501",
+      id: "wf:501",
       source: "workflow",
+      entityId: 501,
       type: "request_returned",
       link: "/dashboard",
-      recipientAccountId: 12,
       actor: "Руководитель",
+      collisionNotificationId: null,
     });
     expect(
-      mapWorkflowNotification({ ...workflowNotification, link: null, type: "campaign_started" }).link,
+      mapWorkflowNotification({ ...workflowNotification, link: null, type: "campaign_started" })
+        .link,
     ).toBe("/admin/campaigns");
+
+    const collisionFeedItem = mapWorkflowNotification({
+      ...workflowNotification,
+      id: "col:501",
+      source: "collision",
+      type: "collision",
+      link: "/admin/graphics?group_id=3",
+    });
+    expect(collisionFeedItem.id).toBe("col:501");
+    expect(collisionFeedItem.collisionNotificationId).toBe(501);
 
     const list = [
       mapCollisionNotification(collision),
@@ -92,7 +105,7 @@ describe("unified notifications model (#89)", () => {
     expect(filterUnifiedNotifications(list, "all")).toHaveLength(3);
   });
 
-  it("ведёт сотрудника в его разделы, а руководителя и администратора — в общие", () => {
+  it("ведёт сотрудника в его разделы, сохраняет персональные query-ссылки и оставляет /admin/* ролям manager/admin", () => {
     const mappedCollision = mapCollisionNotification(collision);
     expect(resolveNotificationLinkForRole(mappedCollision, "employee")).toBe("/my-schedule");
     expect(resolveNotificationLinkForRole(mappedCollision, "manager")).toBe(
@@ -106,19 +119,32 @@ describe("unified notifications model (#89)", () => {
     ).toBe("/my-vacations");
     expect(
       resolveNotificationLinkForRole(
-        mapWorkflowNotification({ ...workflowNotification, type: "deadline_approaching", link: null }),
+        mapWorkflowNotification({
+          ...workflowNotification,
+          type: "request_approved",
+          link: "/my-vacations?request_id=12",
+        }),
+        "employee",
+      ),
+    ).toBe("/my-vacations?request_id=12");
+    expect(
+      resolveNotificationLinkForRole(
+        mapWorkflowNotification({
+          ...workflowNotification,
+          type: "deadline_approaching",
+          link: null,
+        }),
         "employee",
       ),
     ).toBe("/dashboard");
   });
 
-  it("описывает типы событий для всех ролей и контракт backend", () => {
+  it("описывает все 15 типов событий workflow и collision для всех ролей", () => {
+    expect(Object.keys(NOTIFICATION_TYPE_META)).toHaveLength(16);
     expect(NOTIFICATION_TYPE_META.request_approved.roles).toContain("employee");
     expect(NOTIFICATION_TYPE_META.request_submitted.roles).toContain("manager");
     expect(NOTIFICATION_TYPE_META.campaign_completed.roles).toContain("admin");
+    expect(NOTIFICATION_TYPE_META.campaign_published.roles).toContain("employee");
     expect(NOTIFICATION_TYPE_META.import_failed.roles).toContain("admin");
-    expect(WORKFLOW_NOTIFICATIONS_CONTRACT).toContain("GET /api/v1/notifications/feed");
-    expect(WORKFLOW_NOTIFICATIONS_CONTRACT).toContain("recipient_account_id");
-    expect(WORKFLOW_NOTIFICATIONS_CONTRACT).toContain("created_at");
   });
 });

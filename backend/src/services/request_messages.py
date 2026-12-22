@@ -3,13 +3,19 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
-from src.models.account import Account
+from src.models.account import Account, SystemRole
 from src.models.request_message import RequestMessage, RequestMessageAuthorRole, RequestMessageKind
 from src.models.vacation_request import VacationRequest, VacationRequestPeriod
+from src.models.workflow_notification import WorkflowNotificationType
 from src.schemas.errors import validation_error_item
 from src.schemas.vacation_request import RequestMessageCreate, RequestMessageResponse
 from src.services.campaigns import resolve_account_display_name
 from src.services.scope import AccessScope, ensure_request_visible_to_viewer
+from src.services.workflow_notifications import (
+    emit_workflow_notifications,
+    find_active_employee_account_id,
+    resolve_responsible_recipient_ids_for_employee,
+)
 
 
 def _resolve_message_author_name(
@@ -92,7 +98,7 @@ async def create_request_message(
     scope: AccessScope,
 ) -> RequestMessageResponse:
     """Создаёт пользовательское сообщение или комментарий в ленте заявки с проверкой period_id."""
-    await _ensure_request_accessible(db, request_id, scope=scope)
+    employee_id = await _ensure_request_accessible(db, request_id, scope=scope)
 
     if payload.period_id is not None:
         period_exists = (
@@ -124,6 +130,38 @@ async def create_request_message(
         text=payload.text,
     )
     db.add(message)
+
+    if author.system_role == SystemRole.EMPLOYEE:
+        recipient_ids = await resolve_responsible_recipient_ids_for_employee(
+            db,
+            employee_id,
+            exclude_account_id=author.id,
+        )
+        await emit_workflow_notifications(
+            db,
+            recipient_account_ids=recipient_ids,
+            notification_type=WorkflowNotificationType.EMPLOYEE_REPLY,
+            title="Ответ сотрудника по заявке",
+            notification_text=payload.text,
+            actor_account_id=author.id,
+            link=f"/admin/approvals?request_id={request_id}",
+        )
+    else:
+        employee_account_id = await find_active_employee_account_id(db, employee_id)
+        if employee_account_id is not None and employee_account_id != author.id:
+            is_comment = message.kind == RequestMessageKind.COMMENT
+            await emit_workflow_notifications(
+                db,
+                recipient_account_ids=(employee_account_id,),
+                notification_type=(
+                    WorkflowNotificationType.REQUEST_COMMENT if is_comment else WorkflowNotificationType.MANAGER_MESSAGE
+                ),
+                title="Комментарий к заявке" if is_comment else "Сообщение руководителя",
+                notification_text=payload.text,
+                actor_account_id=author.id,
+                link=f"/my-vacations?request_id={request_id}",
+            )
+
     await db.commit()
 
     stmt = (

@@ -29,6 +29,7 @@ from src.models.request_message import RequestMessage, RequestMessageAuthorRole,
 from src.models.role import Role
 from src.models.vacation_balance import BalanceEntryType, VacationBalanceEntry
 from src.models.vacation_request import VacationRequest, VacationRequestPeriod, VacationRequestStatus
+from src.models.workflow_notification import WorkflowNotification, WorkflowNotificationType
 
 __all__ = [
     "Account",
@@ -66,4 +67,6 @@ __all__ = [
     "VacationRequest",
     "VacationRequestPeriod",
     "VacationRequestStatus",
+    "WorkflowNotification",
+    "WorkflowNotificationType",
 ]

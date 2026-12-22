@@ -449,21 +449,22 @@ describe("VacationGraphicsPage", () => {
       expect(screen.queryByRole("dialog", { name: "Запросить изменение" })).not.toBeInTheDocument();
     });
 
-    const postCall = fetchMock.mock.calls.find(
+    const collisionCall = fetchMock.mock.calls.find(
       ([input, init]) =>
         new URL(String(input), "http://localhost").pathname === "/api/v1/notifications/collisions" &&
         init?.method === "POST",
     );
-    expect(postCall).toBeDefined();
-    const payload = JSON.parse(String(postCall?.[1]?.body)) as Record<string, unknown>;
-    expect(payload).toMatchObject({
-      control_group_id: 10,
-      role_id: 2,
-      date_from: "2026-07-06",
-      date_to: "2026-07-19",
-      recipient_employee_ids: [2],
-    });
-    expect(String(payload.message)).toContain("Просим изменить период отпуска");
+    expect(collisionCall).toBeUndefined();
+
+    const messageCall = fetchMock.mock.calls.find(
+      ([input, init]) =>
+        new URL(String(input), "http://localhost").pathname ===
+          "/api/v1/vacation-requests/103/messages" && init?.method === "POST",
+    );
+    expect(messageCall).toBeDefined();
+    const payload = JSON.parse(String(messageCall?.[1]?.body)) as Record<string, unknown>;
+    expect(payload).toMatchObject({ kind: "message" });
+    expect(String(payload.text)).toContain("Просим изменить период отпуска");
 
     expect(await screen.findByText("Запрос на изменение отправлен")).toBeInTheDocument();
     expect(await screen.findByRole("region", { name: "Сообщения по заявке" })).toBeInTheDocument();

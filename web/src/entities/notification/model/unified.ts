@@ -17,6 +17,7 @@ export type NotificationRecipientRole = "employee" | "manager" | "admin";
 export type UnifiedNotification = {
   id: string;
   source: NotificationSource;
+  entityId: number;
   type: NotificationType;
   title: string;
   text: string;
@@ -26,7 +27,7 @@ export type UnifiedNotification = {
   actor: string | null;
   recipientEmployeeId: number | null;
   recipientAccountId: number | null;
-  /** Идентификатор уведомления о коллизии для существующего API read/read-all. */
+  /** Идентификатор уведомления о коллизии для совместимости с legacy API. */
   collisionNotificationId: number | null;
 };
 
@@ -59,17 +60,6 @@ export const NOTIFICATION_TYPE_LABELS: Record<NotificationType, string> = Object
   Object.entries(NOTIFICATION_TYPE_META).map(([type, meta]) => [type, meta.label]),
 ) as Record<NotificationType, string>;
 
-/**
- * Контракт backend для workflow-уведомлений (#89).
- * Сейчас реально доступны только уведомления о коллизиях (GET /api/v1/notifications).
- */
-export const WORKFLOW_NOTIFICATIONS_CONTRACT = [
-  "Сейчас подключены реальные уведомления о коллизиях: GET /api/v1/notifications, POST /api/v1/notifications/{id}/read, POST /api/v1/notifications/read-all.",
-  "Для workflow-уведомлений нужен backend-эндпоинт GET /api/v1/notifications/feed с полями: id, recipient_account_id, type, title, text, link, is_read, created_at, actor.",
-  "События: сотрудник — request_approved, request_returned, request_comment, manager_message, campaign_started, deadline_approaching; руководитель — request_submitted, employee_reply, collision_in_group, deadline_approaching; администратор — campaign_started, campaign_completed, problem_group, import_failed.",
-  "Отметка прочитанными: POST /api/v1/notifications/{id}/read и POST /api/v1/notifications/read-all по recipient_account_id; поле link ведёт к заявке, Ганту или кампании.",
-].join(" ");
-
 function fallbackLinkForType(type: NotificationType): string {
   switch (type) {
     case "collision":
@@ -93,8 +83,9 @@ export function mapCollisionNotification(
   notification: CollisionNotificationResponse,
 ): UnifiedNotification {
   return {
-    id: `collision-${notification.id}`,
+    id: `col:${notification.id}`,
     source: "collision",
+    entityId: notification.id,
     type: "collision",
     title: `${notification.control_group_name} · ${notification.role_name}`,
     text: notification.message,
@@ -108,13 +99,14 @@ export function mapCollisionNotification(
   };
 }
 
-/** Преобразует запись будущего workflow-эндпоинта /notifications/feed в единый формат UI. */
+/** Преобразует элемент объединённой ленты /notifications/feed в единый формат UI. */
 export function mapWorkflowNotification(
   notification: WorkflowNotificationResponse,
 ): UnifiedNotification {
   return {
-    id: `workflow-${notification.id}`,
-    source: "workflow",
+    id: notification.id,
+    source: notification.source,
+    entityId: notification.entity_id,
     type: notification.type,
     title: notification.title,
     text: notification.text,
@@ -123,8 +115,8 @@ export function mapWorkflowNotification(
     createdAt: notification.created_at,
     actor: notification.actor,
     recipientEmployeeId: null,
-    recipientAccountId: notification.recipient_account_id,
-    collisionNotificationId: null,
+    recipientAccountId: null,
+    collisionNotificationId: notification.source === "collision" ? notification.entity_id : null,
   };
 }
 
@@ -134,6 +126,13 @@ export function resolveNotificationLinkForRole(
   role: SystemRole | null | undefined,
 ): string {
   if (role !== "employee") return notification.link;
+  if (
+    notification.link.startsWith("/my-vacations") ||
+    notification.link.startsWith("/my-schedule") ||
+    notification.link.startsWith("/dashboard")
+  ) {
+    return notification.link;
+  }
   switch (notification.type) {
     case "collision":
     case "collision_in_group":
