@@ -5,11 +5,14 @@ import type {
   CollisionNotificationListResponse,
   NotificationListQueryParams,
   NotificationReadAllRequest,
+  WorkflowNotificationFeedParams,
+  WorkflowNotificationListResponse,
 } from "@/shared/api/types";
 
 import {
   dispatchCollisionNotifications,
   fetchNotifications,
+  fetchWorkflowNotifications,
   markAllNotificationsRead,
   markNotificationRead,
 } from "./api";
@@ -17,6 +20,8 @@ import {
 export const notificationKeys = {
   all: ["notifications"] as const,
   list: (params: NotificationListQueryParams) => [...notificationKeys.all, "list", params] as const,
+  workflowFeed: (params: WorkflowNotificationFeedParams) =>
+    [...notificationKeys.all, "workflow-feed", params] as const,
 };
 
 /** TanStack Query хук списка уведомлений о коллизиях. */
@@ -28,6 +33,22 @@ export function useNotificationsQuery(
     queryKey: notificationKeys.list(params),
     queryFn: ({ signal }) => fetchNotifications(params, signal),
     enabled: options?.enabled ?? true,
+  });
+}
+
+/**
+ * TanStack Query хук workflow-уведомлений (контракт issue #89).
+ * Не подключён к UI до появления backend-эндпоинта /notifications/feed;
+ * UI пока использует реальные уведомления о коллизиях.
+ */
+export function useWorkflowNotificationsQuery(
+  params: WorkflowNotificationFeedParams = {},
+  options?: { enabled?: boolean },
+) {
+  return useQuery<WorkflowNotificationListResponse>({
+    queryKey: notificationKeys.workflowFeed(params),
+    queryFn: ({ signal }) => fetchWorkflowNotifications(params, signal),
+    enabled: options?.enabled ?? false,
   });
 }
 

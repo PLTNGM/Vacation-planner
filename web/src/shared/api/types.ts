@@ -301,6 +301,60 @@ export type NotificationReadAllResponse = {
   updated_count: number;
 };
 
+/** Единые типы уведомлений для всех ролей (issue #89, сценарий 7.1). */
+export type UnifiedNotificationType =
+  | "collision"
+  | "request_approved"
+  | "request_returned"
+  | "request_rejected"
+  | "request_comment"
+  | "manager_message"
+  | "request_submitted"
+  | "employee_reply"
+  | "collision_in_group"
+  | "problem_group"
+  | "campaign_started"
+  | "campaign_published"
+  | "campaign_completed"
+  | "deadline_approaching"
+  | "import_completed"
+  | "import_failed";
+
+/**
+ * Контракт workflow-уведомления для backend (#89):
+ * GET /api/v1/notifications/feed → { items, total, unread_count, limit, offset }.
+ * Поля записи: id, recipient_account_id, type, title, text, link, is_read, created_at, actor.
+ */
+export type WorkflowNotificationType = Exclude<UnifiedNotificationType, "collision">;
+
+export type WorkflowNotificationResponse = {
+  id: number;
+  recipient_account_id: number | null;
+  type: WorkflowNotificationType;
+  title: string;
+  text: string;
+  link: string | null;
+  is_read: boolean;
+  created_at: string;
+  actor: string | null;
+};
+
+export type WorkflowNotificationListResponse = {
+  items: WorkflowNotificationResponse[];
+  total: number;
+  unread_count: number;
+  limit: number;
+  offset: number;
+};
+
+export type WorkflowNotificationFeedParams = {
+  recipient_account_id?: number;
+  is_read?: boolean;
+  type?: WorkflowNotificationType;
+  limit?: number;
+  offset?: number;
+};
+
 export type EntityStatusFilter = "active" | "archived" | "all";
 
 export type ControlGroupResponse = {

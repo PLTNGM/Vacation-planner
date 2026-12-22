@@ -350,6 +350,22 @@ describe("RBAC-маршрутизация и домашние редиректы
     });
   });
 
+  it("открывает /notifications для всех авторизованных ролей и требует вход", async () => {
+    for (const role of ["admin", "manager", "employee"] as const) {
+      const view = renderRoutes("/notifications", makeUser(role));
+      await waitFor(() => {
+        expect(screen.getByTestId("pathname")).toHaveTextContent("/notifications");
+        expect(screen.getByRole("heading", { name: "Уведомления" })).toBeInTheDocument();
+      });
+      view.unmount();
+    }
+
+    renderRoutes("/notifications", null);
+    await waitFor(() => {
+      expect(screen.getByTestId("pathname")).toHaveTextContent("/login");
+    });
+  });
+
   it("открывает /admin/campaigns* и /admin/employees/import для admin (403 для manager/employee) и показывает кнопку импорта в EmployeesPage", async () => {
     const adminRoutes: Array<[string, string]> = [
       ["/admin/campaigns", "Кампании"],

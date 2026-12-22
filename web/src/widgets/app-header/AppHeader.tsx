@@ -1,12 +1,18 @@
 import { Bell, CalendarDays, Check, ChevronDown, LogOut } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 
 import { useAuth } from "@/app/providers/useAuth";
 import { useSelectedYear } from "@/app/providers/useSelectedYear";
 import {
+  countUnreadNotifications,
+  filterUnifiedNotifications,
+  mapCollisionNotification,
   useMarkAllNotificationsReadMutation,
   useMarkNotificationReadMutation,
   useNotificationsQuery,
+  type NotificationFilter,
+  type UnifiedNotification,
 } from "@/entities/notification";
 import { getWorkspaceTitleForRole, roleLabels } from "@/shared/config/permissions";
 import { cn } from "@/shared/lib/cn";
@@ -35,9 +41,11 @@ function formatNotificationDate(value: string): string {
 
 export function AppHeader() {
   const { user, signOut } = useAuth();
+  const navigate = useNavigate();
   const { selectedYear, availableYears, setSelectedYear } = useSelectedYear();
   const userName = user?.name ?? "Гость";
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notificationFilter, setNotificationFilter] = useState<NotificationFilter>("all");
   const [yearMenuOpen, setYearMenuOpen] = useState(false);
 
   const notificationsParams =
@@ -56,8 +64,24 @@ export function AppHeader() {
   const markReadMutation = useMarkNotificationReadMutation();
   const markAllReadMutation = useMarkAllNotificationsReadMutation();
 
-  const notifications = notificationsData?.items ?? [];
-  const unreadCount = notificationsData?.unread_count ?? 0;
+  const notifications = useMemo<UnifiedNotification[]>(
+    () => (notificationsData?.items ?? []).map(mapCollisionNotification),
+    [notificationsData?.items],
+  );
+  const unreadCount =
+    notificationsData?.unread_count ?? countUnreadNotifications(notifications);
+  const filteredNotifications = useMemo(
+    () => filterUnifiedNotifications(notifications, notificationFilter),
+    [notifications, notificationFilter],
+  );
+
+  const openNotification = (notification: UnifiedNotification) => {
+    if (!notification.isRead && notification.collisionNotificationId != null) {
+      markReadMutation.mutate(notification.collisionNotificationId);
+    }
+    setNotificationsOpen(false);
+    navigate(notification.link);
+  };
 
   useEffect(() => {
     if (!notificationsOpen && !yearMenuOpen) return;
@@ -209,42 +233,68 @@ export function AppHeader() {
                 ) : null}
               </div>
 
-              {notifications.length > 0 ? (
+              <div
+                role="tablist"
+                aria-label="Фильтр уведомлений"
+                className="flex gap-1.5 px-3 pb-2"
+              >
+                {(
+                  [
+                    { value: "all", label: "Все" },
+                    { value: "unread", label: "Непрочитанные" },
+                  ] as const
+                ).map((option) => {
+                  const active = notificationFilter === option.value;
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setNotificationFilter(option.value)}
+                      className={cn(
+                        "inline-flex h-7 items-center rounded-[8px] px-2.5 text-[11px] leading-[14px] font-semibold transition-colors",
+                        active
+                          ? "bg-accent text-ink"
+                          : "bg-dark-elevated text-onDark-muted hover:text-onDark",
+                      )}
+                    >
+                      {option.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {filteredNotifications.length > 0 ? (
                 <ul className="scrollbar-subtle flex max-h-[320px] flex-col overflow-y-auto">
-                  {notifications.map((notification) => (
+                  {filteredNotifications.map((notification) => (
                     <li key={notification.id}>
                       <button
                         type="button"
-                        onClick={() => {
-                          if (!notification.is_read) {
-                            markReadMutation.mutate(notification.id);
-                          }
-                        }}
+                        onClick={() => openNotification(notification)}
                         className="w-full rounded-control px-3 py-2.5 text-left transition-colors hover:bg-dark-pill"
                       >
                         <div className="flex items-baseline justify-between gap-3">
                           <p
                             className={cn(
                               "flex items-center gap-2 text-[13px] leading-[17px] font-semibold",
-                              notification.is_read ? "text-onDark-muted" : "text-onDark",
+                              notification.isRead ? "text-onDark-muted" : "text-onDark",
                             )}
                           >
-                            {!notification.is_read ? (
+                            {!notification.isRead ? (
                               <span
                                 aria-hidden
                                 className="h-1.5 w-1.5 shrink-0 rounded-pill bg-accent"
                               />
                             ) : null}
-                            <span>
-                              {notification.control_group_name} · {notification.role_name}
-                            </span>
+                            <span>{notification.title}</span>
                           </p>
                           <span className="shrink-0 text-[11px] leading-[14px] text-faint">
-                            {formatNotificationDate(notification.created_at)}
+                            {formatNotificationDate(notification.createdAt)}
                           </span>
                         </div>
                         <p className="mt-1 text-[12px] leading-[16px] text-onDark-muted">
-                          {notification.message}
+                          {notification.text}
                         </p>
                       </button>
                     </li>
@@ -259,10 +309,22 @@ export function AppHeader() {
                     ? "Не удалось загрузить уведомления"
                     : notifications.length === 0
                       ? "Новых уведомлений нет"
-                      : unreadCount === 0
-                        ? "Все уведомления прочитаны"
-                        : `Непрочитанных уведомлений: ${unreadCount}`}
+                      : notificationFilter === "unread" && filteredNotifications.length === 0
+                        ? "Непрочитанных уведомлений нет"
+                        : unreadCount === 0
+                          ? "Все уведомления прочитаны"
+                          : `Непрочитанных уведомлений: ${unreadCount}`}
               </p>
+
+              <div className="border-t border-white/10 px-3 pt-2 pb-1">
+                <Link
+                  to="/notifications"
+                  onClick={() => setNotificationsOpen(false)}
+                  className="text-[12px] leading-[16px] font-semibold text-accent hover:underline"
+                >
+                  Открыть центр уведомлений
+                </Link>
+              </div>
             </div>
           </div>
 

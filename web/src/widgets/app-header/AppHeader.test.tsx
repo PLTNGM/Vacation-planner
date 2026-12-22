@@ -1,5 +1,6 @@
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AuthUser } from "@/app/providers/auth-context";
@@ -59,6 +60,11 @@ function makeUser(overrides?: Partial<AuthUser>): AuthUser {
   };
 }
 
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="location">{`${location.pathname}${location.search}`}</div>;
+}
+
 describe("AppHeader", () => {
   const currentYear = new Date().getFullYear();
   const fetchMock = vi.fn<typeof fetch>();
@@ -87,12 +93,14 @@ describe("AppHeader", () => {
 
     const managerView = renderWithProviders(<AppHeader />, {
       user: makeUser({ systemRole: "manager" }),
+      initialEntries: ["/dashboard"],
     });
     expect(screen.getByText("Кабинет руководителя")).toBeInTheDocument();
     managerView.unmount();
 
     renderWithProviders(<AppHeader />, {
       user: makeUser({ systemRole: "employee" }),
+      initialEntries: ["/dashboard"],
     });
     expect(screen.getByText("Кабинет сотрудника")).toBeInTheDocument();
   });
@@ -122,7 +130,10 @@ describe("AppHeader", () => {
       );
     });
 
-    renderWithProviders(<AppHeader />, { user: makeUser() });
+    renderWithProviders(<AppHeader />, {
+      user: makeUser(),
+      initialEntries: ["/dashboard"],
+    });
 
     const yearButton = screen.getByRole("button", { name: new RegExp(`Год.*${currentYear}`) });
     await userEvent.click(yearButton);
@@ -188,7 +199,10 @@ describe("AppHeader", () => {
       throw new Error(`Unexpected URL: ${url}`);
     });
 
-    renderWithProviders(<AppHeader />, { user: makeUser({ employeeId: 42 }) });
+    renderWithProviders(<AppHeader />, {
+      user: makeUser({ employeeId: 42 }),
+      initialEntries: ["/dashboard"],
+    });
 
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Уведомления, 2 новых" })).toBeInTheDocument();
@@ -213,6 +227,8 @@ describe("AppHeader", () => {
       expect(screen.getByRole("button", { name: "Уведомления, 1 новых" })).toBeInTheDocument();
     });
 
+    // После перехода по уведомлению панель закрылась — открываем заново
+    await userEvent.click(screen.getByRole("button", { name: "Уведомления, 1 новых" }));
     await userEvent.click(screen.getByRole("button", { name: "Прочитать все" }));
 
     await waitFor(() => {
@@ -257,6 +273,7 @@ describe("AppHeader", () => {
 
     renderWithProviders(<AppHeader />, {
       user: makeUser({ employeeId: null, systemRole: "admin", name: "admin@company.ru" }),
+      initialEntries: ["/dashboard"],
     });
 
     await waitFor(() => {
@@ -275,6 +292,91 @@ describe("AppHeader", () => {
 
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Уведомления" })).toBeInTheDocument();
+    });
+  });
+
+  it("фильтрует уведомления в колокольчике, ведёт по ссылке и открывает центр уведомлений", async () => {
+    let items: CollisionNotificationResponse[] = [
+      makeNotification({
+        id: 301,
+        is_read: true,
+        control_group_name: "Платформа",
+        message: "Прочитанное уведомление",
+      }),
+      makeNotification({
+        id: 302,
+        is_read: false,
+        control_group_name: "Аналитика",
+        role_name: "Аналитик",
+        control_group_id: 7,
+        message: "Непрочитанное уведомление о коллизии",
+      }),
+    ];
+
+    fetchMock.mockImplementation((input, init) => {
+      const url = String(input);
+      if (url.includes(endpoints.calendar.list)) {
+        return Promise.resolve(jsonResponse({ years: [], days: [] }));
+      }
+      if (url.includes(endpoints.campaigns.current)) {
+        return Promise.resolve(jsonResponse({ campaign: null }));
+      }
+      if (url.includes(endpoints.campaigns.list)) {
+        return Promise.resolve(jsonResponse({ items: [], total: 0, limit: 200, offset: 0 }));
+      }
+      if (url.includes(endpoints.notifications.read(302)) && init?.method === "POST") {
+        items = items.map((item) => (item.id === 302 ? { ...item, is_read: true } : item));
+        return Promise.resolve(jsonResponse(items[1]));
+      }
+      if (url.includes(endpoints.notifications.list)) {
+        return Promise.resolve(
+          jsonResponse({
+            items,
+            total: items.length,
+            unread_count: items.filter((item) => !item.is_read).length,
+            limit: 20,
+            offset: 0,
+          }),
+        );
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    renderWithProviders(
+      <>
+        <AppHeader />
+        <LocationProbe />
+      </>,
+      { user: makeUser({ employeeId: 42 }), initialEntries: ["/dashboard"] },
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Уведомления, 1 новых" })).toBeInTheDocument();
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Уведомления, 1 новых" }));
+
+    expect(screen.getByText("Прочитанное уведомление")).toBeInTheDocument();
+    expect(screen.getByText("Непрочитанное уведомление о коллизии")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("tab", { name: "Непрочитанные" }));
+    expect(screen.queryByText("Прочитанное уведомление")).not.toBeInTheDocument();
+    expect(screen.getByText("Непрочитанное уведомление о коллизии")).toBeInTheDocument();
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /Непрочитанное уведомление о коллизии/ }),
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("location")).toHaveTextContent("/admin/graphics?group_id=7");
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Уведомления" })).toBeInTheDocument();
+    });
+
+    // Переход в центр уведомлений из колокольчика
+    await userEvent.click(screen.getByRole("button", { name: "Уведомления" }));
+    await userEvent.click(screen.getByRole("link", { name: "Открыть центр уведомлений" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("location")).toHaveTextContent("/notifications");
     });
   });
 });

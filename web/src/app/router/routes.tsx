@@ -18,6 +18,7 @@ import { VacationGraphicsPage } from "@/pages/graphics";
 import { HistoryPage } from "@/pages/history";
 import { LoginPage } from "@/pages/login/LoginPage";
 import { NotFoundPage } from "@/pages/not-found/NotFoundPage";
+import { NotificationsPage } from "@/pages/notifications";
 import { RegisterPage } from "@/pages/register/RegisterPage";
 import { ExportPreviewPage } from "@/pages/reports/ExportPreviewPage";
 import { ReportsPage } from "@/pages/reports/ReportsPage";
@@ -40,6 +41,15 @@ export const routes: RouteObject[] = [
       </RequireAuth>
     ),
     children: [{ index: true, element: <RoleDashboardPage /> }],
+  },
+  {
+    path: "/notifications",
+    element: (
+      <RequireAuth>
+        <AppShell />
+      </RequireAuth>
+    ),
+    children: [{ index: true, element: <NotificationsPage /> }],
   },
   {
     path: "/admin",

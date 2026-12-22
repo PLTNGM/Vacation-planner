@@ -9,6 +9,8 @@ import type {
   NotificationListQueryParams,
   NotificationReadAllRequest,
   NotificationReadAllResponse,
+  WorkflowNotificationFeedParams,
+  WorkflowNotificationListResponse,
 } from "@/shared/api/types";
 
 /** Загружает пагинированный список уведомлений о коллизиях. */
@@ -43,5 +45,19 @@ export function dispatchCollisionNotifications(
   return api.post<CollisionNotificationDispatchResponse>(
     endpoints.notifications.dispatchCollisions,
     payload,
+  );
+}
+
+/**
+ * Загружает единую ленту workflow-уведомлений (контракт issue #89).
+ * Вызывать после появления backend-эндпоинта GET /api/v1/notifications/feed.
+ */
+export function fetchWorkflowNotifications(
+  params: WorkflowNotificationFeedParams = {},
+  signal?: AbortSignal,
+): Promise<WorkflowNotificationListResponse> {
+  return api.get<WorkflowNotificationListResponse>(
+    withQueryString(endpoints.notifications.feed, params),
+    { signal },
   );
 }
