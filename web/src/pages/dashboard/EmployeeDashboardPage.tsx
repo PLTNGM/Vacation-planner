@@ -1,8 +1,8 @@
 import { CalendarDays, ClipboardList, Wallet } from "lucide-react";
 import { useMemo } from "react";
+import { useNavigate } from "react-router-dom";
 
 import { useAuth } from "@/app/providers/useAuth";
-import { useToast } from "@/app/providers/useToast";
 import { useSelectedYear } from "@/app/providers/useSelectedYear";
 import {
   CAMPAIGN_STATUS_META,
@@ -11,29 +11,27 @@ import {
 } from "@/entities/campaign";
 import { useVacationBalanceQuery } from "@/entities/vacation-balance";
 import { useAllVacationRequestsQuery } from "@/entities/vacation-request";
-import type {
-  VacationRequestResponse,
-  VacationRequestStatus,
-} from "@/shared/api/types";
+import {
+  EMPLOYEE_STATUS_META,
+  formatEmployeePeriodLabel,
+  resolveEmployeeRequests,
+  useEmployeeStore,
+  type EmployeeRequestView,
+} from "@/features/employee-vacations";
+import { useMockWorkflow } from "@/features/manager-workflow";
+import type { EmployeeVacationStatus } from "@/shared/api/types";
 import { formatDateRu } from "@/shared/lib/date";
 import { formatNumber, pluralize } from "@/shared/lib/format";
 import { Button, Card, EmptyState, Skeleton, StatTile, StatusChip, type StatusTone } from "@/shared/ui";
 
-const REQUEST_STATUS_META: Record<VacationRequestStatus, { label: string; tone: StatusTone }> = {
-  pending: { label: "На проверке", tone: "accent" },
-  approved: { label: "Согласована", tone: "dark" },
-  rejected: { label: "Отклонена", tone: "muted" },
-  cancelled: { label: "Отозвана", tone: "outline" },
-};
-
 function statusOfLatestRequest(
-  requests: VacationRequestResponse[],
+  requests: EmployeeRequestView[],
 ): { label: string; tone: StatusTone } {
-  const latest = [...requests].sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0];
+  const latest = requests[0];
   if (!latest) {
     return { label: "Не подана", tone: "outline" };
   }
-  return REQUEST_STATUS_META[latest.status];
+  return EMPLOYEE_STATUS_META[latest.status as EmployeeVacationStatus];
 }
 
 /**
@@ -42,8 +40,10 @@ function statusOfLatestRequest(
  */
 export function EmployeeDashboardPage() {
   const { user } = useAuth();
-  const { notify } = useToast();
+  const navigate = useNavigate();
   const { selectedYear } = useSelectedYear();
+  const workflow = useMockWorkflow();
+  const employeeStore = useEmployeeStore();
 
   const currentCampaignQuery = useCurrentCampaignQuery({ enabled: Boolean(user) });
   const campaignsQuery = useAllCampaignsQuery({}, { enabled: Boolean(user) });
@@ -81,12 +81,32 @@ export function EmployeeDashboardPage() {
     enabled: employeeId !== undefined,
   });
 
-  const requests = useMemo(
-    () => requestsQuery.data?.items ?? [],
-    [requestsQuery.data?.items],
-  );
+  const requests = useMemo(() => {
+    if (employeeId === undefined) return [];
+    const localForYear = employeeStore.requests.filter(
+      (request) => request.employeeId === employeeId && request.year === displayYear,
+    );
+    return resolveEmployeeRequests({
+      apiRequests: requestsQuery.data?.items ?? [],
+      localRequests: localForYear,
+      employeeId,
+      year: displayYear,
+      workflow,
+    });
+  }, [
+    employeeId,
+    requestsQuery.data?.items,
+    employeeStore.requests,
+    displayYear,
+    workflow,
+  ]);
   const requestStatus = statusOfLatestRequest(requests);
-  const hasPendingRequest = requests.some((request) => request.status === "pending");
+  const hasPendingRequest = requests.some(
+    (request) =>
+      request.status === "pending" ||
+      request.status === "draft" ||
+      request.status === "revision",
+  );
   const balance = balanceQuery.data;
   const isLoading =
     currentCampaignQuery.isPending || campaignsQuery.isPending || requestsQuery.isPending;
@@ -197,17 +217,12 @@ export function EmployeeDashboardPage() {
                   ? `Доступный остаток: ${formatNumber(balance.available_balance)} из ${balance.annual_vacation_days} дн.`
                   : "Баланс отпуска загружается..."}
               </p>
-              <div>
-                <Button
-                  onClick={() =>
-                    notify({
-                      title: "Форма подачи пожеланий пока не подключена",
-                      description: "Раздел «Мои отпуска» появится в следующих обновлениях.",
-                      tone: "info",
-                    })
-                  }
-                >
+              <div className="flex flex-wrap items-center gap-2">
+                <Button onClick={() => navigate("/my-vacations")}>
                   {hasPendingRequest ? "Продолжить заполнение" : "Заполнить пожелания"}
+                </Button>
+                <Button variant="secondary" onClick={() => navigate("/my-schedule")}>
+                  График отпусков
                 </Button>
               </div>
             </div>
@@ -251,18 +266,24 @@ export function EmployeeDashboardPage() {
           ) : requests.length > 0 ? (
             <ul className="flex flex-col gap-2">
               {requests.map((request) => {
-                const meta = REQUEST_STATUS_META[request.status];
+                const meta = EMPLOYEE_STATUS_META[request.status];
+                const vacationDays = request.periods.reduce(
+                  (sum, period) => sum + (period.vacationDays ?? 0),
+                  0,
+                );
                 return (
                   <li
-                    key={request.id}
+                    key={`${request.source}-${request.id}`}
                     className="flex flex-wrap items-center justify-between gap-3 rounded-control border border-line px-4 py-3"
                   >
                     <div className="min-w-0">
                       <p className="text-cell font-semibold text-ink">
-                        {formatDateRu(request.start_date)} – {formatDateRu(request.end_date)}
+                        {request.periods.map(formatEmployeePeriodLabel).join("; ") ||
+                          "Периоды не указаны"}
                       </p>
                       <p className="mt-0.5 text-micro text-muted">
-                        {request.vacation_days} дн. отпуска · {request.calendar_days} календ. дн.
+                        {vacationDays} дн. отпуска
+                        {request.source === "local" ? " · демо" : ""}
                       </p>
                     </div>
                     <StatusChip tone={meta.tone}>{meta.label}</StatusChip>

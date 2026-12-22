@@ -8,8 +8,19 @@ import { hasRole, type SystemRole } from "@/shared/config/permissions";
 
 import { AuthLoadingScreen } from "./AuthLoadingScreen";
 
-/** Проверяет системную роль (иерархия admin ⊃ manager ⊃ employee). */
-export function RequireRole({ role, children }: { role: SystemRole; children: ReactNode }) {
+/**
+ * Проверяет системную роль (иерархия admin ⊃ manager ⊃ employee).
+ * При `exact` требует точного совпадения роли (например, employee-only страницы).
+ */
+export function RequireRole({
+  role,
+  exact = false,
+  children,
+}: {
+  role: SystemRole;
+  exact?: boolean;
+  children: ReactNode;
+}) {
   const { user, isLoading } = useAuth();
 
   if (isLoading) {
@@ -20,7 +31,8 @@ export function RequireRole({ role, children }: { role: SystemRole; children: Re
     return <Navigate to="/login" replace />;
   }
 
-  if (!hasRole(user.systemRole, role)) {
+  const allowed = exact ? user.systemRole === role : hasRole(user.systemRole, role);
+  if (!allowed) {
     return <ForbiddenPage />;
   }
 

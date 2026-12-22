@@ -90,6 +90,7 @@ function renderPage(user: AuthUser = makeUser()) {
               <LocationProbe />
               <Routes>
                 <Route path="/notifications" element={<NotificationsPage />} />
+                <Route path="/my-schedule" element={<div>График отпусков сотрудника</div>} />
                 <Route path="/admin/graphics" element={<div>Графики отпусков</div>} />
               </Routes>
             </ToastProvider>
@@ -213,7 +214,7 @@ describe("NotificationsPage (#89)", () => {
       screen.getByRole("button", { name: /Потенциальное пересечение в группе «Аналитика»/ }),
     );
     await waitFor(() => {
-      expect(screen.getByTestId("location")).toHaveTextContent("/admin/graphics?group_id=3");
+      expect(screen.getByTestId("location")).toHaveTextContent("/my-schedule");
     });
   });
 

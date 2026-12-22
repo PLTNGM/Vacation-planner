@@ -313,6 +313,32 @@ describe("RBAC-маршрутизация и домашние редиректы
     });
   });
 
+  it("открывает /my-vacations и /my-schedule только сотруднику", async () => {
+    const vacationsView = renderRoutes("/my-vacations", makeUser("employee"));
+    await waitFor(() => {
+      expect(screen.getByTestId("pathname")).toHaveTextContent("/my-vacations");
+      expect(screen.getByRole("heading", { name: "Мои отпуска" })).toBeInTheDocument();
+    });
+    vacationsView.unmount();
+
+    const scheduleView = renderRoutes("/my-schedule", makeUser("employee"));
+    await waitFor(() => {
+      expect(screen.getByTestId("pathname")).toHaveTextContent("/my-schedule");
+      expect(screen.getByRole("heading", { name: "График отпусков" })).toBeInTheDocument();
+    });
+    scheduleView.unmount();
+
+    for (const role of ["manager", "admin"] as const) {
+      for (const path of ["/my-vacations", "/my-schedule"]) {
+        const view = renderRoutes(path, makeUser(role));
+        await waitFor(() => {
+          expect(screen.getByRole("heading", { name: "Нет доступа" })).toBeInTheDocument();
+        });
+        view.unmount();
+      }
+    }
+  });
+
   it("открывает «История и аудит» для manager и admin, но запрещает employee", async () => {
     for (const role of ["manager", "admin"] as const) {
       const view = renderRoutes("/admin/history", makeUser(role));

@@ -142,6 +142,15 @@ describe("AdminSidebar", () => {
     expect(screen.getByRole("link", { name: "Контрольные группы" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Производственный календарь" })).toBeInTheDocument();
 
+    expect(screen.getByRole("link", { name: "Мои отпуска" })).toHaveAttribute(
+      "href",
+      "/my-vacations",
+    );
+    expect(screen.getByRole("link", { name: "График отпусков" })).toHaveAttribute(
+      "href",
+      "/my-schedule",
+    );
+
     expect(screen.queryByRole("link", { name: "Кампании" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "На согласовании" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Графики отпусков" })).not.toBeInTheDocument();

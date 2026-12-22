@@ -3,12 +3,20 @@ import { endpoints } from "@/shared/api/endpoints";
 import { fetchAllPages, type AllPagesResult } from "@/shared/api/pagination";
 import { withQueryString } from "@/shared/api/query-params";
 import type {
+  CollisionPreviewRequest,
+  CollisionPreviewResponse,
   VacationRequestApproveRequest,
   VacationRequestCancelRequest,
   VacationRequestDecisionRequest,
+  VacationRequestDraftCreateRequest,
+  VacationRequestDraftUpdateRequest,
+  VacationRequestHistoryEventResponse,
   VacationRequestListParams,
   VacationRequestListResponse,
+  VacationRequestMessageCreateRequest,
+  VacationRequestMessageResponse,
   VacationRequestResponse,
+  VacationRequestSubmitRequest,
 } from "@/shared/api/types";
 
 /** Загружает пагинированный список заявок на отпуск с фильтрацией по сотруднику, статусу и диапазону дат. */
@@ -65,4 +73,81 @@ export function cancelVacationRequest(
   payload: VacationRequestCancelRequest = {},
 ): Promise<VacationRequestResponse> {
   return api.post<VacationRequestResponse>(endpoints.vacationRequests.cancel(requestId), payload);
+}
+
+/** Создаёт черновик заявки с несколькими периодами (контракт #99). */
+export function createVacationDraft(
+  payload: VacationRequestDraftCreateRequest,
+): Promise<VacationRequestResponse> {
+  return api.post<VacationRequestResponse>(endpoints.vacationRequests.list, payload);
+}
+
+/** Обновляет черновик/заявку на доработке (контракт #99). */
+export function updateVacationDraft(
+  requestId: number,
+  payload: VacationRequestDraftUpdateRequest,
+): Promise<VacationRequestResponse> {
+  return api.patch<VacationRequestResponse>(
+    endpoints.vacationRequests.detail(requestId),
+    payload,
+  );
+}
+
+/** Отправляет черновик или повторно отправляет заявку после доработки (контракт #99). */
+export function submitVacationRequest(
+  requestId: number,
+  payload: VacationRequestSubmitRequest = {},
+): Promise<VacationRequestResponse> {
+  return api.post<VacationRequestResponse>(endpoints.vacationRequests.submit(requestId), payload);
+}
+
+/** Отзывает pending-заявку до начала проверки руководителем (контракт #99). */
+export function withdrawVacationRequest(
+  requestId: number,
+  payload: VacationRequestCancelRequest = {},
+): Promise<VacationRequestResponse> {
+  return api.post<VacationRequestResponse>(endpoints.vacationRequests.withdraw(requestId), payload);
+}
+
+/** Загружает ленту сообщений по заявке (контракт #99). */
+export function listVacationRequestMessages(
+  requestId: number,
+  signal?: AbortSignal,
+): Promise<VacationRequestMessageResponse[]> {
+  return api.get<VacationRequestMessageResponse[]>(
+    endpoints.vacationRequests.messages(requestId),
+    { signal },
+  );
+}
+
+/** Добавляет сообщение/комментарий сотрудника в ленту заявки (контракт #99). */
+export function createVacationRequestMessage(
+  requestId: number,
+  payload: VacationRequestMessageCreateRequest,
+): Promise<VacationRequestMessageResponse> {
+  return api.post<VacationRequestMessageResponse>(
+    endpoints.vacationRequests.messages(requestId),
+    payload,
+  );
+}
+
+/** Загружает историю событий заявки (контракт #99 / R7). */
+export function listVacationRequestHistory(
+  requestId: number,
+  signal?: AbortSignal,
+): Promise<VacationRequestHistoryEventResponse[]> {
+  return api.get<VacationRequestHistoryEventResponse[]>(
+    endpoints.vacationRequests.history(requestId),
+    { signal },
+  );
+}
+
+/** Dry-run проверка коллизий и правил для периода (существующий backend API). */
+export function previewVacationCollisions(
+  payload: CollisionPreviewRequest,
+): Promise<CollisionPreviewResponse> {
+  return api.post<CollisionPreviewResponse>(
+    endpoints.vacationRequests.previewCollisions,
+    payload,
+  );
 }

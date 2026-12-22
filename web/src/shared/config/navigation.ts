@@ -6,6 +6,7 @@ import {
   ChartColumn,
   ChartGantt,
   ClipboardCheck,
+  ClipboardList,
   History,
   LayoutDashboard,
   Layers,
@@ -27,6 +28,8 @@ export type NavItem = {
   label: string;
   icon: NavIcon;
   role: Role;
+  /** Точный список ролей (если задан, иерархия не применяется). */
+  roles?: Role[];
   end?: boolean;
 };
 
@@ -35,6 +38,20 @@ export type NavItem = {
  */
 export const adminNavigation: NavItem[] = [
   { to: "/dashboard", label: "Обзор", icon: LayoutDashboard, role: "employee", end: true },
+  {
+    to: "/my-vacations",
+    label: "Мои отпуска",
+    icon: ClipboardList,
+    role: "employee",
+    roles: ["employee"],
+  },
+  {
+    to: "/my-schedule",
+    label: "График отпусков",
+    icon: ChartGantt,
+    role: "employee",
+    roles: ["employee"],
+  },
   { to: "/admin/approvals", label: "На согласовании", icon: ClipboardCheck, role: "manager" },
   { to: "/admin/graphics", label: "Графики отпусков", icon: ChartGantt, role: "manager" },
   { to: "/admin/dictionaries", label: "Справочники", icon: BookOpen, role: "manager" },

@@ -11,6 +11,7 @@ import {
   mapCollisionNotification,
   mapWorkflowNotification,
   NOTIFICATION_TYPE_META,
+  resolveNotificationLinkForRole,
   WORKFLOW_NOTIFICATIONS_CONTRACT,
 } from "./unified";
 
@@ -89,6 +90,26 @@ describe("unified notifications model (#89)", () => {
     expect(countUnreadNotifications(list)).toBe(2);
     expect(filterUnifiedNotifications(list, "unread")).toHaveLength(2);
     expect(filterUnifiedNotifications(list, "all")).toHaveLength(3);
+  });
+
+  it("ведёт сотрудника в его разделы, а руководителя и администратора — в общие", () => {
+    const mappedCollision = mapCollisionNotification(collision);
+    expect(resolveNotificationLinkForRole(mappedCollision, "employee")).toBe("/my-schedule");
+    expect(resolveNotificationLinkForRole(mappedCollision, "manager")).toBe(
+      "/admin/graphics?group_id=3",
+    );
+    expect(
+      resolveNotificationLinkForRole(
+        mapWorkflowNotification({ ...workflowNotification, type: "request_returned", link: null }),
+        "employee",
+      ),
+    ).toBe("/my-vacations");
+    expect(
+      resolveNotificationLinkForRole(
+        mapWorkflowNotification({ ...workflowNotification, type: "deadline_approaching", link: null }),
+        "employee",
+      ),
+    ).toBe("/dashboard");
   });
 
   it("описывает типы событий для всех ролей и контракт backend", () => {

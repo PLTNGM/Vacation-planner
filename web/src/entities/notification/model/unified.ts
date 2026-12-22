@@ -3,6 +3,7 @@ import type {
   UnifiedNotificationType,
   WorkflowNotificationResponse,
 } from "@/shared/api/types";
+import type { SystemRole } from "@/shared/config/permissions";
 
 export type NotificationType = UnifiedNotificationType;
 
@@ -125,6 +126,25 @@ export function mapWorkflowNotification(
     recipientAccountId: notification.recipient_account_id,
     collisionNotificationId: null,
   };
+}
+
+/** Подбирает ссылку перехода с учётом роли (у сотрудника свои разделы). */
+export function resolveNotificationLinkForRole(
+  notification: UnifiedNotification,
+  role: SystemRole | null | undefined,
+): string {
+  if (role !== "employee") return notification.link;
+  switch (notification.type) {
+    case "collision":
+    case "collision_in_group":
+    case "campaign_published":
+      return "/my-schedule";
+    case "campaign_started":
+    case "deadline_approaching":
+      return "/dashboard";
+    default:
+      return "/my-vacations";
+  }
 }
 
 export function filterUnifiedNotifications(

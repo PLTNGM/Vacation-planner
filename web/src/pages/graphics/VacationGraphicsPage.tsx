@@ -57,7 +57,10 @@ function buildChangeTarget(context: GanttRequestChangeContext): ChangeRequestTar
         employeeId: member.employee_id,
         fullName: member.full_name,
         requestId: vacation.request_id,
-        requestStatus: vacation.status,
+        requestStatus:
+          vacation.status === "draft" || vacation.status === "revision"
+            ? "pending"
+            : vacation.status,
       },
     ],
   };

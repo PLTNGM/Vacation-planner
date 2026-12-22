@@ -655,6 +655,102 @@ export type VacationRequestCancelRequest = {
   actor_employee_id?: number | null;
 };
 
+/** Целевой статус заявки сотрудника в multi-period модели (контракт #99). */
+export type EmployeeVacationStatus =
+  | "draft"
+  | "pending"
+  | "revision"
+  | "approved"
+  | "rejected"
+  | "cancelled"
+  | "withdrawn";
+
+export type VacationPeriodPayload = {
+  start_date: string;
+  end_date: string;
+};
+
+export type VacationRequestSubmitRequest = {
+  comment?: string | null;
+};
+
+/** Контракт создания черновика заявки с несколькими периодами (#99). */
+export type VacationRequestDraftCreateRequest = {
+  employee_id: number;
+  periods: VacationPeriodPayload[];
+  comment?: string | null;
+};
+
+/** Контракт обновления черновика/заявки на доработке (#99). */
+export type VacationRequestDraftUpdateRequest = {
+  periods?: VacationPeriodPayload[];
+  comment?: string | null;
+};
+
+/** Сообщение ленты по заявке (контракт #99, request_messages). */
+export type VacationRequestMessageResponse = {
+  id: number;
+  request_id: number;
+  author_id: number | null;
+  author_name: string;
+  author_role: "employee" | "manager" | "admin" | "system";
+  text: string;
+  kind: "message" | "revision" | "comment";
+  created_at: string;
+};
+
+export type VacationRequestMessageCreateRequest = {
+  text: string;
+};
+
+/** Событие истории заявки (контракт #99 / R7). */
+export type VacationRequestHistoryEventResponse = {
+  id: number | string;
+  request_id: number;
+  event_type: string;
+  author_id: number | null;
+  author_name: string;
+  comment: string | null;
+  payload: Record<string, unknown>;
+  created_at: string;
+};
+
+export type VacationCalculateRequest = {
+  periods: VacationPeriodPayload[];
+};
+
+export type VacationPeriodResultResponse = {
+  start_date: string;
+  end_date: string;
+  calendar_days: number;
+  vacation_days: number;
+  excluded_holidays: number;
+};
+
+export type VacationTotalsResponse = {
+  calendar_days: number;
+  vacation_days: number;
+  excluded_holidays: number;
+};
+
+export type VacationCalculateResponse = {
+  periods: VacationPeriodResultResponse[];
+  total: VacationTotalsResponse;
+  unverified_years: number[];
+};
+
+export type CollisionPreviewRequest = VacationPeriodPayload & {
+  employee_id: number;
+  exclude_request_id?: number | null;
+  target_status?: "pending" | "approved";
+};
+
+export type CollisionPreviewResponse = {
+  collisions: CollisionIntervalResponse[];
+  would_block_approve: boolean;
+  compliance_by_year: EmployeeComplianceResponse[];
+};
+
 export type ComplianceRuleCode =
   | "tk_125_min_14_days"
   | "annual_quota_distribution"
@@ -709,13 +805,15 @@ export type CollisionIntervalResponse = {
   participants: CollisionParticipantResponse[];
 };
 
+export type GanttVacationStatus = VacationRequestStatus | "revision" | "draft";
+
 export type GanttVacationBarResponse = {
   request_id: number;
   start_date: string;
   end_date: string;
   display_start_date: string;
   display_end_date: string;
-  status: VacationRequestStatus;
+  status: GanttVacationStatus;
   calendar_days: number;
   vacation_days: number;
   excluded_holidays: number;

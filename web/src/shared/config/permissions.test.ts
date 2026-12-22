@@ -4,6 +4,7 @@ import { adminNavigation } from "./navigation";
 import {
   getHomeRouteForRole,
   getWorkspaceTitleForRole,
+  hasExactRole,
   hasRole,
 } from "./permissions";
 
@@ -26,12 +27,22 @@ describe("RBAC permissions & navigation matrix", () => {
     expect(paths).toContain("/admin/campaigns");
 
     const employeePaths = adminNavigation
-      .filter((item) => hasRole("employee", item.role))
+      .filter((item) =>
+        item.roles ? hasExactRole("employee", item.roles) : hasRole("employee", item.role),
+      )
       .map((item) => item.to);
-    expect(employeePaths).toEqual(["/dashboard", "/admin/groups", "/admin/calendar"]);
+    expect(employeePaths).toEqual([
+      "/dashboard",
+      "/my-vacations",
+      "/my-schedule",
+      "/admin/groups",
+      "/admin/calendar",
+    ]);
 
     const managerPaths = adminNavigation
-      .filter((item) => hasRole("manager", item.role))
+      .filter((item) =>
+        item.roles ? hasExactRole("manager", item.roles) : hasRole("manager", item.role),
+      )
       .map((item) => item.to);
     expect(managerPaths).toEqual([
       "/dashboard",
@@ -46,7 +57,9 @@ describe("RBAC permissions & navigation matrix", () => {
     ]);
 
     const adminPaths = adminNavigation
-      .filter((item) => hasRole("admin", item.role))
+      .filter((item) =>
+        item.roles ? hasExactRole("admin", item.roles) : hasRole("admin", item.role),
+      )
       .map((item) => item.to);
     expect(adminPaths).toEqual([
       "/dashboard",

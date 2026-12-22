@@ -133,6 +133,7 @@ export function ReturnForRevisionModal({
           reasonLabel,
           comment: comment.trim() || null,
           periodLabel: selectedPeriods.map((period) => period.label).join("; "),
+          periods: selectedPeriods,
           authorName: resolvedAuthor,
         });
       }

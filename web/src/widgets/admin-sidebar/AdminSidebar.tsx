@@ -4,7 +4,7 @@ import { useAuth } from "@/app/providers/useAuth";
 import { CAMPAIGN_STATUS_META, useCurrentCampaignQuery } from "@/entities/campaign";
 import type { CampaignCurrentResponse } from "@/shared/api/types";
 import { adminNavigation } from "@/shared/config/navigation";
-import { hasRole } from "@/shared/config/permissions";
+import { hasExactRole, hasRole } from "@/shared/config/permissions";
 import { cn } from "@/shared/lib/cn";
 import { formatDateRu, parseCalendarDate } from "@/shared/lib/date";
 import { daysWord, formatNumber } from "@/shared/lib/format";
@@ -104,7 +104,11 @@ export function AdminSidebar() {
   const { user } = useAuth();
   const { data } = useCurrentCampaignQuery({ enabled: Boolean(user) });
   const campaign = data?.campaign ?? null;
-  const items = adminNavigation.filter((item) => hasRole(user?.systemRole, item.role));
+  const items = adminNavigation.filter((item) =>
+    item.roles
+      ? hasExactRole(user?.systemRole, item.roles)
+      : hasRole(user?.systemRole, item.role),
+  );
 
   return (
     <aside className="hidden h-full w-[284px] shrink-0 flex-col overflow-y-auto rounded-card border border-line bg-surface p-3.5 pb-4 lg:flex">

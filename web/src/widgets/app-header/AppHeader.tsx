@@ -8,6 +8,7 @@ import {
   countUnreadNotifications,
   filterUnifiedNotifications,
   mapCollisionNotification,
+  resolveNotificationLinkForRole,
   useMarkAllNotificationsReadMutation,
   useMarkNotificationReadMutation,
   useNotificationsQuery,
@@ -65,8 +66,15 @@ export function AppHeader() {
   const markAllReadMutation = useMarkAllNotificationsReadMutation();
 
   const notifications = useMemo<UnifiedNotification[]>(
-    () => (notificationsData?.items ?? []).map(mapCollisionNotification),
-    [notificationsData?.items],
+    () =>
+      (notificationsData?.items ?? []).map((item) => {
+        const mapped = mapCollisionNotification(item);
+        return {
+          ...mapped,
+          link: resolveNotificationLinkForRole(mapped, user?.systemRole),
+        };
+      }),
+    [notificationsData?.items, user?.systemRole],
   );
   const unreadCount =
     notificationsData?.unread_count ?? countUnreadNotifications(notifications);

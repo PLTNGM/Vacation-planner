@@ -12,6 +12,7 @@ export {
   mapWorkflowNotification,
   NOTIFICATION_TYPE_LABELS,
   NOTIFICATION_TYPE_META,
+  resolveNotificationLinkForRole,
   WORKFLOW_NOTIFICATIONS_CONTRACT,
   type NotificationFilter,
   type NotificationRecipientRole,

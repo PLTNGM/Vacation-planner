@@ -1,0 +1,463 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  AuthContext,
+  type AuthContextValue,
+  type AuthUser,
+} from "@/app/providers/auth-context";
+import { ToastProvider } from "@/app/providers/ToastProvider";
+import { YearProvider } from "@/app/providers/YearProvider";
+import {
+  getEmployeeStoreSnapshot,
+  resetEmployeeStore,
+} from "@/features/employee-vacations";
+import {
+  getMockWorkflowSnapshot,
+  recordReturnForRevision,
+  resetMockWorkflowStore,
+} from "@/features/manager-workflow";
+import type { VacationRequestResponse } from "@/shared/api/types";
+
+import { MyVacationsPage } from "./MyVacationsPage";
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+const employeeUser: AuthUser = {
+  id: 2,
+  employeeId: 10,
+  name: "Кузнецова Анна Ивановна",
+  email: "employee@vacation.local",
+  systemRole: "employee",
+};
+
+const campaign = {
+  id: 7,
+  year: 2026,
+  status: "active",
+  intake_start_date: "2026-01-01",
+  intake_end_date: "2026-12-31",
+  approval_start_date: "2026-11-01",
+  approval_end_date: "2026-11-15",
+  min_continuous_days: 14,
+  max_periods: 3,
+  responsible_account_id: 1,
+  responsible_display_name: "Ярослав Вотинов",
+  active_employees_total: 40,
+  active_groups_total: 4,
+  filled_employees_count: 15,
+  progress_percent: 37.5,
+  published_at: null,
+  completed_at: null,
+  created_at: "2026-01-01T00:00:00Z",
+  updated_at: "2026-01-01T00:00:00Z",
+};
+
+const balance = {
+  employee_id: 10,
+  employee_full_name: "Кузнецова Анна Ивановна",
+  is_active: true,
+  annual_vacation_days: 28,
+  total_balance: 28,
+  reserved_days: 0,
+  available_balance: 28,
+  used_days: 0,
+  accrued_years: [2026],
+};
+
+function daysBetween(startDate: string, endDate: string): number {
+  return Math.round(
+    (Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${startDate}T00:00:00Z`)) / 86_400_000,
+  ) + 1;
+}
+
+function calculationResponse(periods: { start_date: string; end_date: string }[]) {
+  const juneHoliday = "2026-06-12";
+  const results = periods.map((period) => {
+    const calendarDays = daysBetween(period.start_date, period.end_date);
+    const holiday =
+      period.start_date <= juneHoliday && period.end_date >= juneHoliday ? 1 : 0;
+    return {
+      start_date: period.start_date,
+      end_date: period.end_date,
+      calendar_days: calendarDays,
+      vacation_days: calendarDays - holiday,
+      excluded_holidays: holiday,
+    };
+  });
+  return {
+    periods: results,
+    total: {
+      calendar_days: results.reduce((sum, period) => sum + period.calendar_days, 0),
+      vacation_days: results.reduce((sum, period) => sum + period.vacation_days, 0),
+      excluded_holidays: results.reduce((sum, period) => sum + period.excluded_holidays, 0),
+    },
+    unverified_years: [],
+  };
+}
+
+function makeApiRequest(overrides?: Partial<VacationRequestResponse>): VacationRequestResponse {
+  return {
+    id: 501,
+    employee_id: 10,
+    employee_full_name: "Кузнецова Анна Ивановна",
+    start_date: "2026-06-01",
+    end_date: "2026-06-14",
+    status: "pending",
+    calendar_days: 14,
+    vacation_days: 14,
+    excluded_holidays: 0,
+    unverified_years: [],
+    comment: null,
+    reviewer_id: null,
+    reviewer_full_name: null,
+    reviewed_at: null,
+    decision_comment: null,
+    created_at: "2026-01-15T10:00:00Z",
+    updated_at: "2026-01-15T10:00:00Z",
+    ...overrides,
+  };
+}
+
+function renderPage() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  const authValue: AuthContextValue = {
+    user: employeeUser,
+    isLoading: false,
+    signIn: vi.fn(async () => employeeUser),
+    registerByInvite: vi.fn(async () => employeeUser),
+    signOut: vi.fn(async () => undefined),
+  };
+  return render(
+    <MemoryRouter initialEntries={["/my-vacations"]}>
+      <AuthContext.Provider value={authValue}>
+        <QueryClientProvider client={client}>
+          <YearProvider defaultYear={2026} enabled={false}>
+            <ToastProvider>
+              <Routes>
+                <Route path="/my-vacations" element={<MyVacationsPage />} />
+              </Routes>
+            </ToastProvider>
+          </YearProvider>
+        </QueryClientProvider>
+      </AuthContext.Provider>
+    </MemoryRouter>,
+  );
+}
+
+type MockOptions = {
+  requests?: VacationRequestResponse[];
+  cancelled?: boolean;
+};
+
+function mockApi(options: MockOptions = {}) {
+  const requests = options.requests ?? [];
+  const fetchMock = vi.fn<typeof fetch>((input, init) => {
+    const url = new URL(String(input), "http://localhost");
+    const method = init?.method ?? "GET";
+    if (url.pathname === "/api/v1/campaigns") {
+      return Promise.resolve(
+        jsonResponse({ items: [campaign], total: 1, limit: 200, offset: 0 }),
+      );
+    }
+    if (url.pathname === "/api/v1/employees/10/vacation-balance") {
+      return Promise.resolve(jsonResponse(balance));
+    }
+    if (url.pathname === "/api/v1/vacation-requests" && method === "GET") {
+      if (options.cancelled) {
+        return Promise.resolve(
+          jsonResponse({
+            items: requests.map((request) => ({ ...request, status: "cancelled" })),
+            total: requests.length,
+            limit: 200,
+            offset: 0,
+          }),
+        );
+      }
+      return Promise.resolve(
+        jsonResponse({ items: requests, total: requests.length, limit: 200, offset: 0 }),
+      );
+    }
+    if (url.pathname === "/api/v1/calendar") {
+      return Promise.resolve(
+        jsonResponse({
+          years: [
+            {
+              year: 2026,
+              xml_date: null,
+              lang: "ru",
+              country: "ru",
+              imported_at: "2026-01-01T00:00:00Z",
+            },
+          ],
+          days: [
+            {
+              day_date: "2026-06-12",
+              day_type: "holiday",
+              holiday: { id: 1, title: "День России" },
+              transferred_from: null,
+              source: "manual",
+              note: null,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            },
+          ],
+        }),
+      );
+    }
+    if (url.pathname === "/api/v1/vacations/calculate" && method === "POST") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        periods: { start_date: string; end_date: string }[];
+      };
+      return Promise.resolve(jsonResponse(calculationResponse(body.periods)));
+    }
+    if (url.pathname === "/api/v1/vacation-requests/preview-collisions" && method === "POST") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        start_date: string;
+        end_date: string;
+      };
+      const hasCollision = body.start_date <= "2026-06-05" && body.end_date >= "2026-06-01";
+      return Promise.resolve(
+        jsonResponse({
+          would_block_approve: hasCollision,
+          collisions: hasCollision
+            ? [
+                {
+                  control_group_id: 1,
+                  control_group_name: "Платёжный контур",
+                  role_id: 1,
+                  role_name: "Аналитик",
+                  role_color: "#2D6BFF",
+                  kind: "collision",
+                  severity: "confirmed",
+                  start_date: "2026-06-01",
+                  end_date: "2026-06-05",
+                  working_days_count: 5,
+                  active_role_members_count: 2,
+                  participants: [],
+                },
+              ]
+            : [],
+          compliance_by_year: [],
+        }),
+      );
+    }
+    if (/\/api\/v1\/vacation-requests\/\d+\/cancel$/.test(url.pathname) && method === "POST") {
+      return Promise.resolve(jsonResponse({ ...requests[0], status: "cancelled" }));
+    }
+    throw new Error(`Unexpected request: ${method} ${url.pathname}${url.search}`);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+function fillPeriod(index: number, startDate: string, endDate: string) {
+  fireEvent.change(screen.getByLabelText(`Начало периода ${index}`), {
+    target: { value: startDate },
+  });
+  fireEvent.change(screen.getByLabelText(`Окончание периода ${index}`), {
+    target: { value: endDate },
+  });
+}
+
+describe("MyVacationsPage (C2–C4)", () => {
+  beforeEach(() => {
+    resetEmployeeStore();
+    resetMockWorkflowStore();
+    window.localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("добавляет периоды, рассчитывает через API, сохраняет черновик, отправляет и отзывает", async () => {
+    const fetchMock = mockApi();
+    renderPage();
+
+    expect(await screen.findByText("Кампания 2026")).toBeInTheDocument();
+    expect(await screen.findByText("Доступный остаток")).toBeInTheDocument();
+    expect(screen.getByText("Заявка на 2026 год не создана")).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Добавить период" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Добавить период" }));
+
+    fillPeriod(1, "2026-06-01", "2026-06-14");
+
+    const summary = await screen.findByRole("group", { name: "Итоговый расчёт" });
+    await waitFor(() => {
+      expect(within(summary).getByText("14")).toBeInTheDocument();
+      expect(within(summary).getByText("13")).toBeInTheDocument();
+    });
+    expect(
+      screen.getByRole("button", { name: /12 июня 2026 — Праздник/ }),
+    ).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Добавить период" }));
+    fillPeriod(2, "2026-07-01", "2026-07-07");
+    await waitFor(() => {
+      expect(within(summary).getByText("21")).toBeInTheDocument();
+      expect(within(summary).getByText("20")).toBeInTheDocument();
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Сохранить черновик" }));
+    expect(await screen.findByText("Черновик сохранён")).toBeInTheDocument();
+    expect(getEmployeeStoreSnapshot().requests).toHaveLength(1);
+    expect(getEmployeeStoreSnapshot().requests[0]?.periods).toHaveLength(2);
+    expect(screen.getAllByText("Черновик").length).toBeGreaterThan(0);
+
+    const submitButton = screen.getByRole("button", { name: "Отправить руководителю" });
+    await waitFor(() => expect(submitButton).toBeEnabled());
+    await userEvent.click(submitButton);
+
+    const modal = await screen.findByRole("dialog", { name: "Отправить руководителю" });
+    expect(within(modal).getByText("Ярослав Вотинов")).toBeInTheDocument();
+    expect(within(modal).getByText("1 июня 2026 — 14 июня 2026")).toBeInTheDocument();
+    expect(within(modal).getByText("1 июля 2026 — 7 июля 2026")).toBeInTheDocument();
+    await userEvent.click(
+      within(modal).getByRole("button", { name: "Отправить руководителю" }),
+    );
+
+    expect(await screen.findByText("Заявка отправлена руководителю")).toBeInTheDocument();
+    expect(getEmployeeStoreSnapshot().requests[0]?.status).toBe("pending");
+    expect(await screen.findByRole("button", { name: "Отозвать" })).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Отозвать" }));
+    const confirm = await screen.findByRole("dialog", { name: "Отозвать заявку?" });
+    await userEvent.click(within(confirm).getByRole("button", { name: "Отозвать" }));
+
+    expect(await screen.findByText("Заявка отозвана")).toBeInTheDocument();
+    expect(getEmployeeStoreSnapshot().requests[0]?.status).toBe("withdrawn");
+    expect(screen.getAllByText("Отозвана").length).toBeGreaterThan(0);
+
+    const calculateCalls = fetchMock.mock.calls.filter(
+      ([input]) => new URL(String(input), "http://localhost").pathname === "/api/v1/vacations/calculate",
+    );
+    expect(calculateCalls.length).toBeGreaterThan(0);
+  });
+
+  it("показывает ошибки правил и блокирует отправку короткого периода", async () => {
+    mockApi();
+    renderPage();
+    await screen.findByText("Кампания 2026");
+
+    await userEvent.click(screen.getByRole("button", { name: "Добавить период" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Добавить период" }));
+    fillPeriod(1, "2026-06-01", "2026-06-05");
+
+    await waitFor(() => {
+      expect(
+        screen.getAllByText(
+          "Нужна хотя бы одна непрерывная часть не менее 14 календарных дней.",
+        ).length,
+      ).toBeGreaterThan(0);
+    });
+    expect(screen.getByRole("button", { name: "Отправить руководителю" })).toBeDisabled();
+
+    await userEvent.click(screen.getByRole("button", { name: "Добавить период" }));
+    fillPeriod(2, "2026-06-04", "2026-06-20");
+    await waitFor(() => {
+      expect(screen.getAllByText(/Периоды не должны пересекаться/).length).toBeGreaterThan(0);
+    });
+  });
+
+  it("показывает замечания руководителя, конфликтный период, ответ и повторную отправку", async () => {
+    recordReturnForRevision({
+      requestId: 501,
+      groupId: 1,
+      reasonLabel: "Коллизия взаимозаменяемости",
+      comment: "Выберите другие даты",
+      periodLabel: "1 июня 2026 — 14 июня 2026",
+      periods: [
+        {
+          id: "501",
+          label: "1 июня 2026 — 14 июня 2026",
+          startDate: "2026-06-01",
+          endDate: "2026-06-14",
+        },
+      ],
+      authorName: "Ярослав Вотинов",
+    });
+    mockApi({ requests: [makeApiRequest()] });
+    renderPage();
+
+    const banner = await screen.findByRole("status", { name: "Замечания руководителя" });
+    expect(banner).toHaveTextContent("Заявка возвращена на доработку");
+    expect(banner).toHaveTextContent("Коллизия взаимозаменяемости");
+    expect(banner).toHaveTextContent("Выберите другие даты");
+
+    expect(
+      (await screen.findAllByText("На эти даты в роли «Аналитик» не остаётся доступных сотрудников."))
+        .length,
+    ).toBeGreaterThan(0);
+    expect(screen.getByText("Нужно изменить")).toBeInTheDocument();
+
+    const feed = screen.getByRole("region", { name: "Сообщения по заявке" });
+    expect(
+      within(feed).getByText(/Возврат на доработку \(1 июня 2026/),
+    ).toBeInTheDocument();
+
+    await userEvent.type(
+      screen.getByPlaceholderText("Например, уточнение по выбранным датам"),
+      "Согласна перенести на июль",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Отправить комментарий" }));
+    await waitFor(() => {
+      expect(within(feed).getByText("Согласна перенести на июль")).toBeInTheDocument();
+    });
+    expect(getMockWorkflowSnapshot().messagesByRequest[501]?.some((message) => message.authorRole === "employee")).toBe(true);
+
+    fillPeriod(1, "2026-07-01", "2026-07-14");
+    await waitFor(() => {
+      expect(
+        screen.queryByText("На эти даты в роли «Аналитик» не остаётся доступных сотрудников."),
+      ).not.toBeInTheDocument();
+    });
+
+    const resubmit = screen.getByRole("button", { name: "Отправить повторно" });
+    await waitFor(() => expect(resubmit).toBeEnabled());
+    await userEvent.click(resubmit);
+    const modal = await screen.findByRole("dialog", { name: "Отправить заявку повторно" });
+    await userEvent.click(
+      within(modal).getByRole("button", { name: "Отправить повторно" }),
+    );
+
+    expect(await screen.findByText("Заявка отправлена повторно")).toBeInTheDocument();
+    expect(getMockWorkflowSnapshot().statusOverrides[501]).toBe("pending");
+    expect(getMockWorkflowSnapshot().revisionByRequest[501]).toBeUndefined();
+    expect(
+      getMockWorkflowSnapshot().auditEvents.some((event) => event.type === "resubmitted"),
+    ).toBe(true);
+    expect(screen.getAllByText("На проверке").length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Отозвать" })).toBeInTheDocument();
+  });
+
+  it("отзывает заявку из существующего API через cancel", async () => {
+    const fetchMock = mockApi({ requests: [makeApiRequest()] });
+    renderPage();
+
+    const withdraw = await screen.findByRole("button", { name: "Отозвать" });
+    await userEvent.click(withdraw);
+    const confirm = await screen.findByRole("dialog", { name: "Отозвать заявку?" });
+    await userEvent.click(within(confirm).getByRole("button", { name: "Отозвать" }));
+
+    expect(await screen.findByText("Заявка отозвана")).toBeInTheDocument();
+    const cancelCall = fetchMock.mock.calls.find(
+      ([input, init]) =>
+        /\/api\/v1\/vacation-requests\/501\/cancel$/.test(
+          new URL(String(input), "http://localhost").pathname,
+        ) && init?.method === "POST",
+    );
+    expect(cancelCall).toBeDefined();
+  });
+});
