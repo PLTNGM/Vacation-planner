@@ -34,7 +34,6 @@ import {
   useAllVacationRequestsQuery,
   useApproveVacationRequestMutation,
 } from "@/entities/vacation-request";
-import { recordApprovalDecision } from "@/features/manager-workflow";
 import { isApiError } from "@/shared/api/errors";
 import { Card, EmptyState, Skeleton } from "@/shared/ui";
 
@@ -249,12 +248,6 @@ export function ApprovalsPage() {
       try {
         await approveMutation.mutateAsync({ requestId: request.id });
         nextReport.approved.push({ requestId: request.id, employeeName, periodLabel });
-        recordApprovalDecision({
-          requestId: request.id,
-          groupId: item.groups[0]?.id ?? null,
-          employeeName,
-          periodLabel,
-        });
       } catch (error) {
         nextReport.failed.push({
           requestId: request.id,
@@ -296,7 +289,6 @@ export function ApprovalsPage() {
     };
 
     for (const failure of forceable) {
-      const item = items.find((entry) => entry.request.id === failure.requestId);
       try {
         await approveMutation.mutateAsync({
           requestId: failure.requestId,
@@ -306,14 +298,6 @@ export function ApprovalsPage() {
           requestId: failure.requestId,
           employeeName: failure.employeeName,
           periodLabel: failure.periodLabel,
-        });
-        recordApprovalDecision({
-          requestId: failure.requestId,
-          groupId: item?.groups[0]?.id ?? null,
-          employeeName: failure.employeeName,
-          periodLabel: failure.periodLabel,
-          note: FORCE_COMMENT,
-          withReason: true,
         });
       } catch (error) {
         nextReport.failed.push({

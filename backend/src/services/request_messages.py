@@ -4,10 +4,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
 from src.models.account import Account
+from src.models.audit_event import VacationRequestEventType
 from src.models.request_message import RequestMessage, RequestMessageAuthorRole, RequestMessageKind
-from src.models.vacation_request import VacationRequest, VacationRequestPeriod
+from src.models.vacation_request import VacationRequest, VacationRequestPeriod, VacationRequestStatus
 from src.schemas.errors import validation_error_item
 from src.schemas.vacation_request import RequestMessageCreate, RequestMessageResponse
+from src.services.audit import record_vacation_request_event
 from src.services.campaigns import resolve_account_display_name
 from src.services.scope import AccessScope, ensure_request_visible_to_viewer
 
@@ -50,7 +52,7 @@ async def _ensure_request_accessible(
     request_id: int,
     *,
     scope: AccessScope,
-) -> int:
+) -> tuple[int, VacationRequestStatus]:
     """Проверяет существование заявки (404) и право доступа к её переписке (403)."""
     stmt = select(VacationRequest.employee_id, VacationRequest.status).where(VacationRequest.id == request_id)
     row = (await db.execute(stmt)).one_or_none()
@@ -60,8 +62,9 @@ async def _ensure_request_accessible(
             detail=f"Заявка на отпуск с id={request_id} не найдена",
         )
     employee_id = int(row[0])
-    ensure_request_visible_to_viewer(scope, employee_id, row[1])
-    return employee_id
+    req_status = row[1]
+    ensure_request_visible_to_viewer(scope, employee_id, req_status)
+    return employee_id, req_status
 
 
 async def list_request_messages(
@@ -92,7 +95,7 @@ async def create_request_message(
     scope: AccessScope,
 ) -> RequestMessageResponse:
     """Создаёт пользовательское сообщение или комментарий в ленте заявки с проверкой period_id."""
-    await _ensure_request_accessible(db, request_id, scope=scope)
+    _, req_status = await _ensure_request_accessible(db, request_id, scope=scope)
 
     if payload.period_id is not None:
         period_exists = (
@@ -124,6 +127,21 @@ async def create_request_message(
         text=payload.text,
     )
     db.add(message)
+    await db.flush()
+    record_vacation_request_event(
+        db,
+        request_id=request_id,
+        event_type=(VacationRequestEventType.MESSAGE if payload.kind == "message" else VacationRequestEventType.COMMENT),
+        actor_account_id=author.id,
+        comment=payload.text,
+        payload={
+            "message_id": message.id,
+            "period_id": payload.period_id,
+            "kind": payload.kind,
+            "author_role": author.system_role.value,
+        },
+        is_draft_event=(req_status == VacationRequestStatus.DRAFT),
+    )
     await db.commit()
 
     stmt = (

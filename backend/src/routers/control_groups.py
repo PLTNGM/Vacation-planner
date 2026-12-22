@@ -1,5 +1,5 @@
 from collections.abc import Awaitable, Callable
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from sqlalchemy import ColumnElement, case, delete, func, select
@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.auth import SystemRole, get_current_account, require_role
 from src.db import get_db
 from src.models.account import Account
+from src.models.audit_event import ControlGroupEventType
 from src.models.calendar import MAX_YEAR, MIN_YEAR
 from src.models.control_group import ControlGroup
 from src.models.employee import Employee
@@ -20,6 +21,7 @@ from src.routers._helpers import (
     get_entity_or_404,
     group_roles_by_parent,
 )
+from src.schemas.audit import ControlGroupEventResponse
 from src.schemas.collisions import QueryActiveVacationStatus
 from src.schemas.common import EntityStatusFilter
 from src.schemas.control_group import (
@@ -36,6 +38,7 @@ from src.schemas.control_group import (
 )
 from src.schemas.gantt import ControlGroupGanttResponse
 from src.schemas.role import RoleBriefResponse
+from src.services.audit import list_control_group_history, record_control_group_event
 from src.services.collisions import normalize_active_statuses
 from src.services.employees import get_employee_or_404
 from src.services.gantt import get_control_group_gantt
@@ -274,35 +277,66 @@ async def get_control_group_gantt_endpoint(
     )
 
 
+@router.get("/{group_id}/history", response_model=list[ControlGroupEventResponse])
+async def list_control_group_history_endpoint(
+    group_id: Annotated[int, Path(ge=1)],
+    current_account: Annotated[Account, Depends(require_role(SystemRole.MANAGER))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[ControlGroupEventResponse]:
+    """Возвращает историю событий контрольной группы (manager в scope или admin)."""
+    await _get_control_group_or_404(db, group_id)
+    scope = await resolve_access_scope(db, current_account)
+    return await list_control_group_history(db, group_id, viewer=current_account, scope=scope)
+
+
 @router.post(
     "",
     response_model=ControlGroupResponse,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_role(SystemRole.ADMIN))],
 )
 async def create_control_group(
     payload: ControlGroupCreate,
+    current_account: Annotated[Account, Depends(require_role(SystemRole.ADMIN))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ControlGroupResponse:
     """Создаёт новую контрольную группу в справочнике."""
     group = ControlGroup(name=payload.name, description=payload.description)
     db.add(group)
-    return await _commit_control_group_or_conflict(db, group)
+
+    async def _record_created() -> None:
+        await db.flush()
+        record_control_group_event(
+            db,
+            control_group_id=group.id,
+            event_type=ControlGroupEventType.CREATED,
+            actor_account_id=current_account.id,
+            payload={
+                "name": group.name,
+                "description": group.description,
+                "is_active": group.is_active,
+            },
+        )
+
+    return await _commit_control_group_or_conflict(db, group, before_commit=_record_created)
 
 
 @router.patch(
     "/{group_id}",
     response_model=ControlGroupResponse,
-    dependencies=[Depends(require_role(SystemRole.ADMIN))],
 )
 async def update_control_group(
     group_id: Annotated[int, Path(ge=1)],
     payload: ControlGroupUpdate,
+    current_account: Annotated[Account, Depends(require_role(SystemRole.ADMIN))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ControlGroupResponse:
     """Частично обновляет или реактивирует контрольную группу."""
     group = await _lock_control_group_or_404(db, group_id)
     ensure_patch_fields_not_null(payload, ("name", "is_active"))
+
+    old_name = group.name
+    old_description = group.description
+    old_is_active = group.is_active
 
     if payload.name is not None:
         group.name = payload.name
@@ -311,26 +345,67 @@ async def update_control_group(
     if payload.is_active is not None:
         group.is_active = payload.is_active
 
-    async def _reconcile_group() -> None:
-        await reconcile_collision_notifications(db, control_group_ids=(group.id,))
+    non_archive_changes: dict[str, dict[str, Any]] = {}
+    if group.name != old_name:
+        non_archive_changes["name"] = {"old": old_name, "new": group.name}
+    if group.description != old_description:
+        non_archive_changes["description"] = {"old": old_description, "new": group.description}
+    archived_transition = old_is_active and not group.is_active
+    if group.is_active != old_is_active and not archived_transition:
+        non_archive_changes["is_active"] = {"old": old_is_active, "new": group.is_active}
 
-    before_commit = _reconcile_group if payload.is_active is not None else None
+    async def _before_commit() -> None:
+        if payload.is_active is not None:
+            await reconcile_collision_notifications(db, control_group_ids=(group.id,))
+        if non_archive_changes:
+            record_control_group_event(
+                db,
+                control_group_id=group.id,
+                event_type=ControlGroupEventType.UPDATED,
+                actor_account_id=current_account.id,
+                payload={"changes": non_archive_changes},
+            )
+        if archived_transition:
+            record_control_group_event(
+                db,
+                control_group_id=group.id,
+                event_type=ControlGroupEventType.ARCHIVED,
+                actor_account_id=current_account.id,
+                payload={
+                    "name": group.name,
+                    "changes": {"is_active": {"old": True, "new": False}},
+                },
+            )
+
+    before_commit: Callable[[], Awaitable[None]] | None = (
+        _before_commit if (payload.is_active is not None or non_archive_changes or archived_transition) else None
+    )
     return await _commit_control_group_or_conflict(db, group, before_commit=before_commit)
 
 
 @router.delete(
     "/{group_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_role(SystemRole.ADMIN))],
 )
 async def archive_control_group(
     group_id: Annotated[int, Path(ge=1)],
+    current_account: Annotated[Account, Depends(require_role(SystemRole.ADMIN))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
     """Мягко архивирует контрольную группу (is_active = false), идемпотентно возвращая 204 No Content."""
     group = await _lock_control_group_or_404(db, group_id)
     if group.is_active:
         group.is_active = False
+        record_control_group_event(
+            db,
+            control_group_id=group.id,
+            event_type=ControlGroupEventType.ARCHIVED,
+            actor_account_id=current_account.id,
+            payload={
+                "name": group.name,
+                "changes": {"is_active": {"old": True, "new": False}},
+            },
+        )
         await reconcile_collision_notifications(db, control_group_ids=(group.id,))
         await db.commit()
 
@@ -338,12 +413,12 @@ async def archive_control_group(
 @router.put(
     "/{group_id}/members/{employee_id}/roles",
     response_model=ControlGroupMemberResponse,
-    dependencies=[Depends(require_role(SystemRole.ADMIN))],
 )
 async def set_member_roles(
     group_id: Annotated[int, Path(ge=1)],
     employee_id: Annotated[int, Path(ge=1)],
     payload: MemberRolesUpdate,
+    current_account: Annotated[Account, Depends(require_role(SystemRole.ADMIN))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ControlGroupMemberResponse:
     """Назначает или заменяет набор ролей сотрудника в контрольной группе."""
@@ -399,6 +474,39 @@ async def set_member_roles(
             )
         )
     if to_delete or to_add:
+        all_role_ids = existing_role_ids | target_role_ids
+        role_rows = (await db.execute(select(Role.id, Role.name).where(Role.id.in_(all_role_ids)))).all()
+        role_names_by_id = {int(role_id): str(role_name) for role_id, role_name in role_rows}
+        if not existing_role_ids:
+            record_control_group_event(
+                db,
+                control_group_id=group_id,
+                event_type=ControlGroupEventType.MEMBER_ADDED,
+                actor_account_id=current_account.id,
+                payload={
+                    "employee_id": employee.id,
+                    "employee_full_name": employee.full_name,
+                    "role_ids": sorted(target_role_ids),
+                    "role_names": [role_names_by_id[role_id] for role_id in sorted(target_role_ids)],
+                },
+            )
+        else:
+            record_control_group_event(
+                db,
+                control_group_id=group_id,
+                event_type=ControlGroupEventType.ROLE_CHANGED,
+                actor_account_id=current_account.id,
+                payload={
+                    "employee_id": employee.id,
+                    "employee_full_name": employee.full_name,
+                    "old_role_ids": sorted(existing_role_ids),
+                    "new_role_ids": sorted(target_role_ids),
+                    "old_role_names": [role_names_by_id[role_id] for role_id in sorted(existing_role_ids)],
+                    "new_role_names": [role_names_by_id[role_id] for role_id in sorted(target_role_ids)],
+                    "added_role_ids": sorted(to_add),
+                    "removed_role_ids": sorted(to_delete),
+                },
+            )
         await reconcile_collision_notifications(db, control_group_ids=(group_id,))
         await db.commit()
 
@@ -417,16 +525,16 @@ async def set_member_roles(
 @router.delete(
     "/{group_id}/members/{employee_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_role(SystemRole.ADMIN))],
 )
 async def remove_group_member(
     group_id: Annotated[int, Path(ge=1)],
     employee_id: Annotated[int, Path(ge=1)],
+    current_account: Annotated[Account, Depends(require_role(SystemRole.ADMIN))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
     """Исключает сотрудника из контрольной группы, удаляя все его роли в ней."""
     await _lock_control_group_or_404(db, group_id)
-    await get_employee_or_404(db, employee_id)
+    employee = await get_employee_or_404(db, employee_id)
 
     deleted_role_ids = (
         (
@@ -448,5 +556,16 @@ async def remove_group_member(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Сотрудник с id={employee_id} не состоит в контрольной группе id={group_id}",
         )
+    record_control_group_event(
+        db,
+        control_group_id=group_id,
+        event_type=ControlGroupEventType.MEMBER_REMOVED,
+        actor_account_id=current_account.id,
+        payload={
+            "employee_id": employee.id,
+            "employee_full_name": employee.full_name,
+            "removed_role_ids": sorted(int(role_id) for role_id in deleted_role_ids),
+        },
+    )
     await reconcile_collision_notifications(db, control_group_ids=(group_id,))
     await db.commit()

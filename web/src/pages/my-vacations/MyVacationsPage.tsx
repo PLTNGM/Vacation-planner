@@ -13,11 +13,12 @@ import { useResponsibleManagersQuery } from "@/entities/employee";
 import { useVacationBalanceQuery } from "@/entities/vacation-balance";
 import {
   useAllVacationRequestsQuery,
+  useVacationRequestHistoryQuery,
   useWithdrawVacationRequestMutation,
 } from "@/entities/vacation-request";
 import {
-  buildRequestHistoryEvents,
   HISTORY_SOURCE_LABELS,
+  mapRequestHistoryEvents,
 } from "@/features/audit-history";
 import {
   EMPLOYEE_STATUS_META,
@@ -30,7 +31,7 @@ import {
   resolveEmployeeRequests,
   type EmployeeRequestView,
 } from "@/features/employee-vacations";
-import { formatWorkflowTime, useMockWorkflow } from "@/features/manager-workflow";
+import { formatWorkflowTime } from "@/features/manager-workflow";
 import { isApiError } from "@/shared/api/errors";
 import type { CampaignResponse, ResponsibleManagersResponse } from "@/shared/api/types";
 import { formatDateRu } from "@/shared/lib/date";
@@ -177,7 +178,6 @@ export function MyVacationsPage() {
   const { user } = useAuth();
   const { notify } = useToast();
   const { selectedYear, availableYears, setSelectedYear } = useSelectedYear();
-  const workflow = useMockWorkflow();
 
   const employeeId = user?.employeeId ?? null;
   const employeeName = user?.name ?? "Сотрудник";
@@ -239,15 +239,13 @@ export function MyVacationsPage() {
 
   const managerName = getManagerName(yearCampaign, responsibleManagersQuery.data);
 
-  const historyEvents = useMemo(() => {
-    if (!activeRequest) return [];
-    return buildRequestHistoryEvents({
-      requestId: activeRequest.id,
-      request: activeRequest.originalApiRequest,
-      employeeName: activeRequest.employeeName,
-      mockEvents: workflow.auditEvents,
-    });
-  }, [activeRequest, workflow.auditEvents]);
+  const historyQuery = useVacationRequestHistoryQuery(activeRequest?.id, {
+    enabled: activeRequest !== null,
+  });
+  const historyEvents = useMemo(
+    () => mapRequestHistoryEvents(historyQuery.data ?? []),
+    [historyQuery.data],
+  );
 
   const yearOptions = useMemo(
     () =>

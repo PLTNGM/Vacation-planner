@@ -9,12 +9,7 @@ import {
   useSubmitVacationRequestMutation,
   useUpdateVacationDraftMutation,
 } from "@/entities/vacation-request";
-import {
-  RequestMessageFeed,
-  recordEmployeeReply,
-  recordEmployeeResubmission,
-  recordEmployeeSubmission,
-} from "@/features/manager-workflow";
+import { RequestMessageFeed } from "@/features/manager-workflow";
 import { useVacationCalculationQuery } from "@/entities/vacation";
 import { isApiError } from "@/shared/api/errors";
 import type {
@@ -28,7 +23,6 @@ import { Button, Card } from "@/shared/ui";
 import { usePeriodConflicts } from "../model/usePeriodConflicts";
 import {
   applyPeriodResults,
-  formatEmployeePeriodLabel,
   matchRevisionPeriods,
   validateEmployeeDraft,
   type EmployeeCampaignRules,
@@ -313,20 +307,6 @@ export function MyVacationDraftEditor({
         requestId: saved.id,
         payload: { comment: comment.trim() || null },
       });
-      const periodLabel = periodsWithResults.map(formatEmployeePeriodLabel).join("; ");
-      const submissionInput = {
-        requestId: submitted.id,
-        groupId: null,
-        employeeName,
-        periodLabel,
-        comment: comment.trim() || null,
-        authorName: employeeName,
-      };
-      if (isRevision) {
-        recordEmployeeResubmission(submissionInput);
-      } else {
-        recordEmployeeSubmission(submissionInput);
-      }
       setSubmitOpen(false);
       onSaved?.(submitted.id);
       notify({
@@ -354,12 +334,6 @@ export function MyVacationDraftEditor({
       await createMessageMutation.mutateAsync({
         requestId: targetRequestId,
         payload: { text, kind: "comment" },
-      });
-      recordEmployeeReply({
-        requestId: targetRequestId,
-        groupId: null,
-        employeeName,
-        text,
       });
       setReplyText("");
       notify({

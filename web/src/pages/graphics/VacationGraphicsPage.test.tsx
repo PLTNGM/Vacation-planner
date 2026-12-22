@@ -7,11 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@/app/providers/ToastProvider";
 import { YearProvider } from "@/app/providers/YearProvider";
 
-import {
-  getMockWorkflowSnapshot,
-  resetMockWorkflowStore,
-} from "@/features/manager-workflow";
-
 import { VacationGraphicsPage } from "./VacationGraphicsPage";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -165,7 +160,6 @@ describe("VacationGraphicsPage", () => {
   const fetchMock = vi.fn<typeof fetch>();
 
   beforeEach(() => {
-    resetMockWorkflowStore();
     vi.stubGlobal("fetch", fetchMock);
     fetchMock.mockImplementation((input) => {
       const url = new URL(String(input), "http://localhost");
@@ -367,8 +361,6 @@ describe("VacationGraphicsPage", () => {
     });
 
     expect(await screen.findByText("Заявка возвращена на доработку")).toBeInTheDocument();
-    const snapshot = getMockWorkflowSnapshot();
-    expect(snapshot.auditEvents.some((event) => event.type === "returned" && event.requestId === 103)).toBe(true);
   });
 
   it("отправляет запрос изменения через API уведомлений и сохраняет сообщение в request_messages", async () => {

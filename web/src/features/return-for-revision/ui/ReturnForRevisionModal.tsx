@@ -1,15 +1,10 @@
 import { AlertTriangle, Info } from "lucide-react";
-import { useCallback, useContext, useId, useState } from "react";
+import { useCallback, useId, useState } from "react";
 
-import { AuthContext } from "@/app/providers/auth-context";
 import {
   useCancelVacationRequestMutation,
   useReturnVacationRequestMutation,
 } from "@/entities/vacation-request";
-import {
-  recordApprovalCancellation,
-  recordReturnForRevision,
-} from "@/features/manager-workflow";
 import { isApiError } from "@/shared/api/errors";
 import { Button, Modal } from "@/shared/ui";
 
@@ -40,19 +35,16 @@ export type ReturnForRevisionModalProps = {
 /**
  * R5 · «Вернуть на доработку» (а также «Отменить согласование» для администратора).
  * Вызывает реальные API POST /return и POST /cancel (#105); события истории
- * временно дублируются в mock-слое до появления audit/protocol (#106).
+ * записываются на сервере в vacation_request_events (#106).
  */
 export function ReturnForRevisionModal({
   open,
   target,
   mode,
-  authorName,
   onClose,
   onSubmitted,
 }: ReturnForRevisionModalProps) {
   const fieldId = useId();
-  const auth = useContext(AuthContext);
-  const resolvedAuthor = authorName ?? auth?.user?.name ?? undefined;
 
   const [reasonCode, setReasonCode] = useState<RevisionReasonCode | null>(
     mode === "cancel-approval" ? "other" : null,
@@ -114,14 +106,6 @@ export function ReturnForRevisionModal({
           requestId: target.requestId,
           payload: { comment: composedComment },
         });
-        recordApprovalCancellation({
-          requestId: target.requestId,
-          groupId: target.groupId,
-          employeeName: target.employeeName,
-          periodLabel: target.periodLabel,
-          comment: composedComment,
-          authorName: resolvedAuthor,
-        });
       } else {
         const numericPeriodIds = selectedPeriods
           .map((period) => Number(period.id))
@@ -137,15 +121,6 @@ export function ReturnForRevisionModal({
             period_ids: numericPeriodIds,
             comment: comment.trim() || null,
           },
-        });
-        recordReturnForRevision({
-          requestId: target.requestId,
-          groupId: target.groupId,
-          reasonLabel,
-          comment: comment.trim() || null,
-          periodLabel: selectedPeriods.map((period) => period.label).join("; "),
-          periods: selectedPeriods,
-          authorName: resolvedAuthor,
         });
       }
 

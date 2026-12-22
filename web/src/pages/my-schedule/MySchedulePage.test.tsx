@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   AuthContext,
@@ -11,7 +11,6 @@ import {
 } from "@/app/providers/auth-context";
 import { ToastProvider } from "@/app/providers/ToastProvider";
 import { YearProvider } from "@/app/providers/YearProvider";
-import { resetMockWorkflowStore } from "@/features/manager-workflow";
 
 import { MySchedulePage } from "./MySchedulePage";
 
@@ -288,10 +287,6 @@ function mockApi(options?: { includeCurrentInGroup?: boolean }) {
 }
 
 describe("MySchedulePage (C5)", () => {
-  beforeEach(() => {
-    resetMockWorkflowStore();
-  });
-
   afterEach(() => {
     vi.unstubAllGlobals();
   });

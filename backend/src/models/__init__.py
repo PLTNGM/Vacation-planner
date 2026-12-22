@@ -7,6 +7,12 @@ from src.models.account import (
     ResponsibilityScope,
     SystemRole,
 )
+from src.models.audit_event import (
+    ControlGroupEvent,
+    ControlGroupEventType,
+    VacationRequestEvent,
+    VacationRequestEventType,
+)
 from src.models.calendar import CalendarDay, CalendarYear, DaySource, DayType, Holiday
 from src.models.collision_notification import (
     CollisionNotification,
@@ -42,6 +48,8 @@ __all__ = [
     "CampaignStatus",
     "CollisionNotification",
     "ControlGroup",
+    "ControlGroupEvent",
+    "ControlGroupEventType",
     "DaySource",
     "DayType",
     "DEFAULT_EXPORT_TEMPLATE",
@@ -64,6 +72,8 @@ __all__ = [
     "SystemRole",
     "VacationBalanceEntry",
     "VacationRequest",
+    "VacationRequestEvent",
+    "VacationRequestEventType",
     "VacationRequestPeriod",
     "VacationRequestStatus",
 ]

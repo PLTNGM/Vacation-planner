@@ -10,8 +10,6 @@ import type {
 import { formatDateRu } from "@/shared/lib/date";
 import { Button, Modal } from "@/shared/ui";
 
-import { recordChangeRequest } from "../model/mock-store";
-
 export type ChangeRequestRecipient = {
   employeeId: number;
   fullName: string;
@@ -67,7 +65,6 @@ type RequestChangeModalProps = {
 export function RequestChangeModal({
   open,
   target,
-  authorName,
   onClose,
   onSent,
 }: RequestChangeModalProps) {
@@ -149,13 +146,6 @@ export function RequestChangeModal({
           }),
         ),
       );
-      recordChangeRequest({
-        groupId: target.groupId,
-        requestIds,
-        message: trimmedMessage,
-        authorName,
-        recipients: selectedRecipients.map((recipient) => recipient.fullName),
-      });
       onSent?.(response);
       onClose();
     } catch (error) {

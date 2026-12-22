@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   AuthContext,
@@ -11,10 +11,6 @@ import {
 } from "@/app/providers/auth-context";
 import { ToastProvider } from "@/app/providers/ToastProvider";
 import { YearProvider } from "@/app/providers/YearProvider";
-import {
-  getMockWorkflowSnapshot,
-  resetMockWorkflowStore,
-} from "@/features/manager-workflow";
 import type { VacationRequestResponse, VacationRequestStatus } from "@/shared/api/types";
 import type { SystemRole } from "@/shared/config/permissions";
 
@@ -401,10 +397,6 @@ function mockApi(options?: { onApprove?: ApproveHandler }) {
 }
 
 describe("ApprovalsPage (R4)", () => {
-  beforeEach(() => {
-    resetMockWorkflowStore();
-  });
-
   afterEach(() => {
     vi.unstubAllGlobals();
   });
@@ -508,8 +500,6 @@ describe("ApprovalsPage (R4)", () => {
       "/api/v1/vacation-requests/101/approve",
       "/api/v1/vacation-requests/102/approve",
     ]);
-    const events = getMockWorkflowSnapshot().auditEvents;
-    expect(events.filter((event) => event.type === "approved")).toHaveLength(2);
   });
 
   it("обрабатывает 409 по коллизии через force=true и показывает остальные ошибки", async () => {
@@ -583,9 +573,6 @@ describe("ApprovalsPage (R4)", () => {
     expect(forceCalls[0]).toMatchObject({ force: true });
     expect(String(forceCalls[0]?.comment)).toContain("подтверждённой коллизией");
 
-    const events = getMockWorkflowSnapshot().auditEvents;
-    expect(events.some((event) => event.type === "approved_with_reason")).toBe(true);
-
     const postCalls = fetchMock.mock.calls.filter(
       ([input, init]) =>
         /\/approve$/.test(new URL(String(input), "http://localhost").pathname) &&
@@ -653,13 +640,6 @@ describe("ApprovalsPage (R4)", () => {
     expect(
       await screen.findByText("На эти даты не остаётся аналитиков"),
     ).toBeInTheDocument();
-
-    const snapshot = getMockWorkflowSnapshot();
-    expect(
-      snapshot.auditEvents.some(
-        (event) => event.requestId === 101 && event.type === "returned",
-      ),
-    ).toBe(true);
   });
 
   it("показывает отмену согласования только администратору и вызывает cancel API (R5)", async () => {
@@ -734,12 +714,6 @@ describe("ApprovalsPage (R4)", () => {
     expect(String(payload.comment)).toContain("Период согласован ошибочно");
 
     expect(await screen.findByText("Согласование отменено")).toBeInTheDocument();
-    const snapshot = getMockWorkflowSnapshot();
-    expect(
-      snapshot.auditEvents.some(
-        (event) => event.requestId === 103 && event.type === "approval_cancelled",
-      ),
-    ).toBe(true);
     adminView.unmount();
   });
 });

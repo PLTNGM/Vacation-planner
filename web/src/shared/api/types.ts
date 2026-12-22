@@ -774,16 +774,86 @@ export type VacationRequestMessageCreateRequest = {
   kind?: "message" | "comment";
 };
 
-/** Событие истории заявки (контракт #99 / R7). */
+export type AuditScope = "request" | "group" | "campaign";
+
+export type VacationRequestEventType =
+  | "created"
+  | "submitted"
+  | "resubmitted"
+  | "period_changed"
+  | "message"
+  | "comment"
+  | "returned"
+  | "approved"
+  | "approved_with_reason"
+  | "rejected"
+  | "withdrawn"
+  | "approval_cancelled"
+  | "cancelled";
+
+export type ControlGroupEventType =
+  | "created"
+  | "updated"
+  | "archived"
+  | "member_added"
+  | "member_removed"
+  | "role_changed";
+
+/** Событие истории заявки (контракт #106, vacation_request_events). */
 export type VacationRequestHistoryEventResponse = {
-  id: number | string;
+  id: number;
   request_id: number;
-  event_type: string;
-  author_id: number | null;
-  author_name: string;
+  event_type: VacationRequestEventType;
+  actor_account_id: number | null;
+  actor_display_name: string | null;
   comment: string | null;
   payload: Record<string, unknown>;
+  is_draft_event: boolean;
   created_at: string;
+};
+
+/** Событие истории контрольной группы (контракт #106, control_group_events). */
+export type ControlGroupHistoryEventResponse = {
+  id: number;
+  control_group_id: number;
+  event_type: ControlGroupEventType;
+  actor_account_id: number | null;
+  actor_display_name: string | null;
+  payload: Record<string, unknown>;
+  created_at: string;
+};
+
+export type AuditProtocolItemResponse = {
+  id: number;
+  scope: AuditScope;
+  entity_id: number;
+  entity_title: string | null;
+  event_type: string;
+  actor_account_id: number | null;
+  actor_display_name: string | null;
+  comment: string | null;
+  payload: Record<string, unknown>;
+  is_draft_event: boolean;
+  created_at: string;
+};
+
+export type AuditProtocolParams = {
+  scope?: AuditScope;
+  entity_id?: number;
+  type?: string;
+  author_id?: number;
+  date_from?: string;
+  date_to?: string;
+  limit?: number;
+  offset?: number;
+};
+
+export type AuditProtocolResponse = {
+  schema_version: "1.0";
+  items: AuditProtocolItemResponse[];
+  total: number;
+  limit: number;
+  offset: number;
 };
 
 export type VacationCalculateRequest = {

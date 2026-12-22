@@ -10,6 +10,7 @@ from src.models.account import Account, SystemRole
 from src.models.calendar import MAX_YEAR, MIN_YEAR
 from src.models.vacation_request import VacationRequestStatus
 from src.routers._helpers import resolve_actor_field
+from src.schemas.audit import VacationRequestEventResponse
 from src.schemas.vacation_request import (
     CollisionPreviewRequest,
     CollisionPreviewResponse,
@@ -26,6 +27,7 @@ from src.schemas.vacation_request import (
     VacationRequestUpdate,
     VacationRequestWithdraw,
 )
+from src.services.audit import list_vacation_request_history
 from src.services.request_messages import create_request_message, list_request_messages
 from src.services.scope import (
     ensure_employee_in_strict_scope,
@@ -90,7 +92,7 @@ async def create_vacation_request_endpoint(
     """Создаёт multi-period заявку на отпуск в статусе draft без резервирования баланса."""
     scope = await resolve_access_scope(db, current_account)
     ensure_employee_in_strict_scope(scope, payload.employee_id)
-    return await create_vacation_request(db, payload)
+    return await create_vacation_request(db, payload, actor_account_id=current_account.id)
 
 
 @router.post("/preview-collisions", response_model=CollisionPreviewResponse)
@@ -132,6 +134,7 @@ async def update_vacation_request_endpoint(
         request_id,
         payload,
         scope=scope,
+        actor_account_id=current_account.id,
     )
 
 
@@ -156,7 +159,13 @@ async def submit_vacation_request_endpoint(
 ) -> VacationRequestResponse:
     """Отправляет заявку (draft/revision -> pending) с проверкой баланса, пересечений и правил кампании."""
     scope = await resolve_access_scope(db, current_account)
-    return await submit_vacation_request(db, request_id, payload, scope=scope)
+    return await submit_vacation_request(
+        db,
+        request_id,
+        payload,
+        scope=scope,
+        actor_account_id=current_account.id,
+    )
 
 
 @router.post("/{request_id}/approve", response_model=VacationRequestResponse)
@@ -169,7 +178,13 @@ async def approve_vacation_request_endpoint(
     """Утверждает заявку на отпуск в статусе pending со списанием дней в журнал баланса."""
     effective_payload = resolve_actor_field(payload or VacationRequestApproveDecision(), current_account, "reviewer_id")
     scope = await resolve_access_scope(db, current_account)
-    return await approve_vacation_request(db, request_id, effective_payload, scope=scope)
+    return await approve_vacation_request(
+        db,
+        request_id,
+        effective_payload,
+        scope=scope,
+        actor_account_id=current_account.id,
+    )
 
 
 @router.post("/{request_id}/return", response_model=VacationRequestResponse)
@@ -195,7 +210,13 @@ async def reject_vacation_request_endpoint(
     """Отклоняет заявку на отпуск в статусе pending или revision с освобождением резерва."""
     effective_payload = resolve_actor_field(payload or VacationRequestDecision(), current_account, "reviewer_id")
     scope = await resolve_access_scope(db, current_account)
-    return await reject_vacation_request(db, request_id, effective_payload, scope=scope)
+    return await reject_vacation_request(
+        db,
+        request_id,
+        effective_payload,
+        scope=scope,
+        actor_account_id=current_account.id,
+    )
 
 
 @router.post("/{request_id}/withdraw", response_model=VacationRequestResponse)
@@ -207,7 +228,13 @@ async def withdraw_vacation_request_endpoint(
 ) -> VacationRequestResponse:
     """Отзывает заявку её владельцем из draft, pending или revision с освобождением резерва."""
     scope = await resolve_access_scope(db, current_account)
-    return await withdraw_vacation_request(db, request_id, payload or VacationRequestWithdraw(), scope=scope)
+    return await withdraw_vacation_request(
+        db,
+        request_id,
+        payload or VacationRequestWithdraw(),
+        scope=scope,
+        actor_account_id=current_account.id,
+    )
 
 
 @router.post("/{request_id}/cancel", response_model=VacationRequestResponse)
@@ -228,7 +255,19 @@ async def cancel_vacation_request_endpoint(
         request_id,
         effective_payload,
         scope=scope,
+        actor_account_id=current_account.id,
     )
+
+
+@router.get("/{request_id}/history", response_model=list[VacationRequestEventResponse])
+async def list_vacation_request_history_endpoint(
+    request_id: Annotated[int, Path(ge=1)],
+    current_account: Annotated[Account, Depends(get_current_account)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[VacationRequestEventResponse]:
+    """Возвращает историю событий заявки (manager не-владелец не видит is_draft_event=True)."""
+    scope = await resolve_access_scope(db, current_account)
+    return await list_vacation_request_history(db, request_id, viewer=current_account, scope=scope)
 
 
 @router.get("/{request_id}/messages", response_model=list[RequestMessageResponse])

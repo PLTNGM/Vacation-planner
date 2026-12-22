@@ -120,6 +120,7 @@ function invalidateRequestDecisionCaches(queryClient: ReturnType<typeof useQuery
     queryClient.invalidateQueries({ queryKey: vacationRequestKeys.all }),
     queryClient.invalidateQueries({ queryKey: ["gantt"] }),
     queryClient.invalidateQueries({ queryKey: ["notifications"] }),
+    queryClient.invalidateQueries({ queryKey: ["audit"] }),
   ]).then(() => undefined);
 }
 
@@ -262,12 +263,15 @@ export function useCreateVacationRequestMessageMutation() {
   return useMutation<VacationRequestMessageResponse, Error, { requestId: number; payload: VacationRequestMessageCreateRequest }>({
     mutationFn: ({ requestId, payload }) => createVacationRequestMessage(requestId, payload),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: vacationRequestKeys.all });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: vacationRequestKeys.all }),
+        queryClient.invalidateQueries({ queryKey: ["audit"] }),
+      ]);
     },
   });
 }
 
-/** История событий заявки (контракт #99 / R7); по умолчанию выключена до backend. */
+/** История событий заявки (#106). */
 export function useVacationRequestHistoryQuery(
   requestId: number | undefined,
   options?: { enabled?: boolean },
@@ -275,6 +279,6 @@ export function useVacationRequestHistoryQuery(
   return useQuery<VacationRequestHistoryEventResponse[]>({
     queryKey: [...vacationRequestKeys.detail(requestId ?? 0), "history"],
     queryFn: ({ signal }) => listVacationRequestHistory(requestId as number, signal),
-    enabled: requestId !== undefined && (options?.enabled ?? false),
+    enabled: requestId !== undefined && (options?.enabled ?? true),
   });
 }

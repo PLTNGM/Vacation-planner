@@ -1,4 +1,3 @@
-import type { RevisionNotice } from "@/features/manager-workflow";
 import type {
   CollisionPreviewResponse,
   EmployeeVacationStatus,
@@ -9,6 +8,22 @@ import type {
 import { formatDateRu } from "@/shared/lib/date";
 
 import { mapBackendStatus } from "./status";
+
+export type RevisionPeriodNotice = {
+  id: string;
+  label: string;
+  startDate: string;
+  endDate: string;
+};
+
+/** Структурированное замечание руководителя для баннера C4. */
+export type RevisionNotice = {
+  reasonLabel: string;
+  comment: string | null;
+  periods: RevisionPeriodNotice[];
+  authorName: string;
+  createdAt: string;
+};
 
 export type EmployeePeriodDraft = {
   id: string;

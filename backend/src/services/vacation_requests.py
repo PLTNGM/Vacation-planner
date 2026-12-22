@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
 from src.models.account import Account, SystemRole
+from src.models.audit_event import VacationRequestEventType
 from src.models.control_group import ControlGroup
 from src.models.employee import Employee
 from src.models.planning_campaign import CampaignStatus, PlanningCampaign
@@ -33,6 +34,7 @@ from src.schemas.vacation_request import (
     VacationRequestWithdraw,
 )
 from src.schemas.vacations import VacationPeriodResult
+from src.services.audit import record_vacation_request_event
 from src.services.collisions import (
     find_blocking_confirmed_collisions,
     get_active_control_group_ids_for_employee,
@@ -258,9 +260,25 @@ async def _reload_request_with_periods(db: AsyncSession, request_id: int) -> Vac
     return (await db.execute(stmt)).scalar_one()
 
 
+def _serialize_periods_for_audit(periods: Sequence[VacationRequestPeriod]) -> list[dict[str, object]]:
+    """Сериализует периоды заявки в компактный JSON-снэпшот для payload событий аудита."""
+    ordered = sorted(periods, key=lambda period: (period.start_date, period.id))
+    return [
+        {
+            "id": period.id,
+            "start_date": period.start_date.isoformat(),
+            "end_date": period.end_date.isoformat(),
+            "vacation_days": period.vacation_days,
+        }
+        for period in ordered
+    ]
+
+
 async def create_vacation_request(
     db: AsyncSession,
     payload: VacationRequestCreate,
+    *,
+    actor_account_id: int | None = None,
 ) -> VacationRequestResponse:
     """Создаёт multi-period заявку на отпуск в статусе draft без резервирования баланса."""
     employee = await _lock_active_employee_for_request(db, payload.employee_id)
@@ -297,6 +315,19 @@ async def create_vacation_request(
     )
     _apply_request_totals(request, planning_year=planning_year, periods=period_models)
     db.add(request)
+    await db.flush()
+    record_vacation_request_event(
+        db,
+        request_id=request.id,
+        event_type=VacationRequestEventType.CREATED,
+        actor_account_id=actor_account_id,
+        comment=request.comment,
+        payload={
+            "planning_year": planning_year,
+            "periods": _serialize_periods_for_audit(period_models),
+        },
+        is_draft_event=True,
+    )
     await db.commit()
     reloaded = await _reload_request_with_periods(db, request.id)
     return build_vacation_request_response(reloaded, employee, None)
@@ -434,6 +465,7 @@ async def update_vacation_request(
     *,
     scope: AccessScope | None = None,
     owner_employee_id: int | None = None,
+    actor_account_id: int | None = None,
 ) -> VacationRequestResponse:
     """Обновляет заявку в статусе draft или revision с upsert/diff периодов по опциональному id."""
     employee_id, _ = await _get_scoped_request_employee_id_or_404(
@@ -454,6 +486,9 @@ async def update_vacation_request(
         )
 
     fields = payload.model_fields_set
+    old_comment = request.comment
+    old_periods_audit = _serialize_periods_for_audit(request.periods)
+    is_draft_event = request.status == VacationRequestStatus.DRAFT
     periods_changed = "periods" in fields and payload.periods is not None
     if periods_changed and payload.periods is not None:
         existing_by_id = {period.id: period for period in request.periods}
@@ -523,12 +558,36 @@ async def update_vacation_request(
         request.periods = updated_periods
         _apply_request_totals(request, planning_year=new_planning_year, periods=updated_periods)
 
+    comment_changed = "comment" in fields and payload.comment != old_comment
     if "comment" in fields:
         request.comment = payload.comment
 
-    if periods_changed and request.status == VacationRequestStatus.REVISION:
+    if periods_changed:
         await db.flush()
-        await reconcile_collision_notifications(db, employee_id=employee.id)
+        record_vacation_request_event(
+            db,
+            request_id=request.id,
+            event_type=VacationRequestEventType.PERIOD_CHANGED,
+            actor_account_id=actor_account_id,
+            comment=payload.comment if comment_changed else None,
+            payload={
+                "old_periods": old_periods_audit,
+                "new_periods": _serialize_periods_for_audit(request.periods),
+            },
+            is_draft_event=is_draft_event,
+        )
+        if request.status == VacationRequestStatus.REVISION:
+            await reconcile_collision_notifications(db, employee_id=employee.id)
+    elif comment_changed and payload.comment is not None:
+        record_vacation_request_event(
+            db,
+            request_id=request.id,
+            event_type=VacationRequestEventType.COMMENT,
+            actor_account_id=actor_account_id,
+            comment=payload.comment,
+            payload={"field": "comment"},
+            is_draft_event=is_draft_event,
+        )
 
     reviewer = await db.get(Employee, request.reviewer_id) if request.reviewer_id is not None else None
     await db.commit()
@@ -654,6 +713,7 @@ async def submit_vacation_request(
     *,
     scope: AccessScope,
     today: date | None = None,
+    actor_account_id: int | None = None,
 ) -> VacationRequestResponse:
     """Переводит заявку из draft или revision в pending с проверками баланса, пересечений и правил кампании."""
     employee_id, _ = await _get_scoped_request_employee_id_or_404(db, request_id, scope=scope)
@@ -693,13 +753,32 @@ async def submit_vacation_request(
             today=today,
         )
 
-    if request.status == VacationRequestStatus.REVISION:
+    prev_status = request.status
+    if prev_status == VacationRequestStatus.REVISION:
         for period in request.periods:
             period.needs_revision = False
             period.revision_note = None
 
     request.status = VacationRequestStatus.PENDING
     request.submitted_at = datetime.now(UTC)
+
+    record_vacation_request_event(
+        db,
+        request_id=request.id,
+        event_type=(
+            VacationRequestEventType.RESUBMITTED
+            if prev_status == VacationRequestStatus.REVISION
+            else VacationRequestEventType.SUBMITTED
+        ),
+        actor_account_id=actor_account_id,
+        comment=payload.comment if (payload is not None and "comment" in payload.model_fields_set) else None,
+        payload={
+            "from_status": prev_status.value,
+            "to_status": VacationRequestStatus.PENDING.value,
+            "periods": _serialize_periods_for_audit(request.periods),
+        },
+        is_draft_event=False,
+    )
 
     reviewer = await db.get(Employee, request.reviewer_id) if request.reviewer_id is not None else None
     await db.flush()
@@ -824,6 +903,7 @@ async def approve_vacation_request(
     payload: VacationRequestApproveDecision,
     *,
     scope: AccessScope | None = None,
+    actor_account_id: int | None = None,
 ) -> VacationRequestResponse:
     """Утверждает pending-заявку на отпуск с контролем confirmed-коллизий по всем периодам и списанием дней."""
     employee_id, _ = await _get_scoped_request_employee_id_or_404(db, request_id, scope=scope)
@@ -884,6 +964,21 @@ async def approve_vacation_request(
         comment=payload.comment,
         created_by_employee_id=payload.reviewer_id,
     )
+    record_vacation_request_event(
+        db,
+        request_id=request.id,
+        event_type=(VacationRequestEventType.APPROVED_WITH_REASON if payload.force else VacationRequestEventType.APPROVED),
+        actor_account_id=actor_account_id,
+        comment=payload.comment,
+        payload={
+            "from_status": VacationRequestStatus.PENDING.value,
+            "to_status": VacationRequestStatus.APPROVED.value,
+            "force": payload.force,
+            "reviewer_id": payload.reviewer_id,
+            "total_vacation_days": request.total_vacation_days,
+        },
+        is_draft_event=False,
+    )
     return await _apply_decision(
         db,
         request=request,
@@ -900,6 +995,7 @@ async def reject_vacation_request(
     payload: VacationRequestDecision,
     *,
     scope: AccessScope | None = None,
+    actor_account_id: int | None = None,
 ) -> VacationRequestResponse:
     """Отклоняет pending- или revision-заявку на отпуск с освобождением резерва без записи в журнал."""
     employee_id, _ = await _get_scoped_request_employee_id_or_404(db, request_id, scope=scope)
@@ -914,9 +1010,23 @@ async def reject_vacation_request(
                 f"{action_verb} можно только заявку в статусе 'pending' или 'revision' (текущий статус: '{request.status.value}')"
             ),
         )
+    prev_status = request.status
     for period in request.periods:
         period.needs_revision = False
         period.revision_note = None
+    record_vacation_request_event(
+        db,
+        request_id=request.id,
+        event_type=VacationRequestEventType.REJECTED,
+        actor_account_id=actor_account_id,
+        comment=payload.comment,
+        payload={
+            "from_status": prev_status.value,
+            "to_status": VacationRequestStatus.REJECTED.value,
+            "reviewer_id": payload.reviewer_id,
+        },
+        is_draft_event=False,
+    )
     return await _apply_decision(
         db,
         request=request,
@@ -985,6 +1095,21 @@ async def return_vacation_request(
         text=note_text,
     )
     db.add(message)
+    record_vacation_request_event(
+        db,
+        request_id=request.id,
+        event_type=VacationRequestEventType.RETURNED,
+        actor_account_id=author.id,
+        comment=note_text,
+        payload={
+            "from_status": VacationRequestStatus.PENDING.value,
+            "to_status": VacationRequestStatus.REVISION.value,
+            "reason": payload.reason,
+            "period_ids": list(payload.period_ids),
+            "reviewer_id": payload.reviewer_id,
+        },
+        is_draft_event=False,
+    )
     await db.flush()
     await reconcile_collision_notifications(db, employee_id=employee.id)
     await db.commit()
@@ -998,6 +1123,7 @@ async def withdraw_vacation_request(
     payload: VacationRequestWithdraw,
     *,
     scope: AccessScope,
+    actor_account_id: int | None = None,
 ) -> VacationRequestResponse:
     """Отзывает заявку её владельцем (draft | pending | revision -> withdrawn) с освобождением резерва."""
     employee_id, _ = await _get_request_meta_or_404(db, request_id)
@@ -1017,6 +1143,7 @@ async def withdraw_vacation_request(
             ),
         )
 
+    prev_status = request.status
     for period in request.periods:
         period.needs_revision = False
         period.revision_note = None
@@ -1025,6 +1152,19 @@ async def withdraw_vacation_request(
     request.reviewed_at = datetime.now(UTC)
     if payload.comment is not None:
         request.decision_comment = payload.comment
+
+    record_vacation_request_event(
+        db,
+        request_id=request.id,
+        event_type=VacationRequestEventType.WITHDRAWN,
+        actor_account_id=actor_account_id,
+        comment=payload.comment,
+        payload={
+            "from_status": prev_status.value,
+            "to_status": VacationRequestStatus.WITHDRAWN.value,
+        },
+        is_draft_event=(prev_status == VacationRequestStatus.DRAFT),
+    )
 
     reviewer = await db.get(Employee, request.reviewer_id) if request.reviewer_id is not None else None
     await db.flush()
@@ -1041,6 +1181,7 @@ async def cancel_vacation_request(
     *,
     scope: AccessScope | None = None,
     owner_employee_id: int | None = None,
+    actor_account_id: int | None = None,
 ) -> VacationRequestResponse:
     """Отменяет заявку: draft/pending/revision (manager/admin), approved — строго admin с обоснованием и vacation_refund."""
     if scope is not None and scope.is_employee:
@@ -1095,7 +1236,8 @@ async def cancel_vacation_request(
             ),
         )
 
-    was_approved = request.status == VacationRequestStatus.APPROVED
+    prev_status = request.status
+    was_approved = prev_status == VacationRequestStatus.APPROVED
     for period in request.periods:
         period.needs_revision = False
         period.revision_note = None
@@ -1115,6 +1257,20 @@ async def cancel_vacation_request(
             created_by_employee_id=payload.actor_employee_id,
         )
 
+    record_vacation_request_event(
+        db,
+        request_id=request.id,
+        event_type=(VacationRequestEventType.APPROVAL_CANCELLED if was_approved else VacationRequestEventType.CANCELLED),
+        actor_account_id=actor_account_id,
+        comment=payload.comment,
+        payload={
+            "from_status": prev_status.value,
+            "to_status": VacationRequestStatus.CANCELLED.value,
+            "actor_employee_id": payload.actor_employee_id,
+        },
+        is_draft_event=(prev_status == VacationRequestStatus.DRAFT),
+    )
+
     reviewer = await db.get(Employee, request.reviewer_id) if request.reviewer_id is not None else None
     await reconcile_collision_notifications(db, employee_id=employee.id)
     await db.commit()
@@ -1122,25 +1278,52 @@ async def cancel_vacation_request(
     return build_vacation_request_response(reloaded, employee, reviewer)
 
 
-async def cancel_pending_requests_for_employee(db: AsyncSession, employee_id: int) -> int:
+async def cancel_pending_requests_for_employee(
+    db: AsyncSession,
+    employee_id: int,
+    *,
+    actor_account_id: int | None = None,
+) -> int:
     """Автоматически отменяет все draft-, pending- и revision-заявки сотрудника при его архивации."""
-    stmt = (
-        update(VacationRequest)
-        .where(
-            VacationRequest.employee_id == employee_id,
-            VacationRequest.status.in_(AUTO_CANCEL_REQUEST_STATUSES),
+    rows_to_cancel = (
+        await db.execute(
+            select(VacationRequest.id, VacationRequest.status)
+            .where(
+                VacationRequest.employee_id == employee_id,
+                VacationRequest.status.in_(AUTO_CANCEL_REQUEST_STATUSES),
+            )
+            .with_for_update()
         )
+    ).all()
+    if not rows_to_cancel:
+        return 0
+
+    cancelled_ids = [int(row[0]) for row in rows_to_cancel]
+    await db.execute(
+        update(VacationRequest)
+        .where(VacationRequest.id.in_(cancelled_ids))
         .values(
             status=VacationRequestStatus.CANCELLED,
             reviewed_at=func.now(),
             decision_comment=ARCHIVE_AUTO_CANCEL_COMMENT,
             updated_at=func.now(),
         )
-        .returning(VacationRequest.id)
     )
-    cancelled_ids = (await db.execute(stmt)).scalars().all()
-    if cancelled_ids:
-        await reconcile_collision_notifications(db, employee_id=employee_id)
+    for req_id, old_status in rows_to_cancel:
+        record_vacation_request_event(
+            db,
+            request_id=int(req_id),
+            event_type=VacationRequestEventType.CANCELLED,
+            actor_account_id=actor_account_id,
+            comment=ARCHIVE_AUTO_CANCEL_COMMENT,
+            payload={
+                "from_status": old_status.value,
+                "to_status": VacationRequestStatus.CANCELLED.value,
+                "auto_cancelled": True,
+            },
+            is_draft_event=(old_status == VacationRequestStatus.DRAFT),
+        )
+    await reconcile_collision_notifications(db, employee_id=employee_id)
     return len(cancelled_ids)
 
 

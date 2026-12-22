@@ -13,14 +13,10 @@ import {
 
 const SOURCE_TONE: Record<HistoryEventSource, StatusTone> = {
   api: "dark",
-  mock: "accentSoft",
-  demo: "outline",
 };
 
 const SOURCE_DOT_CLASS: Record<HistoryEventSource, string> = {
   api: "bg-ink",
-  mock: "bg-accent",
-  demo: "bg-[#C08A00]",
 };
 
 export type HistoryTimelineCardProps = {
@@ -34,7 +30,7 @@ export type HistoryTimelineCardProps = {
   className?: string;
 };
 
-/** R7 · карточка таймлайна событий с источниками API / mock / макет. */
+/** R7 · карточка таймлайна событий из серверного протокола аудита. */
 export function HistoryTimelineCard({
   events,
   totalEvents,
