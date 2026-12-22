@@ -55,6 +55,13 @@ async function toApiError(response: Response): Promise<ApiError> {
     } else if (Array.isArray(detail)) {
       issues = detail;
       message = detail[0]?.msg ?? message;
+    } else if (
+      detail &&
+      typeof detail === "object" &&
+      "message" in detail &&
+      typeof detail.message === "string"
+    ) {
+      message = detail.message;
     }
   } catch {
     // тело не JSON — оставляем сообщение по статусу

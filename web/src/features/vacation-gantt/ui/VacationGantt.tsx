@@ -3,14 +3,28 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  MessageSquare,
+  Undo2,
   X,
 } from "lucide-react";
-import { useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
+import { useNavigate } from "react-router-dom";
 
 import { useCalendarQuery } from "@/entities/calendar";
 import { useAllControlGroupsQuery } from "@/entities/control-group";
 import { useControlGroupGanttQueries } from "@/entities/gantt";
+import {
+  RequestMessageFeed,
+  useMockWorkflow,
+} from "@/features/manager-workflow";
 import { isApiError } from "@/shared/api/errors";
 import type {
   CollisionIntervalResponse,
@@ -21,7 +35,9 @@ import type {
 } from "@/shared/api/types";
 import { cn } from "@/shared/lib/cn";
 import { formatDateRu, formatDateShort } from "@/shared/lib/date";
-import { Button, EmptyState, Skeleton } from "@/shared/ui";
+import { Button, EmptyState, SearchInput, Skeleton } from "@/shared/ui";
+
+import { GroupMultiSelect } from "./GroupMultiSelect";
 
 import {
   buildAbsencesForDate,
@@ -78,9 +94,59 @@ type HoveredCollision = {
   placement: "above" | "below";
 } | null;
 
-const LEFT_COLUMN_WIDTH = 280;
+export type GanttVacationActionContext = {
+  group: ControlGroupGanttResponse;
+  member: GanttMemberResponse;
+  vacation: GanttVacationBarResponse;
+};
 
-function StatusBadge({ status }: { status: VacationRequestStatus }) {
+export type GanttCollisionActionContext = {
+  group: ControlGroupGanttResponse;
+  collision: CollisionIntervalResponse;
+};
+
+export type GanttRequestChangeContext =
+  | ({ kind: "vacation" } & GanttVacationActionContext)
+  | ({ kind: "collision" } & GanttCollisionActionContext);
+
+type VacationGanttProps = {
+  year: number;
+  /** Точка входа R3: запрос изменения по периоду или коллизии. */
+  onRequestChange?: (context: GanttRequestChangeContext) => void;
+  /** Точка входа R3: сообщение сотруднику по выбранному периоду. */
+  onMessageEmployee?: (context: GanttVacationActionContext) => void;
+  /** Точка входа R5: возврат периода на доработку. */
+  onReturnForRevision?: (context: GanttVacationActionContext) => void;
+  /** Переход из пустого состояния «Нет данных за год». */
+  onCheckFill?: () => void;
+};
+
+type GanttFlatRow =
+  | { key: string; type: "group"; height: number; group: ControlGroupGanttResponse }
+  | { key: string; type: "collisions"; height: number; group: ControlGroupGanttResponse }
+  | {
+      key: string;
+      type: "member";
+      height: number;
+      group: ControlGroupGanttResponse;
+      member: GanttMemberResponse;
+    }
+  | { key: string; type: "empty"; height: number; group: ControlGroupGanttResponse };
+
+const LEFT_COLUMN_WIDTH = 280;
+const GANTT_HEADER_HEIGHT = 40;
+const DEFAULT_VIEWPORT_HEIGHT = 640;
+const ROW_OVERSCAN = 6;
+const GROUP_ROW_HEIGHT = 36;
+const COLLISIONS_ROW_HEIGHT = 32;
+const MEMBER_ROW_HEIGHT = 44;
+const EMPTY_ROW_HEIGHT = 40;
+
+function getStatusLabel(status: VacationRequestStatus | "revision"): string {
+  return status === "revision" ? "На доработке" : GANTT_STATUS_LABELS[status];
+}
+
+function StatusBadge({ status }: { status: VacationRequestStatus | "revision" }) {
   return (
     <span
       className={cn(
@@ -89,10 +155,12 @@ function StatusBadge({ status }: { status: VacationRequestStatus }) {
           ? "bg-ink text-onDark"
           : status === "pending"
             ? "bg-accent-soft text-ink"
-            : "bg-surface-muted text-muted",
+            : status === "revision"
+              ? "bg-[#FFF3D6] text-[#8A6D00]"
+              : "bg-surface-muted text-muted",
       )}
     >
-      {GANTT_STATUS_LABELS[status]}
+      {getStatusLabel(status)}
     </span>
   );
 }
@@ -243,23 +311,31 @@ function SelectionPanel({
   selection,
   groups,
   onClose,
+  onRequestChange,
+  onMessageEmployee,
+  onReturnForRevision,
 }: {
   selection: Exclude<GanttSelection, null>;
   groups: readonly ControlGroupGanttResponse[];
   onClose: () => void;
+  onRequestChange?: (context: GanttRequestChangeContext) => void;
+  onMessageEmployee?: (context: GanttVacationActionContext) => void;
+  onReturnForRevision?: (context: GanttVacationActionContext) => void;
 }) {
+  const workflow = useMockWorkflow();
   let eyebrow = "";
   let title = "";
   let body: ReactNode = null;
 
   if (selection.type === "vacation") {
     const { member, vacation } = selection;
+    const effectiveStatus = workflow.statusOverrides[vacation.request_id] ?? vacation.status;
     eyebrow = "Период отпуска";
     title = member.full_name;
     body = (
       <>
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <StatusBadge status={vacation.status} />
+          <StatusBadge status={effectiveStatus} />
           <span className="text-[11px] leading-[14px] text-muted">
             {formatDateRange(vacation.start_date, vacation.end_date)}
           </span>
@@ -279,6 +355,51 @@ function SelectionPanel({
           </p>
         ) : null}
         <ComplianceBlock member={member} />
+        <div className="mt-4 flex flex-col gap-2">
+          <Button
+            disabled={!onRequestChange}
+            onClick={() =>
+              onRequestChange?.({
+                kind: "vacation",
+                group: selection.group,
+                member,
+                vacation,
+              })
+            }
+          >
+            <MessageSquare aria-hidden size={15} strokeWidth={1.6} />
+            Запросить изменение
+          </Button>
+          <Button
+            variant="secondary"
+            disabled={!onMessageEmployee}
+            onClick={() =>
+              onMessageEmployee?.({
+                group: selection.group,
+                member,
+                vacation,
+              })
+            }
+          >
+            <MessageSquare aria-hidden size={15} strokeWidth={1.6} />
+            Написать сотруднику
+          </Button>
+          <Button
+            variant="secondary"
+            disabled={!onReturnForRevision}
+            onClick={() =>
+              onReturnForRevision?.({
+                group: selection.group,
+                member,
+                vacation,
+              })
+            }
+          >
+            <Undo2 aria-hidden size={15} strokeWidth={1.6} />
+            Вернуть на доработку
+          </Button>
+        </div>
+        <RequestMessageFeed requestIds={[vacation.request_id]} />
       </>
     );
   } else if (selection.type === "collision") {
@@ -327,10 +448,35 @@ function SelectionPanel({
               <span className="min-w-0 truncate font-semibold text-ink">
                 {participant.full_name}
               </span>
-              <StatusBadge status={participant.request_status} />
+              <StatusBadge
+                status={
+                  workflow.statusOverrides[participant.request_id] ??
+                  participant.request_status
+                }
+              />
             </li>
           ))}
         </ul>
+        {collision.participants.length > 0 ? (
+          <div className="mt-4">
+            <Button
+              disabled={!onRequestChange}
+              onClick={() =>
+                onRequestChange?.({
+                  kind: "collision",
+                  group: selection.group,
+                  collision,
+                })
+              }
+            >
+              <MessageSquare aria-hidden size={15} strokeWidth={1.6} />
+              Запросить изменение
+            </Button>
+          </div>
+        ) : null}
+        <RequestMessageFeed
+          requestIds={collision.participants.map((participant) => participant.request_id)}
+        />
       </>
     );
   } else if (selection.type === "date") {
@@ -455,7 +601,15 @@ function SelectionPanel({
 }
 
 /** Диаграмма Ганта по контрольным группам за выбранный год (C5 / R2, режим «Диаграмма»). */
-export function VacationGantt({ year }: { year: number }) {
+export function VacationGantt({
+  year,
+  onRequestChange,
+  onMessageEmployee,
+  onReturnForRevision,
+  onCheckFill,
+}: VacationGanttProps) {
+  const navigate = useNavigate();
+  const workflow = useMockWorkflow();
   const groupsQuery = useAllControlGroupsQuery({ status: "active" });
   const calendarQuery = useCalendarQuery({ year });
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -463,7 +617,8 @@ export function VacationGantt({ year }: { year: number }) {
   const groups = useMemo(() => groupsQuery.data?.items ?? [], [groupsQuery.data?.items]);
   const holidays = useMemo(() => calendarQuery.data?.days ?? [], [calendarQuery.data?.days]);
 
-  const [groupFilter, setGroupFilter] = useState<number | "all">("all");
+  const [selectedGroupIds, setSelectedGroupIds] = useState<number[] | null>(null);
+  const [employeeQuery, setEmployeeQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<GanttStatusFilter>("all");
   const [scale, setScale] = useState<GanttScale>("year");
   const [anchorMonth, setAnchorMonth] = useState(0);
@@ -472,21 +627,58 @@ export function VacationGantt({ year }: { year: number }) {
   const [todayHovered, setTodayHovered] = useState(false);
   const [hoveredMonthKey, setHoveredMonthKey] = useState<string | null>(null);
   const [hoveredDayOffset, setHoveredDayOffset] = useState<number | null>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(0);
 
-  const effectiveGroupFilter =
-    groupFilter !== "all" && !groups.some((group) => group.id === groupFilter)
-      ? "all"
-      : groupFilter;
-  const visibleGroupIds =
-    effectiveGroupFilter === "all" ? groups.map((group) => group.id) : [effectiveGroupFilter];
+  const selectedGroupIdSet = useMemo(() => {
+    const allIds = new Set(groups.map((group) => group.id));
+    if (selectedGroupIds === null) return allIds;
+    return new Set(selectedGroupIds.filter((id) => allIds.has(id)));
+  }, [groups, selectedGroupIds]);
+  const visibleGroupIds = useMemo(
+    () => groups.filter((group) => selectedGroupIdSet.has(group.id)).map((group) => group.id),
+    [groups, selectedGroupIdSet],
+  );
   const statuses: VacationRequestStatus[] | undefined =
     statusFilter === "all" ? undefined : [statusFilter];
 
   const ganttQueries = useControlGroupGanttQueries(
     visibleGroupIds,
     { year, statuses },
-    { enabled: groups.length > 0 },
+    { enabled: visibleGroupIds.length > 0 },
   );
+
+  const resetScroll = () => {
+    setScrollTop(0);
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  };
+
+  const handleToggleGroup = (groupId: number) => {
+    resetScroll();
+    setSelectedGroupIds((current) => {
+      const allIds = groups.map((group) => group.id);
+      const base =
+        current === null ? allIds : current.filter((id) => allIds.includes(id));
+      const next = base.includes(groupId)
+        ? base.filter((id) => id !== groupId)
+        : [...base, groupId];
+      return next.length === allIds.length ? null : next;
+    });
+  };
+
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+    const update = () => setViewportHeight(element.clientHeight);
+    update();
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(update);
+      observer.observe(element);
+      return () => observer.disconnect();
+    }
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
 
   const range = useMemo(
     () => getVisibleRange(year, scale, anchorMonth),
@@ -522,6 +714,103 @@ export function VacationGantt({ year }: { year: number }) {
   const errorMessage = isApiError(errorObject)
     ? errorObject.message
     : "Проверьте соединение с сервером и попробуйте снова";
+  const normalizedEmployeeQuery = employeeQuery.trim().toLowerCase();
+  const hasGanttData = ganttGroups.some(
+    (group) =>
+      group.collisions.length > 0 ||
+      group.members.some((member) => member.vacations.length > 0),
+  );
+
+  const filteredGroups = useMemo(
+    () =>
+      ganttGroups
+        .map((group) => {
+          const members = normalizedEmployeeQuery
+            ? group.members.filter((member) =>
+                member.full_name.toLowerCase().includes(normalizedEmployeeQuery),
+              )
+            : group.members;
+          return { ...group, members };
+        })
+        .filter((group) => !normalizedEmployeeQuery || group.members.length > 0),
+    [ganttGroups, normalizedEmployeeQuery],
+  );
+
+  const flatRows = useMemo<GanttFlatRow[]>(() => {
+    const rows: GanttFlatRow[] = [];
+    for (const group of filteredGroups) {
+      rows.push({
+        key: `group-${group.control_group_id}`,
+        type: "group",
+        height: GROUP_ROW_HEIGHT,
+        group,
+      });
+      if (group.collisions.length > 0) {
+        rows.push({
+          key: `collisions-${group.control_group_id}`,
+          type: "collisions",
+          height: COLLISIONS_ROW_HEIGHT,
+          group,
+        });
+      }
+      if (group.members.length === 0) {
+        rows.push({
+          key: `empty-${group.control_group_id}`,
+          type: "empty",
+          height: EMPTY_ROW_HEIGHT,
+          group,
+        });
+      } else {
+        for (const member of group.members) {
+          rows.push({
+            key: `member-${group.control_group_id}-${member.employee_id}`,
+            type: "member",
+            height: MEMBER_ROW_HEIGHT,
+            group,
+            member,
+          });
+        }
+      }
+    }
+    return rows;
+  }, [filteredGroups]);
+
+  const rowEntries = useMemo(() => {
+    let top = 0;
+    return flatRows.map((row) => {
+      const entry = { row, top };
+      top += row.height;
+      return entry;
+    });
+  }, [flatRows]);
+
+  const totalRowsHeight =
+    rowEntries.length > 0
+      ? rowEntries[rowEntries.length - 1].top + rowEntries[rowEntries.length - 1].row.height
+      : 0;
+
+  const visibleRowEntries = useMemo(() => {
+    const effectiveHeight = viewportHeight > 0 ? viewportHeight : DEFAULT_VIEWPORT_HEIGHT;
+    const maxTop = Math.max(0, totalRowsHeight - 1);
+    const visibleTop = Math.min(Math.max(0, scrollTop), maxTop);
+    const visibleBottom = Math.max(
+      visibleTop,
+      visibleTop + effectiveHeight - GANTT_HEADER_HEIGHT,
+    );
+    let start = rowEntries.findIndex((entry) => entry.top + entry.row.height > visibleTop);
+    if (start === -1) start = rowEntries.length;
+    start = Math.max(0, start - ROW_OVERSCAN);
+    let end = start;
+    while (end < rowEntries.length && rowEntries[end].top < visibleBottom) end += 1;
+    end = Math.min(rowEntries.length, end + ROW_OVERSCAN);
+    return rowEntries.slice(start, end);
+  }, [rowEntries, scrollTop, totalRowsHeight, viewportHeight]);
+
+  const topSpacerHeight = visibleRowEntries[0]?.top ?? 0;
+  const lastVisibleEntry = visibleRowEntries[visibleRowEntries.length - 1];
+  const bottomSpacerHeight = lastVisibleEntry
+    ? Math.max(0, totalRowsHeight - (lastVisibleEntry.top + lastVisibleEntry.row.height))
+    : totalRowsHeight;
 
   const retry = () => {
     if (groupsQuery.isError) void groupsQuery.refetch();
@@ -593,30 +882,26 @@ export function VacationGantt({ year }: { year: number }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
-            <select
-              aria-label="Контрольная группа"
-              value={String(effectiveGroupFilter)}
-              onChange={(event) => {
-                const value = event.target.value;
-                setGroupFilter(value === "all" ? "all" : Number(value));
-              }}
-              className="h-9 appearance-none rounded-control border border-line bg-surface pr-8 pl-3 text-[11.5px] font-medium text-ink-soft focus:border-accent focus:outline-none"
-            >
-              <option value="all">Все группы</option>
-              {groups.map((group) => (
-                <option key={group.id} value={group.id}>
-                  {group.name}
-                </option>
-              ))}
-            </select>
-            <ChevronDown
-              aria-hidden
-              size={14}
-              strokeWidth={1.8}
-              className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-muted"
-            />
-          </div>
+          <SearchInput
+            className="h-9 w-[190px] text-[11.5px]"
+            placeholder="Поиск сотрудника"
+            aria-label="Поиск сотрудников"
+            value={employeeQuery}
+            onChange={(event) => {
+              resetScroll();
+              setEmployeeQuery(event.target.value);
+            }}
+          />
+
+          <GroupMultiSelect
+            groups={groups}
+            selectedIds={selectedGroupIdSet}
+            onToggle={handleToggleGroup}
+            onSelectAll={() => {
+              resetScroll();
+              setSelectedGroupIds(null);
+            }}
+          />
 
           <div className="relative">
             <select
@@ -745,7 +1030,15 @@ export function VacationGantt({ year }: { year: number }) {
       </div>
 
       <div className="flex min-h-0 flex-1">
-        <div ref={scrollRef} className="min-h-0 min-w-0 flex-1 overflow-auto">
+        <div
+          ref={scrollRef}
+          data-testid="gantt-scroll"
+          onScroll={(event) => {
+            const next = event.currentTarget.scrollTop;
+            setScrollTop((current) => (current === next ? current : next));
+          }}
+          className="min-h-0 min-w-0 flex-1 overflow-auto"
+        >
           {isLoading ? (
             <div className="space-y-3 p-6" aria-label="Загрузка диаграммы Ганта">
               <Skeleton className="h-9 w-full" />
@@ -773,6 +1066,38 @@ export function VacationGantt({ year }: { year: number }) {
               <EmptyState
                 title="Нет активных контрольных групп"
                 description="Создайте контрольную группу и добавьте сотрудников, чтобы увидеть график отпусков."
+              />
+            </div>
+          ) : visibleGroupIds.length === 0 ? (
+            <div className="p-6">
+              <EmptyState
+                title="Контрольные группы не выбраны"
+                description="Отметьте хотя бы одну группу в фильтре, чтобы увидеть график отпусков."
+              />
+            </div>
+          ) : !hasGanttData ? (
+            <div className="p-6">
+              <EmptyState
+                title="Нет данных за год"
+                description={`За ${year} год нет сформированных периодов отпусков по выбранным группам.`}
+                action={
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      if (onCheckFill) onCheckFill();
+                      else navigate("/dashboard");
+                    }}
+                  >
+                    Проверить заполнение
+                  </Button>
+                }
+              />
+            </div>
+          ) : filteredGroups.length === 0 ? (
+            <div className="p-6">
+              <EmptyState
+                title="Сотрудники не найдены"
+                description="Попробуйте изменить поисковый запрос."
               />
             </div>
           ) : (
@@ -846,56 +1171,73 @@ export function VacationGantt({ year }: { year: number }) {
                 </div>
               </div>
 
-              {ganttGroups.map((group) => (
-                <div key={group.control_group_id}>
-                  <div className="flex h-9 border-b border-line bg-surface-soft">
-                    <div
-                      className="sticky left-0 z-10 flex shrink-0 items-center justify-between gap-2 border-r border-line bg-surface-soft px-6"
-                      style={{ width: LEFT_COLUMN_WIDTH }}
-                    >
-                      <span className="truncate text-[12px] leading-[15px] font-bold text-ink">
-                        {group.control_group_name}
-                      </span>
-                      <span className="shrink-0 text-[10px] leading-[12px] text-muted">
-                        {group.members.length} сотр.
-                        {!group.is_active ? " · архив" : ""}
-                      </span>
-                    </div>
-                    <div
-                      className="relative min-w-0 flex-1"
-                      onMouseMove={handleTrackHover}
-                      onMouseLeave={handleTimelineLeave}
-                    >
-                      <div aria-hidden className="pointer-events-none absolute inset-0 flex">
-                        {segments.map((segment) => (
-                          <div
-                            key={segment.key}
-                            style={{ width: `${segment.widthPercent}%` }}
-                            className="h-full border-r border-line-soft last:border-r-0"
-                          />
-                        ))}
-                      </div>
-                      <MonthHoverHighlight
-                        segments={segments}
-                        hoveredKey={hoveredMonthKey}
-                        scale={scale}
-                      />
-                      <DayHoverHighlight
-                        offset={hoveredDayOffset}
-                        totalDays={range.totalDays}
-                        scale={scale}
-                      />
-                      {todayPercent !== null ? (
-                        <TodayLine
-                          leftPercent={todayPercent}
-                          onHoverChange={setTodayHovered}
-                        />
-                      ) : null}
-                    </div>
-                  </div>
+              <div style={{ height: topSpacerHeight }} />
 
-                  {group.collisions.length > 0 ? (
-                    <div className="flex h-8 border-b border-line-soft bg-[#FFF9EC]">
+              {visibleRowEntries.map(({ row }) => {
+                if (row.type === "group") {
+                  const { group } = row;
+                  return (
+                    <div
+                      key={row.key}
+                      className="flex h-9 border-b border-line bg-surface-soft"
+                    >
+                      <div
+                        className="sticky left-0 z-10 flex shrink-0 items-center justify-between gap-2 border-r border-line bg-surface-soft px-6"
+                        style={{ width: LEFT_COLUMN_WIDTH }}
+                      >
+                        <span className="truncate text-[12px] leading-[15px] font-bold text-ink">
+                          {group.control_group_name}
+                        </span>
+                        <span className="shrink-0 text-[10px] leading-[12px] text-muted">
+                          {group.members.length} сотр.
+                          {!group.is_active ? " · архив" : ""}
+                        </span>
+                      </div>
+                      <div
+                        className="relative min-w-0 flex-1"
+                        onMouseMove={handleTrackHover}
+                        onMouseLeave={handleTimelineLeave}
+                      >
+                        <div
+                          aria-hidden
+                          className="pointer-events-none absolute inset-0 flex"
+                        >
+                          {segments.map((segment) => (
+                            <div
+                              key={segment.key}
+                              style={{ width: `${segment.widthPercent}%` }}
+                              className="h-full border-r border-line-soft last:border-r-0"
+                            />
+                          ))}
+                        </div>
+                        <MonthHoverHighlight
+                          segments={segments}
+                          hoveredKey={hoveredMonthKey}
+                          scale={scale}
+                        />
+                        <DayHoverHighlight
+                          offset={hoveredDayOffset}
+                          totalDays={range.totalDays}
+                          scale={scale}
+                        />
+                        {todayPercent !== null ? (
+                          <TodayLine
+                            leftPercent={todayPercent}
+                            onHoverChange={setTodayHovered}
+                          />
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                }
+
+                if (row.type === "collisions") {
+                  const { group } = row;
+                  return (
+                    <div
+                      key={row.key}
+                      className="flex h-8 border-b border-line-soft bg-[#FFF9EC]"
+                    >
                       <div
                         className="sticky left-0 z-10 flex shrink-0 items-center gap-2 border-r border-line bg-[#FFF9EC] px-6 text-[10.5px] leading-[13px] font-semibold text-[#8A6D00]"
                         style={{ width: LEFT_COLUMN_WIDTH }}
@@ -970,10 +1312,15 @@ export function VacationGantt({ year }: { year: number }) {
                         ) : null}
                       </div>
                     </div>
-                  ) : null}
+                  );
+                }
 
-                  {group.members.length === 0 ? (
-                    <div className="flex h-10 border-b border-line-soft">
+                if (row.type === "empty") {
+                  return (
+                    <div
+                      key={row.key}
+                      className="flex h-10 border-b border-line-soft"
+                    >
                       <div
                         className="sticky left-0 z-10 shrink-0 border-r border-line bg-surface px-6 text-[11px] leading-[40px] text-muted"
                         style={{ width: LEFT_COLUMN_WIDTH }}
@@ -1003,143 +1350,151 @@ export function VacationGantt({ year }: { year: number }) {
                         ) : null}
                       </div>
                     </div>
-                  ) : (
-                    group.members.map((member) => {
-                      const selectedMember =
-                        selection?.type === "member" &&
-                        selection.member.employee_id === member.employee_id &&
-                        selection.group.control_group_id === group.control_group_id;
-                      return (
-                        <div
-                          key={member.employee_id}
-                          className="flex h-11 border-b border-line-soft bg-surface"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => setSelection({ type: "member", group, member })}
-                            aria-pressed={selectedMember}
-                            className={cn(
-                              "sticky left-0 z-10 flex shrink-0 items-center gap-2.5 border-r border-line px-6 text-left transition-colors hover:bg-surface-soft",
-                              selectedMember && "bg-surface-soft",
-                            )}
-                            style={{ width: LEFT_COLUMN_WIDTH }}
-                          >
-                            <span
-                              aria-hidden
-                              className="h-2.5 w-2.5 shrink-0 rounded-full"
-                              style={{ backgroundColor: member.primary_color }}
-                            />
-                            <span className="min-w-0 flex-1">
-                              <span className="block truncate text-[12px] leading-[15px] font-semibold text-ink">
-                                {member.full_name}
-                              </span>
-                              <span className="block truncate text-[10px] leading-[12px] text-muted">
-                                {member.roles.map((role) => role.name).join(", ") ||
-                                  "Без роли"}
-                                {member.is_active ? "" : " · архив"}
-                              </span>
-                            </span>
-                            {member.compliance.has_violations ? (
-                              <AlertTriangle
-                                aria-label={`Есть нарушения: ${member.full_name}`}
-                                size={14}
-                                strokeWidth={1.8}
-                                className="shrink-0 text-danger"
-                              />
-                            ) : null}
-                          </button>
+                  );
+                }
 
+                const { group, member } = row;
+                const selectedMember =
+                  selection?.type === "member" &&
+                  selection.member.employee_id === member.employee_id &&
+                  selection.group.control_group_id === group.control_group_id;
+                return (
+                  <div
+                    key={row.key}
+                    className="flex h-11 border-b border-line-soft bg-surface"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setSelection({ type: "member", group, member })}
+                      aria-pressed={selectedMember}
+                      className={cn(
+                        "sticky left-0 z-10 flex shrink-0 items-center gap-2.5 border-r border-line px-6 text-left transition-colors hover:bg-surface-soft",
+                        selectedMember && "bg-surface-soft",
+                      )}
+                      style={{ width: LEFT_COLUMN_WIDTH }}
+                    >
+                      <span
+                        aria-hidden
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: member.primary_color }}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[12px] leading-[15px] font-semibold text-ink">
+                          {member.full_name}
+                        </span>
+                        <span className="block truncate text-[10px] leading-[12px] text-muted">
+                          {member.roles.map((role) => role.name).join(", ") || "Без роли"}
+                          {member.is_active ? "" : " · архив"}
+                        </span>
+                      </span>
+                      {member.compliance.has_violations ? (
+                        <AlertTriangle
+                          aria-label={`Есть нарушения: ${member.full_name}`}
+                          size={14}
+                          strokeWidth={1.8}
+                          className="shrink-0 text-danger"
+                        />
+                      ) : null}
+                    </button>
+
+                    <div
+                      className="relative min-w-0 flex-1 cursor-crosshair"
+                      onClick={handleTrackClick}
+                      onMouseMove={handleTrackHover}
+                      onMouseLeave={handleTimelineLeave}
+                    >
+                      <div
+                        aria-hidden
+                        className="pointer-events-none absolute inset-0 flex"
+                      >
+                        {segments.map((segment) => (
                           <div
-                            className="relative min-w-0 flex-1 cursor-crosshair"
-                            onClick={handleTrackClick}
-                            onMouseMove={handleTrackHover}
-                            onMouseLeave={handleTimelineLeave}
-                          >
-                            <div
-                              aria-hidden
-                              className="pointer-events-none absolute inset-0 flex"
-                            >
-                              {segments.map((segment) => (
-                                <div
-                                  key={segment.key}
-                                  style={{ width: `${segment.widthPercent}%` }}
-                                  className={cn(
-                                    "h-full border-r border-line-soft last:border-r-0",
-                                    segment.isWeekend && "bg-[#EDE9DC]/60",
-                                    segment.isHoliday && "bg-accent-soft/50",
-                                  )}
-                                />
-                              ))}
-                            </div>
-                            <MonthHoverHighlight
-                              segments={segments}
-                              hoveredKey={hoveredMonthKey}
-                              scale={scale}
-                            />
-                            <DayHoverHighlight
-                              offset={hoveredDayOffset}
-                              totalDays={range.totalDays}
-                              scale={scale}
-                            />
-                            {todayPercent !== null ? (
-                              <TodayLine
-                                leftPercent={todayPercent}
-                                onHoverChange={setTodayHovered}
-                              />
-                            ) : null}
+                            key={segment.key}
+                            style={{ width: `${segment.widthPercent}%` }}
+                            className={cn(
+                              "h-full border-r border-line-soft last:border-r-0",
+                              segment.isWeekend && "bg-[#EDE9DC]/60",
+                              segment.isHoliday && "bg-accent-soft/50",
+                            )}
+                          />
+                        ))}
+                      </div>
+                      <MonthHoverHighlight
+                        segments={segments}
+                        hoveredKey={hoveredMonthKey}
+                        scale={scale}
+                      />
+                      <DayHoverHighlight
+                        offset={hoveredDayOffset}
+                        totalDays={range.totalDays}
+                        scale={scale}
+                      />
+                      {todayPercent !== null ? (
+                        <TodayLine
+                          leftPercent={todayPercent}
+                          onHoverChange={setTodayHovered}
+                        />
+                      ) : null}
 
-                            {member.vacations.map((vacation) => {
-                              const position = getBarPosition(
-                                vacation.display_start_date,
-                                vacation.display_end_date,
-                                range,
-                              );
-                              if (!position) return null;
-                              const selected =
-                                selection?.type === "vacation" &&
-                                selection.vacation.request_id === vacation.request_id &&
-                                selection.member.employee_id === member.employee_id &&
-                                selection.group.control_group_id === group.control_group_id;
-                              return (
-                                <button
-                                  key={vacation.request_id}
-                                  type="button"
-                                  title={getVacationBarTitle(member, vacation)}
-                                  aria-label={`${member.full_name}: ${formatDateRange(
-                                    vacation.start_date,
-                                    vacation.end_date,
-                                  )} — ${GANTT_STATUS_LABELS[vacation.status]}`}
-                                  aria-pressed={selected}
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    setSelection({
-                                      type: "vacation",
-                                      group,
-                                      member,
-                                      vacation,
-                                    });
-                                  }}
-                                  style={{
-                                    left: `${position.leftPercent}%`,
-                                    width: `max(${position.widthPercent}%, 6px)`,
-                                    backgroundColor: member.primary_color,
-                                  }}
-                                  className={cn(
-                                    "absolute top-1/2 z-10 h-6 -translate-y-1/2 rounded-[6px] border border-white/50 shadow-sm transition hover:brightness-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
-                                    vacation.status === "pending" &&
-                                      "opacity-65 [background-image:repeating-linear-gradient(135deg,transparent_0,transparent_4px,rgba(255,255,255,0.4)_4px,rgba(255,255,255,0.4)_8px)]",
-                                    selected && "ring-2 ring-ink ring-offset-1",
-                                  )}
-                                />
-                              );
-                            })}
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              ))}
+                      {member.vacations.map((vacation) => {
+                        const position = getBarPosition(
+                          vacation.display_start_date,
+                          vacation.display_end_date,
+                          range,
+                        );
+                        if (!position) return null;
+                        const selected =
+                          selection?.type === "vacation" &&
+                          selection.vacation.request_id === vacation.request_id &&
+                          selection.member.employee_id === member.employee_id &&
+                          selection.group.control_group_id === group.control_group_id;
+                        const effectiveStatus =
+                          workflow.statusOverrides[vacation.request_id] ?? vacation.status;
+                        const effectiveStatusLabel = getStatusLabel(effectiveStatus);
+                        return (
+                          <button
+                            key={vacation.request_id}
+                            type="button"
+                            title={getVacationBarTitle(
+                              member,
+                              vacation,
+                              effectiveStatusLabel,
+                            )}
+                            aria-label={`${member.full_name}: ${formatDateRange(
+                              vacation.start_date,
+                              vacation.end_date,
+                            )} — ${effectiveStatusLabel}`}
+                            aria-pressed={selected}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setSelection({
+                                type: "vacation",
+                                group,
+                                member,
+                                vacation,
+                              });
+                            }}
+                            style={{
+                              left: `${position.leftPercent}%`,
+                              width: `max(${position.widthPercent}%, 6px)`,
+                              backgroundColor: member.primary_color,
+                            }}
+                            className={cn(
+                              "absolute top-1/2 z-10 h-6 -translate-y-1/2 rounded-[6px] border border-white/50 shadow-sm transition hover:brightness-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
+                              (effectiveStatus === "pending" ||
+                                effectiveStatus === "revision") &&
+                                "opacity-65 [background-image:repeating-linear-gradient(135deg,transparent_0,transparent_4px,rgba(255,255,255,0.4)_4px,rgba(255,255,255,0.4)_8px)]",
+                              selected && "ring-2 ring-ink ring-offset-1",
+                            )}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+
+              <div style={{ height: bottomSpacerHeight }} />
             </div>
           )}
         </div>
@@ -1147,8 +1502,11 @@ export function VacationGantt({ year }: { year: number }) {
         {selection ? (
           <SelectionPanel
             selection={selection}
-            groups={ganttGroups}
+            groups={filteredGroups}
             onClose={() => setSelection(null)}
+            onRequestChange={onRequestChange}
+            onMessageEmployee={onMessageEmployee}
+            onReturnForRevision={onReturnForRevision}
           />
         ) : null}
       </div>

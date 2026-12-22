@@ -20,9 +20,9 @@ export const roleWorkspaceTitles: Record<Role, string> = {
 };
 
 const roleHomeRoutes: Record<Role, string> = {
-  employee: "/admin/groups",
-  manager: "/admin/reports",
-  admin: "/admin",
+  employee: "/dashboard",
+  manager: "/dashboard",
+  admin: "/dashboard",
 };
 
 const roleLevel: Record<Role, number> = {

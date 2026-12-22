@@ -9,9 +9,9 @@ import {
 
 describe("RBAC permissions & navigation matrix", () => {
   it("возвращает домашний маршрут для каждой системной роли", () => {
-    expect(getHomeRouteForRole("admin")).toBe("/admin");
-    expect(getHomeRouteForRole("manager")).toBe("/admin/reports");
-    expect(getHomeRouteForRole("employee")).toBe("/admin/groups");
+    expect(getHomeRouteForRole("admin")).toBe("/dashboard");
+    expect(getHomeRouteForRole("manager")).toBe("/dashboard");
+    expect(getHomeRouteForRole("employee")).toBe("/dashboard");
   });
 
   it("возвращает заголовок кабинета для каждой системной роли", () => {
@@ -28,30 +28,37 @@ describe("RBAC permissions & navigation matrix", () => {
     const employeePaths = adminNavigation
       .filter((item) => hasRole("employee", item.role))
       .map((item) => item.to);
-    expect(employeePaths).toEqual(["/admin/groups", "/admin/calendar"]);
+    expect(employeePaths).toEqual(["/dashboard", "/admin/groups", "/admin/calendar"]);
 
     const managerPaths = adminNavigation
       .filter((item) => hasRole("manager", item.role))
       .map((item) => item.to);
     expect(managerPaths).toEqual([
+      "/dashboard",
+      "/admin/approvals",
+      "/admin/graphics",
       "/admin/dictionaries",
       "/admin/employees",
       "/admin/groups",
       "/admin/calendar",
       "/admin/reports",
+      "/admin/history",
     ]);
 
     const adminPaths = adminNavigation
       .filter((item) => hasRole("admin", item.role))
       .map((item) => item.to);
     expect(adminPaths).toEqual([
-      "/admin",
+      "/dashboard",
+      "/admin/approvals",
+      "/admin/graphics",
       "/admin/dictionaries",
       "/admin/campaigns",
       "/admin/employees",
       "/admin/groups",
       "/admin/calendar",
       "/admin/reports",
+      "/admin/history",
       "/admin/access",
     ]);
   });

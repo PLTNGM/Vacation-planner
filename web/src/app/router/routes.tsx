@@ -1,11 +1,12 @@
-import type { RouteObject } from "react-router-dom";
+import { Navigate, type RouteObject } from "react-router-dom";
 
 import { AccessPage } from "@/pages/access/AccessPage";
-import { AdminDashboardPage } from "@/pages/admin/AdminDashboardPage";
+import { ApprovalsPage } from "@/pages/approvals";
 import { CalendarPage } from "@/pages/calendar/CalendarPage";
 import { CampaignCreatePage } from "@/pages/campaigns/CampaignCreatePage";
 import { CampaignPreviewPage } from "@/pages/campaigns/CampaignPreviewPage";
 import { CampaignsPage } from "@/pages/campaigns/CampaignsPage";
+import { RoleDashboardPage } from "@/pages/dashboard";
 import { DictionariesPage } from "@/pages/dictionaries/DictionariesPage";
 import { EmployeeCreatePage } from "@/pages/employees/EmployeeCreatePage";
 import { EmployeeImportPage } from "@/pages/employees/EmployeeImportPage";
@@ -13,8 +14,11 @@ import { EmployeesPage } from "@/pages/employees/EmployeesPage";
 import { ForbiddenPage } from "@/pages/forbidden/ForbiddenPage";
 import { GroupPage } from "@/pages/groups/GroupPage";
 import { GroupsPage } from "@/pages/groups/GroupsPage";
+import { VacationGraphicsPage } from "@/pages/graphics";
+import { HistoryPage } from "@/pages/history";
 import { LoginPage } from "@/pages/login/LoginPage";
 import { NotFoundPage } from "@/pages/not-found/NotFoundPage";
+import { NotificationsPage } from "@/pages/notifications";
 import { RegisterPage } from "@/pages/register/RegisterPage";
 import { ExportPreviewPage } from "@/pages/reports/ExportPreviewPage";
 import { ReportsPage } from "@/pages/reports/ReportsPage";
@@ -30,6 +34,24 @@ export const routes: RouteObject[] = [
   { path: "/login", element: <LoginPage /> },
   { path: "/register", element: <RegisterPage /> },
   {
+    path: "/dashboard",
+    element: (
+      <RequireAuth>
+        <AppShell />
+      </RequireAuth>
+    ),
+    children: [{ index: true, element: <RoleDashboardPage /> }],
+  },
+  {
+    path: "/notifications",
+    element: (
+      <RequireAuth>
+        <AppShell />
+      </RequireAuth>
+    ),
+    children: [{ index: true, element: <NotificationsPage /> }],
+  },
+  {
     path: "/admin",
     element: (
       <RequireAuth>
@@ -37,14 +59,7 @@ export const routes: RouteObject[] = [
       </RequireAuth>
     ),
     children: [
-      {
-        index: true,
-        element: (
-          <RequireRole role="admin">
-            <AdminDashboardPage />
-          </RequireRole>
-        ),
-      },
+      { index: true, element: <Navigate to="/dashboard" replace /> },
       {
         path: "campaigns",
         element: (
@@ -74,6 +89,22 @@ export const routes: RouteObject[] = [
         element: (
           <RequireRole role="admin">
             <CampaignPreviewPage />
+          </RequireRole>
+        ),
+      },
+      {
+        path: "approvals",
+        element: (
+          <RequireRole role="manager">
+            <ApprovalsPage />
+          </RequireRole>
+        ),
+      },
+      {
+        path: "graphics",
+        element: (
+          <RequireRole role="manager">
+            <VacationGraphicsPage />
           </RequireRole>
         ),
       },
@@ -146,6 +177,14 @@ export const routes: RouteObject[] = [
         element: (
           <RequireRole role="manager">
             <ExportPreviewPage />
+          </RequireRole>
+        ),
+      },
+      {
+        path: "history",
+        element: (
+          <RequireRole role="manager">
+            <HistoryPage />
           </RequireRole>
         ),
       },

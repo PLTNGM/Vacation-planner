@@ -6,7 +6,7 @@ export type ValidationIssue = {
 };
 
 export type ApiErrorDetail = {
-  detail?: string | ValidationIssue[];
+  detail?: string | ValidationIssue[] | { message?: string; collisions?: unknown[] };
 };
 
 export class ApiError extends Error {

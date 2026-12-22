@@ -23,11 +23,17 @@ export const endpoints = {
   vacationRequests: {
     list: "/vacation-requests",
     detail: (id: number | string) => `/vacation-requests/${id}`,
+    approve: (id: number | string) => `/vacation-requests/${id}/approve`,
+    reject: (id: number | string) => `/vacation-requests/${id}/reject`,
+    cancel: (id: number | string) => `/vacation-requests/${id}/cancel`,
   },
   notifications: {
     list: "/notifications",
     read: (id: number | string) => `/notifications/${id}/read`,
     readAll: "/notifications/read-all",
+    dispatchCollisions: "/notifications/collisions",
+    /** Контракт единой ленты workflow-уведомлений (issue #89, ожидает backend-реализации). */
+    feed: "/notifications/feed",
   },
   roles: {
     list: "/roles",
@@ -68,6 +74,8 @@ export const endpoints = {
   },
   reports: {
     vacationScheduleXlsx: "/reports/vacation-schedule.xlsx",
+    /** Контракт серверного журнала выгрузок (R6, ожидает backend-реализации). */
+    exportJournal: "/reports/export-journal",
   },
   campaigns: {
     publicCurrent: "/campaigns/public-current",

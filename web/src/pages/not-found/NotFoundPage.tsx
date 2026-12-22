@@ -13,7 +13,7 @@ export function NotFoundPage() {
         <p className="mt-2 text-caption text-muted">
           Возможно, ссылка устарела или раздел ещё не открыт.
         </p>
-        <Button className="mt-5" onClick={() => navigate("/admin")}>
+        <Button className="mt-5" onClick={() => navigate("/dashboard")}>
           Вернуться на главную
         </Button>
       </div>

@@ -1,0 +1,540 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { ToastProvider } from "@/app/providers/ToastProvider";
+import { YearProvider } from "@/app/providers/YearProvider";
+
+import {
+  getMockWorkflowSnapshot,
+  resetMockWorkflowStore,
+} from "@/features/manager-workflow";
+
+import { VacationGraphicsPage } from "./VacationGraphicsPage";
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function makeCompliance(employeeId: number, fullName: string) {
+  return {
+    employee_id: employeeId,
+    full_name: fullName,
+    is_active: true,
+    year: 2026,
+    annual_vacation_days: 28,
+    planned_vacation_days_in_year: 14,
+    has_violations: false,
+    checks: [],
+  };
+}
+
+const groups = [
+  {
+    id: 10,
+    name: "Платёжный контур",
+    description: null,
+    is_active: true,
+    active_members_count: 2,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  },
+  {
+    id: 11,
+    name: "Финансовый учёт",
+    description: null,
+    is_active: true,
+    active_members_count: 1,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  },
+];
+
+const ganttGroup10 = {
+  control_group_id: 10,
+  control_group_name: "Платёжный контур",
+  is_active: true,
+  year: 2026,
+  statuses: ["approved", "pending"],
+  members: [
+    {
+      employee_id: 1,
+      full_name: "Кузнецова Анна Ивановна",
+      is_active: true,
+      primary_color: "#2D6BFF",
+      roles: [{ id: 1, name: "Аналитик", color: "#2D6BFF" }],
+      vacations: [
+        {
+          request_id: 101,
+          start_date: "2026-06-01",
+          end_date: "2026-06-14",
+          display_start_date: "2026-06-01",
+          display_end_date: "2026-06-14",
+          status: "approved",
+          calendar_days: 14,
+          vacation_days: 14,
+          excluded_holidays: 0,
+          working_days: 10,
+          unverified_years: [],
+        },
+      ],
+      compliance: makeCompliance(1, "Кузнецова Анна Ивановна"),
+    },
+    {
+      employee_id: 2,
+      full_name: "Соколов Дмитрий",
+      is_active: true,
+      primary_color: "#C9A227",
+      roles: [{ id: 2, name: "Программист", color: "#C9A227" }],
+      vacations: [
+        {
+          request_id: 103,
+          start_date: "2026-07-06",
+          end_date: "2026-07-19",
+          display_start_date: "2026-07-06",
+          display_end_date: "2026-07-19",
+          status: "pending",
+          calendar_days: 14,
+          vacation_days: 14,
+          excluded_holidays: 0,
+          working_days: 10,
+          unverified_years: [],
+        },
+      ],
+      compliance: makeCompliance(2, "Соколов Дмитрий"),
+    },
+  ],
+  collisions: [],
+};
+
+const ganttGroup11 = {
+  control_group_id: 11,
+  control_group_name: "Финансовый учёт",
+  is_active: true,
+  year: 2026,
+  statuses: ["approved"],
+  members: [
+    {
+      employee_id: 3,
+      full_name: "Морозова Елена",
+      is_active: true,
+      primary_color: "#8A8478",
+      roles: [{ id: 3, name: "Техпис", color: "#8A8478" }],
+      vacations: [],
+      compliance: makeCompliance(3, "Морозова Елена"),
+    },
+  ],
+  collisions: [],
+};
+
+function LocationProbe() {
+  const location = useLocation();
+  return <div data-testid="pathname">{location.pathname}</div>;
+}
+
+function renderPage() {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+
+  return render(
+    <MemoryRouter initialEntries={["/admin/graphics"]}>
+      <QueryClientProvider client={client}>
+        <YearProvider defaultYear={2026} enabled={false}>
+          <ToastProvider>
+            <LocationProbe />
+            <Routes>
+              <Route path="/admin/graphics" element={<VacationGraphicsPage />} />
+              <Route path="/dashboard" element={<div>Дашборд</div>} />
+            </Routes>
+          </ToastProvider>
+        </YearProvider>
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+}
+
+describe("VacationGraphicsPage", () => {
+  const fetchMock = vi.fn<typeof fetch>();
+
+  beforeEach(() => {
+    resetMockWorkflowStore();
+    vi.stubGlobal("fetch", fetchMock);
+    fetchMock.mockImplementation((input) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/v1/control-groups") {
+        return Promise.resolve(
+          jsonResponse({ items: groups, total: groups.length, limit: 200, offset: 0 }),
+        );
+      }
+      if (url.pathname === "/api/v1/calendar") {
+        return Promise.resolve(
+          jsonResponse({
+            years: [],
+            days: [
+              {
+                day_date: "2026-06-12",
+                day_type: "holiday",
+                holiday: { id: 1, title: "День России" },
+                transferred_from: null,
+                source: "manual",
+                note: null,
+                created_at: "2026-01-01T00:00:00Z",
+                updated_at: "2026-01-01T00:00:00Z",
+              },
+            ],
+          }),
+        );
+      }
+      if (url.pathname === "/api/v1/control-groups/10/gantt") {
+        return Promise.resolve(jsonResponse(ganttGroup10));
+      }
+      if (url.pathname === "/api/v1/control-groups/11/gantt") {
+        return Promise.resolve(jsonResponse(ganttGroup11));
+      }
+      throw new Error(`Unexpected request: ${url.pathname}${url.search}`);
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    fetchMock.mockReset();
+  });
+
+  it("показывает Гант, множественный фильтр групп, поиск сотрудников и действия периода", async () => {
+    renderPage();
+
+    expect(screen.getByRole("heading", { name: "Графики отпусков" })).toBeInTheDocument();
+    const ganttRegion = await screen.findByRole("region", { name: "Диаграмма Ганта" });
+
+    await waitFor(() => {
+      expect(within(ganttRegion).getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
+      expect(within(ganttRegion).getByText("Морозова Елена")).toBeInTheDocument();
+    });
+
+    // Множественный выбор групп с поиском и «Выбрать все»
+    await userEvent.click(
+      within(ganttRegion).getByRole("button", { name: "Контрольные группы" }),
+    );
+    const dialog = screen.getByRole("dialog", { name: "Фильтр по контрольным группам" });
+    const financeCheckbox = within(dialog).getByRole("checkbox", {
+      name: "Финансовый учёт",
+    });
+    expect(financeCheckbox).toBeChecked();
+    await userEvent.click(financeCheckbox);
+
+    await waitFor(() => {
+      expect(within(ganttRegion).queryByText("Морозова Елена")).not.toBeInTheDocument();
+    });
+    expect(within(ganttRegion).getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "Выбрать все" }));
+    await userEvent.click(
+      within(ganttRegion).getByRole("button", { name: "Контрольные группы" }),
+    );
+
+    // Поиск сотрудника
+    const searchInput = within(ganttRegion).getByRole("searchbox", {
+      name: "Поиск сотрудников",
+    });
+    await userEvent.type(searchInput, "Соколов");
+    await waitFor(() => {
+      expect(within(ganttRegion).queryByText("Кузнецова Анна Ивановна")).not.toBeInTheDocument();
+    });
+    expect(within(ganttRegion).getByText("Соколов Дмитрий")).toBeInTheDocument();
+
+    // Действия из боковой панели периода
+    await userEvent.click(
+      within(ganttRegion).getByRole("button", {
+        name: /Соколов Дмитрий: 6 июля 2026 — 19 июля 2026/,
+      }),
+    );
+    const detailsPanel = screen.getByRole("complementary", { name: "Детали диаграммы" });
+    const messageButton = within(detailsPanel).getByRole("button", {
+      name: "Написать сотруднику",
+    });
+    const returnButton = within(detailsPanel).getByRole("button", {
+      name: "Вернуть на доработку",
+    });
+    const requestChangeButton = within(detailsPanel).getByRole("button", {
+      name: "Запросить изменение",
+    });
+    expect(messageButton).toBeEnabled();
+    expect(returnButton).toBeEnabled();
+    expect(requestChangeButton).toBeEnabled();
+
+    await userEvent.click(messageButton);
+    const modal = await screen.findByRole("dialog", { name: "Запросить изменение" });
+    expect(
+      within(modal).getAllByText("6 июля 2026 — 19 июля 2026").length,
+    ).toBeGreaterThan(0);
+    await userEvent.click(within(modal).getByRole("button", { name: "Отмена" }));
+
+    await userEvent.click(returnButton);
+    expect(
+      await screen.findByRole("dialog", { name: "Вернуть заявку на доработку" }),
+    ).toBeInTheDocument();
+  });
+
+  it("возвращает период на доработку через reject API с причиной и периодами (R5)", async () => {
+    const rejectBodies: Record<string, unknown>[] = [];
+    fetchMock.mockImplementation((input, init) => {
+      const url = new URL(String(input), "http://localhost");
+      if (
+        url.pathname === "/api/v1/vacation-requests/103/reject" &&
+        init?.method === "POST"
+      ) {
+        rejectBodies.push(JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>);
+        return Promise.resolve(
+          jsonResponse({
+            ...ganttGroup10.members[1].vacations[0],
+            id: 103,
+            employee_id: 2,
+            employee_full_name: "Соколов Дмитрий",
+            status: "rejected",
+          }),
+        );
+      }
+      if (url.pathname === "/api/v1/control-groups") {
+        return Promise.resolve(
+          jsonResponse({ items: groups, total: groups.length, limit: 200, offset: 0 }),
+        );
+      }
+      if (url.pathname === "/api/v1/calendar") {
+        return Promise.resolve(jsonResponse({ years: [], days: [] }));
+      }
+      if (url.pathname === "/api/v1/control-groups/10/gantt") {
+        return Promise.resolve(jsonResponse(ganttGroup10));
+      }
+      if (url.pathname === "/api/v1/control-groups/11/gantt") {
+        return Promise.resolve(jsonResponse(ganttGroup11));
+      }
+      throw new Error(`Unexpected request: ${url.pathname}${url.search}`);
+    });
+
+    renderPage();
+
+    const ganttRegion = await screen.findByRole("region", { name: "Диаграмма Ганта" });
+    await waitFor(() => {
+      expect(within(ganttRegion).getByText("Соколов Дмитрий")).toBeInTheDocument();
+    });
+
+    await userEvent.click(
+      within(ganttRegion).getByRole("button", {
+        name: /Соколов Дмитрий: 6 июля 2026 — 19 июля 2026/,
+      }),
+    );
+    const detailsPanel = screen.getByRole("complementary", { name: "Детали диаграммы" });
+    await userEvent.click(
+      within(detailsPanel).getByRole("button", { name: "Вернуть на доработку" }),
+    );
+
+    const modal = await screen.findByRole("dialog", { name: "Вернуть заявку на доработку" });
+    expect(
+      within(modal).getByText(/Уведомление сотруднику «Заявка возвращена на доработку»/),
+    ).toBeInTheDocument();
+
+    // Без причины отправить нельзя
+    await userEvent.click(within(modal).getByRole("button", { name: "Отправить" }));
+    expect(
+      within(modal).getByText("Укажите причину возврата заявки."),
+    ).toBeInTheDocument();
+    expect(rejectBodies).toHaveLength(0);
+
+    await userEvent.click(within(modal).getByLabelText(/Коллизия взаимозаменяемости/));
+    await userEvent.type(
+      within(modal).getByLabelText(/Комментарий/),
+      "Выберите другие даты или согласуйте замену",
+    );
+    await userEvent.click(within(modal).getByRole("button", { name: "Отправить" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Вернуть заявку на доработку" })).not.toBeInTheDocument();
+    });
+
+    expect(rejectBodies).toHaveLength(1);
+    expect(String(rejectBodies[0].comment)).toContain("Причина возврата: Коллизия взаимозаменяемости");
+    expect(String(rejectBodies[0].comment)).toContain("Периоды к изменению: 6 июля 2026 — 19 июля 2026");
+    expect(String(rejectBodies[0].comment)).toContain("Выберите другие даты");
+
+    expect(await screen.findByText("Заявка возвращена на доработку")).toBeInTheDocument();
+    const snapshot = getMockWorkflowSnapshot();
+    expect(snapshot.statusOverrides[103]).toBe("revision");
+    expect(snapshot.messagesByRequest[103]?.some((message) => message.kind === "revision")).toBe(true);
+    expect(snapshot.auditEvents.some((event) => event.type === "returned" && event.requestId === 103)).toBe(true);
+  });
+
+  it("отправляет запрос изменения через API уведомлений и обновляет демо-статус периода", async () => {
+    fetchMock.mockImplementation((input, init) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/v1/notifications/collisions" && init?.method === "POST") {
+        return Promise.resolve(
+          jsonResponse({
+            created: 1,
+            updated: 0,
+            skipped: 0,
+            items: [],
+          }),
+        );
+      }
+      if (url.pathname === "/api/v1/control-groups") {
+        return Promise.resolve(
+          jsonResponse({ items: groups, total: groups.length, limit: 200, offset: 0 }),
+        );
+      }
+      if (url.pathname === "/api/v1/calendar") {
+        return Promise.resolve(jsonResponse({ years: [], days: [] }));
+      }
+      if (url.pathname === "/api/v1/control-groups/10/gantt") {
+        return Promise.resolve(jsonResponse(ganttGroup10));
+      }
+      if (url.pathname === "/api/v1/control-groups/11/gantt") {
+        return Promise.resolve(jsonResponse(ganttGroup11));
+      }
+      throw new Error(`Unexpected request: ${url.pathname}${url.search}`);
+    });
+
+    renderPage();
+
+    const ganttRegion = await screen.findByRole("region", { name: "Диаграмма Ганта" });
+    await waitFor(() => {
+      expect(within(ganttRegion).getByText("Соколов Дмитрий")).toBeInTheDocument();
+    });
+
+    await userEvent.click(
+      within(ganttRegion).getByRole("button", {
+        name: /Соколов Дмитрий: 6 июля 2026 — 19 июля 2026/,
+      }),
+    );
+    const detailsPanel = screen.getByRole("complementary", { name: "Детали диаграммы" });
+    await userEvent.click(
+      within(detailsPanel).getByRole("button", { name: "Запросить изменение" }),
+    );
+
+    const modal = await screen.findByRole("dialog", { name: "Запросить изменение" });
+    await userEvent.click(within(modal).getByRole("button", { name: "Отправить" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Запросить изменение" })).not.toBeInTheDocument();
+    });
+
+    const postCall = fetchMock.mock.calls.find(
+      ([input, init]) =>
+        new URL(String(input), "http://localhost").pathname === "/api/v1/notifications/collisions" &&
+        init?.method === "POST",
+    );
+    expect(postCall).toBeDefined();
+    const payload = JSON.parse(String(postCall?.[1]?.body)) as Record<string, unknown>;
+    expect(payload).toMatchObject({
+      control_group_id: 10,
+      role_id: 2,
+      date_from: "2026-07-06",
+      date_to: "2026-07-19",
+      recipient_employee_ids: [2],
+    });
+    expect(String(payload.message)).toContain("Просим изменить период отпуска");
+
+    expect(await screen.findByText("Запрос на изменение отправлен")).toBeInTheDocument();
+    expect(await screen.findByText("На доработке")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Сообщения по заявке" })).toBeInTheDocument();
+  });
+
+  it("показывает пустое состояние «Нет данных за год» и ведёт на проверку заполнения", async () => {
+    fetchMock.mockImplementation((input) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/v1/control-groups") {
+        return Promise.resolve(
+          jsonResponse({ items: groups.slice(0, 1), total: 1, limit: 200, offset: 0 }),
+        );
+      }
+      if (url.pathname === "/api/v1/calendar") {
+        return Promise.resolve(jsonResponse({ years: [], days: [] }));
+      }
+      if (url.pathname === "/api/v1/control-groups/10/gantt") {
+        return Promise.resolve(
+          jsonResponse({
+            ...ganttGroup10,
+            members: ganttGroup10.members.map((member) => ({ ...member, vacations: [] })),
+            collisions: [],
+          }),
+        );
+      }
+      throw new Error(`Unexpected request: ${url.pathname}${url.search}`);
+    });
+
+    renderPage();
+
+    expect(await screen.findByText("Нет данных за год")).toBeInTheDocument();
+    expect(screen.getByText(/За 2026 год нет сформированных периодов/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Проверить заполнение" }));
+    await waitFor(() => {
+      expect(screen.getByTestId("pathname")).toHaveTextContent("/dashboard");
+    });
+  });
+
+  it("виртуализирует длинный список сотрудников и находит сотрудника поиском", async () => {
+    const manyMembers = Array.from({ length: 60 }, (_, index) => {
+      const employeeId = index + 1;
+      const fullName = `Сотрудник ${String(employeeId).padStart(2, "0")}`;
+      return {
+        employee_id: employeeId,
+        full_name: fullName,
+        is_active: true,
+        primary_color: "#2D6BFF",
+        roles: [{ id: 1, name: "Аналитик", color: "#2D6BFF" }],
+        vacations:
+          index === 0
+            ? ganttGroup10.members[0].vacations.map((vacation) => ({
+                ...vacation,
+                request_id: 1000 + employeeId,
+              }))
+            : [],
+        compliance: makeCompliance(employeeId, fullName),
+      };
+    });
+
+    fetchMock.mockImplementation((input) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/v1/control-groups") {
+        return Promise.resolve(
+          jsonResponse({ items: groups.slice(0, 1), total: 1, limit: 200, offset: 0 }),
+        );
+      }
+      if (url.pathname === "/api/v1/calendar") {
+        return Promise.resolve(jsonResponse({ years: [], days: [] }));
+      }
+      if (url.pathname === "/api/v1/control-groups/10/gantt") {
+        return Promise.resolve(
+          jsonResponse({
+            ...ganttGroup10,
+            members: manyMembers,
+            collisions: [],
+          }),
+        );
+      }
+      throw new Error(`Unexpected request: ${url.pathname}${url.search}`);
+    });
+
+    renderPage();
+
+    const ganttRegion = await screen.findByRole("region", { name: "Диаграмма Ганта" });
+    await waitFor(() => {
+      expect(within(ganttRegion).getByText("Сотрудник 01")).toBeInTheDocument();
+    });
+    expect(within(ganttRegion).queryByText("Сотрудник 60")).not.toBeInTheDocument();
+
+    const searchInput = within(ganttRegion).getByRole("searchbox", {
+      name: "Поиск сотрудников",
+    });
+    await userEvent.type(searchInput, "Сотрудник 60");
+    await waitFor(() => {
+      expect(within(ganttRegion).getByText("Сотрудник 60")).toBeInTheDocument();
+    });
+    expect(within(ganttRegion).queryByText("Сотрудник 01")).not.toBeInTheDocument();
+  });
+});

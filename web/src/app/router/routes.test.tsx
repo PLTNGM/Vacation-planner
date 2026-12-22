@@ -133,6 +133,34 @@ describe("RBAC-маршрутизация и домашние редиректы
           );
         }
 
+        if (url.pathname === "/api/v1/campaigns/current") {
+          return Promise.resolve(
+            new Response(JSON.stringify({ campaign: null }), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            }),
+          );
+        }
+
+        if (url.pathname === "/api/v1/employees/10/vacation-balance") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                employee_id: 10,
+                employee_full_name: "Тестовый пользователь",
+                is_active: true,
+                annual_vacation_days: 28,
+                total_balance: 28,
+                reserved_days: 0,
+                available_balance: 28,
+                used_days: 0,
+                accrued_years: [2026],
+              }),
+              { status: 200, headers: { "Content-Type": "application/json" } },
+            ),
+          );
+        }
+
         if (url.pathname === "/api/v1/campaigns/12") {
           return Promise.resolve(
             new Response(
@@ -196,26 +224,43 @@ describe("RBAC-маршрутизация и домашние редиректы
     });
   });
 
-  it("редиректит с / по роли: admin -> /admin, manager -> /admin/reports, employee -> /admin/groups", async () => {
-    const adminView = renderRoutes("/", makeUser("admin"));
+  it("редиректит с / на общий /dashboard для admin, manager и employee", async () => {
+    for (const role of ["admin", "manager", "employee"] as const) {
+      const view = renderRoutes("/", makeUser(role));
+      await waitFor(() => {
+        expect(screen.getByTestId("pathname")).toHaveTextContent("/dashboard");
+      });
+      view.unmount();
+    }
+  });
+
+  it("показывает на /dashboard обзор по роли пользователя", async () => {
+    const adminView = renderRoutes("/dashboard", makeUser("admin"));
     await waitFor(() => {
-      expect(screen.getByTestId("pathname")).toHaveTextContent("/admin");
+      expect(screen.getByRole("heading", { name: "Мониторинг кампании" })).toBeInTheDocument();
     });
     adminView.unmount();
 
-    const managerView = renderRoutes("/", makeUser("manager"));
+    const managerView = renderRoutes("/dashboard", makeUser("manager"));
     await waitFor(() => {
-      expect(screen.getByTestId("pathname")).toHaveTextContent("/admin/reports");
+      expect(screen.getByRole("heading", { name: "Дашборд руководителя" })).toBeInTheDocument();
     });
     managerView.unmount();
 
-    renderRoutes("/", makeUser("employee"));
+    renderRoutes("/dashboard", makeUser("employee"));
     await waitFor(() => {
-      expect(screen.getByTestId("pathname")).toHaveTextContent("/admin/groups");
+      expect(screen.getByRole("heading", { name: "Мои отпуска" })).toBeInTheDocument();
     });
   });
 
-  it("разрешает manager доступ к /admin/reports и показывает 403 на /admin/access с возвратом в /admin/reports", async () => {
+  it("редиректит /admin на /dashboard", async () => {
+    renderRoutes("/admin", makeUser("admin"));
+    await waitFor(() => {
+      expect(screen.getByTestId("pathname")).toHaveTextContent("/dashboard");
+    });
+  });
+
+  it("разрешает manager доступ к /admin/reports и показывает 403 на /admin/access с возвратом в /dashboard", async () => {
     const reportsView = renderRoutes("/admin/reports", makeUser("manager"));
     await waitFor(() => {
       expect(screen.getByTestId("pathname")).toHaveTextContent("/admin/reports");
@@ -230,7 +275,57 @@ describe("RBAC-маршрутизация и домашние редиректы
 
     await userEvent.click(screen.getByRole("button", { name: "На главную" }));
     await waitFor(() => {
-      expect(screen.getByTestId("pathname")).toHaveTextContent("/admin/reports");
+      expect(screen.getByTestId("pathname")).toHaveTextContent("/dashboard");
+    });
+  });
+
+  it("открывает «Графики отпусков» для manager и admin, но запрещает employee", async () => {
+    for (const role of ["manager", "admin"] as const) {
+      const view = renderRoutes("/admin/graphics", makeUser(role));
+      await waitFor(() => {
+        expect(screen.getByTestId("pathname")).toHaveTextContent("/admin/graphics");
+        expect(
+          screen.getByRole("heading", { name: "Графики отпусков" }),
+        ).toBeInTheDocument();
+      });
+      view.unmount();
+    }
+
+    renderRoutes("/admin/graphics", makeUser("employee"));
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Нет доступа" })).toBeInTheDocument();
+    });
+  });
+
+  it("открывает «На согласовании» для manager и admin, но запрещает employee", async () => {
+    for (const role of ["manager", "admin"] as const) {
+      const view = renderRoutes("/admin/approvals", makeUser(role));
+      await waitFor(() => {
+        expect(screen.getByTestId("pathname")).toHaveTextContent("/admin/approvals");
+        expect(screen.getByRole("heading", { name: "На согласовании" })).toBeInTheDocument();
+      });
+      view.unmount();
+    }
+
+    renderRoutes("/admin/approvals", makeUser("employee"));
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Нет доступа" })).toBeInTheDocument();
+    });
+  });
+
+  it("открывает «История и аудит» для manager и admin, но запрещает employee", async () => {
+    for (const role of ["manager", "admin"] as const) {
+      const view = renderRoutes("/admin/history", makeUser(role));
+      await waitFor(() => {
+        expect(screen.getByTestId("pathname")).toHaveTextContent("/admin/history");
+        expect(screen.getByRole("heading", { name: "История и аудит" })).toBeInTheDocument();
+      });
+      view.unmount();
+    }
+
+    renderRoutes("/admin/history", makeUser("employee"));
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Нет доступа" })).toBeInTheDocument();
     });
   });
 
@@ -251,7 +346,23 @@ describe("RBAC-маршрутизация и домашние редиректы
 
     await userEvent.click(screen.getByRole("button", { name: "На главную" }));
     await waitFor(() => {
-      expect(screen.getByTestId("pathname")).toHaveTextContent("/admin/groups");
+      expect(screen.getByTestId("pathname")).toHaveTextContent("/dashboard");
+    });
+  });
+
+  it("открывает /notifications для всех авторизованных ролей и требует вход", async () => {
+    for (const role of ["admin", "manager", "employee"] as const) {
+      const view = renderRoutes("/notifications", makeUser(role));
+      await waitFor(() => {
+        expect(screen.getByTestId("pathname")).toHaveTextContent("/notifications");
+        expect(screen.getByRole("heading", { name: "Уведомления" })).toBeInTheDocument();
+      });
+      view.unmount();
+    }
+
+    renderRoutes("/notifications", null);
+    await waitFor(() => {
+      expect(screen.getByTestId("pathname")).toHaveTextContent("/login");
     });
   });
 
