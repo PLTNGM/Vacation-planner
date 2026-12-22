@@ -11,10 +11,6 @@ import {
 } from "@/app/providers/auth-context";
 import { ToastProvider } from "@/app/providers/ToastProvider";
 import { YearProvider } from "@/app/providers/YearProvider";
-import {
-  getMockWorkflowSnapshot,
-  resetMockWorkflowStore,
-} from "@/features/manager-workflow";
 import type { VacationRequestMessageResponse, VacationRequestResponse } from "@/shared/api/types";
 
 import { MyVacationsPage } from "./MyVacationsPage";
@@ -396,6 +392,10 @@ function mockApi(options: MockOptions = {}) {
       }
       return Promise.resolve(jsonResponse({ ...requests[0], status: "withdrawn" }));
     }
+    const historyMatch = /^\/api\/v1\/vacation-requests\/(\d+)\/history$/.exec(url.pathname);
+    if (historyMatch && method === "GET") {
+      return Promise.resolve(jsonResponse([]));
+    }
     const messagesMatch = /^\/api\/v1\/vacation-requests\/(\d+)\/messages$/.exec(url.pathname);
     if (messagesMatch && method === "GET") {
       const requestId = Number(messagesMatch[1]);
@@ -440,7 +440,6 @@ function fillPeriod(index: number, startDate: string, endDate: string) {
 
 describe("MyVacationsPage (C2–C4)", () => {
   beforeEach(() => {
-    resetMockWorkflowStore();
     window.localStorage.clear();
   });
 
@@ -651,9 +650,6 @@ describe("MyVacationsPage (C2–C4)", () => {
     );
 
     expect(await screen.findByText("Заявка отправлена повторно")).toBeInTheDocument();
-    expect(
-      getMockWorkflowSnapshot().auditEvents.some((event) => event.type === "resubmitted"),
-    ).toBe(true);
     expect(screen.getAllByText("На проверке").length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "Отозвать" })).toBeInTheDocument();
   });

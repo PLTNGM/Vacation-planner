@@ -4,11 +4,6 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  getMockWorkflowSnapshot,
-  resetMockWorkflowStore,
-} from "@/features/manager-workflow";
-
-import {
   createReturnTargetFromPeriod,
   createRevisionPeriod,
   type ReturnForRevisionResult,
@@ -68,7 +63,6 @@ describe("ReturnForRevisionModal (R5)", () => {
   const fetchMock = vi.fn<typeof fetch>();
 
   beforeEach(() => {
-    resetMockWorkflowStore();
     vi.stubGlobal("fetch", fetchMock);
   });
 
@@ -154,13 +148,6 @@ describe("ReturnForRevisionModal (R5)", () => {
       comment: "На эти даты не остаётся аналитиков",
     });
     expect(result?.periods.map((period) => period.id)).toEqual(["502"]);
-
-    const snapshot = getMockWorkflowSnapshot();
-    expect(
-      snapshot.auditEvents.some(
-        (event) => event.requestId === 101 && event.type === "returned",
-      ),
-    ).toBe(true);
   });
 
   it("в режиме отмены согласования требует обоснование и вызывает cancel API", async () => {
@@ -208,13 +195,6 @@ describe("ReturnForRevisionModal (R5)", () => {
       reasonLabel: "Отмена согласования",
       status: "cancelled",
     });
-
-    const snapshot = getMockWorkflowSnapshot();
-    expect(
-      snapshot.auditEvents.some(
-        (event) => event.requestId === 101 && event.type === "approval_cancelled",
-      ),
-    ).toBe(true);
   });
 
   it("показывает ошибку API и не закрывает окно", async () => {

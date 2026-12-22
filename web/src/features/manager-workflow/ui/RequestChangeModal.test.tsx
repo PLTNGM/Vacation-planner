@@ -3,8 +3,6 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { resetMockWorkflowStore } from "../model/mock-store";
-
 import { RequestChangeModal, type ChangeRequestTarget } from "./RequestChangeModal";
 
 const target: ChangeRequestTarget = {
@@ -59,7 +57,6 @@ describe("RequestChangeModal", () => {
   const fetchMock = vi.fn<typeof fetch>();
 
   beforeEach(() => {
-    resetMockWorkflowStore();
     vi.stubGlobal("fetch", fetchMock);
     fetchMock.mockImplementation((input) => {
       const url = new URL(String(input), "http://localhost");

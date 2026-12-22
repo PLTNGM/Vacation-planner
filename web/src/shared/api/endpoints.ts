@@ -59,11 +59,15 @@ export const endpoints = {
   controlGroups: {
     list: "/control-groups",
     detail: (id: number | string) => `/control-groups/${id}`,
+    history: (id: number | string) => `/control-groups/${id}/history`,
     gantt: (id: number | string) => `/control-groups/${id}/gantt`,
     memberRoles: (groupId: number | string, employeeId: number | string) =>
       `/control-groups/${groupId}/members/${employeeId}/roles`,
     member: (groupId: number | string, employeeId: number | string) =>
       `/control-groups/${groupId}/members/${employeeId}`,
+  },
+  audit: {
+    protocol: "/audit/protocol",
   },
   employees: {
     list: "/employees",

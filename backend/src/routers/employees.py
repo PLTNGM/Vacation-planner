@@ -273,11 +273,11 @@ async def create_employee(
 @router.patch(
     "/{employee_id}",
     response_model=EmployeeResponse,
-    dependencies=[Depends(require_role(SystemRole.ADMIN))],
 )
 async def update_employee(
     employee_id: Annotated[int, Path(ge=1)],
     payload: EmployeeUpdate,
+    current_account: Annotated[Account, Depends(require_role(SystemRole.ADMIN))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> EmployeeResponse:
     """Частично обновляет данные сотрудника или изменяет статус активности."""
@@ -310,7 +310,7 @@ async def update_employee(
 
     target_is_active = payload.is_active if payload.is_active is not None else employee.is_active
     if not target_is_active:
-        await cancel_pending_requests_for_employee(db, employee.id)
+        await cancel_pending_requests_for_employee(db, employee.id, actor_account_id=current_account.id)
         await deactivate_account_and_invites_for_employee(db, employee.id)
 
     if payload.last_name is not None:
@@ -349,10 +349,10 @@ async def update_employee(
 @router.delete(
     "/{employee_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_role(SystemRole.ADMIN))],
 )
 async def archive_employee(
     employee_id: Annotated[int, Path(ge=1)],
+    current_account: Annotated[Account, Depends(require_role(SystemRole.ADMIN))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
     """Мягко архивирует сотрудника (is_active = false) с автоотменой pending-заявок и блокировкой УЗ/инвайтов."""
@@ -360,7 +360,7 @@ async def archive_employee(
     was_active = employee.is_active
     if was_active:
         employee.is_active = False
-    cancelled_count = await cancel_pending_requests_for_employee(db, employee.id)
+    cancelled_count = await cancel_pending_requests_for_employee(db, employee.id, actor_account_id=current_account.id)
     account_or_invites_changed = await deactivate_account_and_invites_for_employee(db, employee.id)
     if was_active:
         await reconcile_collision_notifications(db, employee_id=employee.id)
