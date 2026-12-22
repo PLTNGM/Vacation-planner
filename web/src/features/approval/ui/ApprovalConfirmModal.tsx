@@ -2,7 +2,7 @@ import { AlertTriangle } from "lucide-react";
 
 import { Button, Modal } from "@/shared/ui";
 
-import { formatApprovalPeriod, type ApprovalRequestItem } from "../model/approval";
+import { formatRequestPeriodsSummary, type ApprovalRequestItem } from "../model/approval";
 
 export type ApprovalConfirmModalProps = {
   open: boolean;
@@ -58,8 +58,8 @@ export function ApprovalConfirmModal({
               >
                 <p className="font-semibold text-ink">{employeeName}</p>
                 <p className="mt-0.5 text-muted">
-                  {formatApprovalPeriod(item.request.start_date, item.request.end_date)} ·{" "}
-                  {item.request.vacation_days} дн. отпуска
+                  {formatRequestPeriodsSummary(item.request)} ·{" "}
+                  {item.request.total_vacation_days} дн. отпуска
                   {item.groups.length > 0
                     ? ` · ${item.groups.map((group) => group.name).join(", ")}`
                     : ""}

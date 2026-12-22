@@ -11,7 +11,11 @@ import { RequestMessageFeed } from "@/features/manager-workflow";
 import { cn } from "@/shared/lib/cn";
 import { Button, Card, EmptyState, StatusChip } from "@/shared/ui";
 
-import { formatApprovalPeriod, type ApprovalRequestItem } from "../model/approval";
+import {
+  formatApprovalPeriod,
+  formatRequestPeriodsSummary,
+  type ApprovalRequestItem,
+} from "../model/approval";
 import { APPROVAL_STATUS_META } from "./status";
 
 function getCollisionSeverityLabel(severity: string): string {
@@ -95,21 +99,23 @@ export function ApprovalDetailCard({
             Период
           </p>
           <p className="mt-1 text-[13px] leading-[17px] font-semibold text-ink">
-            {formatApprovalPeriod(request.start_date, request.end_date)}
+            {formatRequestPeriodsSummary(request)}
           </p>
           <p className="mt-0.5 text-[11px] leading-[14px] text-muted">
             {item.effectiveStatus === "pending"
-              ? "Один непрерывный период в заявке"
+              ? request.periods.length === 1
+                ? "Один непрерывный период в заявке"
+                : `Периодов в заявке: ${request.periods.length}`
               : `Статус: ${statusMeta.label}`}
           </p>
           <dl className="mt-3 grid grid-cols-3 gap-2 text-[11px] leading-[14px]">
             <div className="rounded-[8px] bg-surface px-2.5 py-2">
               <dt className="text-faint">Календарных</dt>
-              <dd className="mt-0.5 font-semibold text-ink">{request.calendar_days} дн.</dd>
+              <dd className="mt-0.5 font-semibold text-ink">{request.total_calendar_days} дн.</dd>
             </div>
             <div className="rounded-[8px] bg-surface px-2.5 py-2">
               <dt className="text-faint">Отпускных</dt>
-              <dd className="mt-0.5 font-semibold text-ink">{request.vacation_days} дн.</dd>
+              <dd className="mt-0.5 font-semibold text-ink">{request.total_vacation_days} дн.</dd>
             </div>
             <div className="rounded-[8px] bg-surface px-2.5 py-2">
               <dt className="text-faint">Рабочих</dt>
@@ -118,9 +124,9 @@ export function ApprovalDetailCard({
               </dd>
             </div>
           </dl>
-          {request.excluded_holidays > 0 ? (
+          {request.total_excluded_holidays > 0 ? (
             <p className="mt-2 text-[10.5px] leading-[13px] text-muted">
-              Исключено праздничных дней: {request.excluded_holidays}
+              Исключено праздничных дней: {request.total_excluded_holidays}
             </p>
           ) : null}
         </div>

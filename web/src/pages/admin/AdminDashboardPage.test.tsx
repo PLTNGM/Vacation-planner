@@ -137,146 +137,161 @@ const sampleGroups = [
   },
 ];
 
+function makeRequest(input: {
+  id: number;
+  employee_id: number;
+  employee_full_name: string;
+  planning_year: number;
+  start_date: string;
+  end_date: string;
+  status: string;
+  days: number;
+  reviewer_id?: number | null;
+  reviewer_full_name?: string | null;
+  reviewed_at?: string | null;
+  decision_comment?: string | null;
+  created_at: string;
+  updated_at: string;
+}) {
+  return {
+    id: input.id,
+    employee_id: input.employee_id,
+    employee_full_name: input.employee_full_name,
+    planning_year: input.planning_year,
+    status: input.status,
+    periods: [
+      {
+        id: input.id * 10,
+        start_date: input.start_date,
+        end_date: input.end_date,
+        calendar_days: input.days,
+        vacation_days: input.days,
+        excluded_holidays: 0,
+        unverified_years: [],
+        needs_revision: false,
+        revision_note: null,
+        sort_order: 0,
+      },
+    ],
+    total_calendar_days: input.days,
+    total_vacation_days: input.days,
+    total_excluded_holidays: 0,
+    unverified_years: [],
+    comment: null,
+    submitted_at: input.created_at,
+    reviewer_id: input.reviewer_id ?? null,
+    reviewer_full_name: input.reviewer_full_name ?? null,
+    reviewed_at: input.reviewed_at ?? null,
+    decision_comment: input.decision_comment ?? null,
+    created_at: input.created_at,
+    updated_at: input.updated_at,
+  };
+}
+
 const requests2026 = [
-  {
+  makeRequest({
     id: 101,
     employee_id: 1,
     employee_full_name: "Кузнецова Анна Ивановна",
+    planning_year: 2026,
     start_date: "2026-06-01",
     end_date: "2026-06-14",
     status: "approved",
-    calendar_days: 14,
-    vacation_days: 14,
-    excluded_holidays: 0,
-    unverified_years: [],
-    comment: null,
+    days: 14,
     reviewer_id: 99,
     reviewer_full_name: "Админ",
     reviewed_at: "2026-02-01T10:00:00Z",
-    decision_comment: null,
     created_at: "2026-01-15T10:00:00Z",
     updated_at: "2026-02-01T10:00:00Z",
-  },
-  {
+  }),
+  makeRequest({
     id: 102,
     employee_id: 1,
     employee_full_name: "Кузнецова Анна Ивановна",
+    planning_year: 2026,
     start_date: "2026-09-01",
     end_date: "2026-09-07",
     status: "approved",
-    calendar_days: 7,
-    vacation_days: 7,
-    excluded_holidays: 0,
-    unverified_years: [],
-    comment: null,
+    days: 7,
     reviewer_id: 99,
     reviewer_full_name: "Админ",
     reviewed_at: "2026-02-02T10:00:00Z",
-    decision_comment: null,
     created_at: "2026-01-16T10:00:00Z",
     updated_at: "2026-02-02T10:00:00Z",
-  },
-  {
+  }),
+  makeRequest({
     id: 103,
     employee_id: 2,
     employee_full_name: "Соколов Дмитрий",
+    planning_year: 2026,
     start_date: "2026-07-06",
     end_date: "2026-07-19",
     status: "pending",
-    calendar_days: 14,
-    vacation_days: 14,
-    excluded_holidays: 0,
-    unverified_years: [],
-    comment: null,
-    reviewer_id: null,
-    reviewer_full_name: null,
-    reviewed_at: null,
-    decision_comment: null,
+    days: 14,
     created_at: "2026-01-20T10:00:00Z",
     updated_at: "2026-01-20T10:00:00Z",
-  },
-  {
+  }),
+  makeRequest({
     id: 104,
     employee_id: 3,
     employee_full_name: "Морозова Елена",
+    planning_year: 2026,
     start_date: "2026-08-03",
     end_date: "2026-08-16",
     status: "rejected",
-    calendar_days: 14,
-    vacation_days: 14,
-    excluded_holidays: 0,
-    unverified_years: [],
-    comment: null,
+    days: 14,
     reviewer_id: 99,
     reviewer_full_name: "Админ",
     reviewed_at: "2026-02-05T10:00:00Z",
     decision_comment: "Пересечение",
     created_at: "2026-01-25T10:00:00Z",
     updated_at: "2026-02-05T10:00:00Z",
-  },
-  {
+  }),
+  makeRequest({
     id: 105,
     employee_id: 4,
     employee_full_name: "Волков Павел",
+    planning_year: 2026,
     start_date: "2026-10-05",
     end_date: "2026-10-14",
     status: "cancelled",
-    calendar_days: 10,
-    vacation_days: 10,
-    excluded_holidays: 0,
-    unverified_years: [],
-    comment: null,
-    reviewer_id: null,
-    reviewer_full_name: null,
-    reviewed_at: null,
-    decision_comment: null,
+    days: 10,
     created_at: "2026-01-26T10:00:00Z",
     updated_at: "2026-02-06T10:00:00Z",
-  },
+  }),
 ];
 
 const requests2027 = [
-  {
+  makeRequest({
     id: 201,
     employee_id: 4,
     employee_full_name: "Волков Павел",
+    planning_year: 2027,
     start_date: "2027-05-10",
     end_date: "2027-05-23",
     status: "pending",
-    calendar_days: 14,
-    vacation_days: 14,
-    excluded_holidays: 0,
-    unverified_years: [],
-    comment: null,
-    reviewer_id: null,
-    reviewer_full_name: null,
-    reviewed_at: null,
-    decision_comment: null,
+    days: 14,
     created_at: "2026-10-01T10:00:00Z",
     updated_at: "2026-10-01T10:00:00Z",
-  },
+  }),
 ];
 
 const requests2025 = [
-  {
+  makeRequest({
     id: 301,
     employee_id: 1,
     employee_full_name: "Кузнецова Анна Ивановна",
+    planning_year: 2025,
     start_date: "2025-07-01",
     end_date: "2025-07-14",
     status: "approved",
-    calendar_days: 14,
-    vacation_days: 14,
-    excluded_holidays: 0,
-    unverified_years: [],
-    comment: null,
+    days: 14,
     reviewer_id: 99,
     reviewer_full_name: "Админ",
     reviewed_at: "2025-02-01T10:00:00Z",
-    decision_comment: null,
     created_at: "2025-01-15T10:00:00Z",
     updated_at: "2025-02-01T10:00:00Z",
-  },
+  }),
 ];
 
 const sampleCampaigns = [

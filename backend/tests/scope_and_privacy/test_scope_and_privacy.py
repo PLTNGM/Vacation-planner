@@ -159,8 +159,12 @@ async def test_manager_groups_scope_empty_and_isolated(
             "/api/v1/vacation-requests",
             json={
                 "employee_id": emp_b["id"],
-                "start_date": (mon + timedelta(days=14)).isoformat(),
-                "end_date": (fri + timedelta(days=14)).isoformat(),
+                "periods": [
+                    {
+                        "start_date": (mon + timedelta(days=14)).isoformat(),
+                        "end_date": (fri + timedelta(days=14)).isoformat(),
+                    }
+                ],
             },
         )
     ).status_code == 403

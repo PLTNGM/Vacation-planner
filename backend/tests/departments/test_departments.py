@@ -309,13 +309,14 @@ async def test_excel_export_reflects_renamed_department(client: AsyncClient) -> 
         "/api/v1/vacation-requests",
         json={
             "employee_id": emp["id"],
-            "start_date": "2026-07-06",
-            "end_date": "2026-07-12",
+            "periods": [{"start_date": "2026-07-06", "end_date": "2026-07-12"}],
             "comment": "Летний",
         },
     )
     assert req.status_code == 201
     req_id = req.json()["id"]
+    submit = await client.post(f"/api/v1/vacation-requests/{req_id}/submit")
+    assert submit.status_code == 200
     approve = await client.post(f"/api/v1/vacation-requests/{req_id}/approve", json={})
     assert approve.status_code == 200
     assert approve.json()["status"] == "approved"

@@ -16,7 +16,7 @@ export type ApprovalCollision = {
   collision: CollisionIntervalResponse;
 };
 
-export type ApprovalDisplayStatus = VacationRequestStatus | "revision";
+export type ApprovalDisplayStatus = VacationRequestStatus;
 
 export type ApprovalStatusFilter = "all" | ApprovalDisplayStatus;
 
@@ -37,6 +37,15 @@ export function formatApprovalPeriod(startDate: string, endDate: string): string
   return startDate === endDate
     ? formatDateRu(startDate)
     : `${formatDateRu(startDate)} — ${formatDateRu(endDate)}`;
+}
+
+export function formatRequestPeriodsSummary(
+  request: Pick<VacationRequestResponse, "periods">,
+): string {
+  if (request.periods.length === 0) return "Периоды не указаны";
+  return request.periods
+    .map((period) => formatApprovalPeriod(period.start_date, period.end_date))
+    .join("; ");
 }
 
 function datesOverlap(
@@ -82,7 +91,12 @@ export function buildApprovalItems(
     );
     const effectiveMemberships = linkedMemberships.length > 0 ? linkedMemberships : memberships;
     const member = effectiveMemberships[0]?.member ?? null;
-    const vacation = member?.vacations.find((item) => item.request_id === request.id) ?? null;
+    const matchingVacations =
+      member?.vacations.filter((item) => item.request_id === request.id) ?? [];
+    const workingDays =
+      matchingVacations.length > 0
+        ? matchingVacations.reduce((sum, item) => sum + item.working_days, 0)
+        : null;
 
     const groupsMap = new Map<number, string>();
     for (const { group } of effectiveMemberships) {
@@ -97,11 +111,13 @@ export function buildApprovalItems(
           (participant) =>
             participant.request_id === request.id ||
             (participant.employee_id === request.employee_id &&
-              datesOverlap(
-                collision.start_date,
-                collision.end_date,
-                request.start_date,
-                request.end_date,
+              request.periods.some((period) =>
+                datesOverlap(
+                  collision.start_date,
+                  collision.end_date,
+                  period.start_date,
+                  period.end_date,
+                ),
               )),
         );
         if (!hasRequestParticipant) continue;
@@ -134,7 +150,7 @@ export function buildApprovalItems(
       groups,
       member,
       compliance,
-      workingDays: vacation?.working_days ?? null,
+      workingDays,
       collisions,
       hasConfirmedCollision: collisions.some(
         (entry) => entry.collision.kind === "collision" && entry.collision.severity === "confirmed",

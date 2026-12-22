@@ -20,7 +20,7 @@ from src.routers._helpers import (
     get_entity_or_404,
     group_roles_by_parent,
 )
-from src.schemas.collisions import ActiveVacationStatus
+from src.schemas.collisions import QueryActiveVacationStatus
 from src.schemas.common import EntityStatusFilter
 from src.schemas.control_group import (
     ControlGroupCreate,
@@ -258,7 +258,7 @@ async def get_control_group_gantt_endpoint(
     current_account: Annotated[Account, Depends(get_current_account)],
     db: Annotated[AsyncSession, Depends(get_db)],
     year: Annotated[int, Query(ge=MIN_YEAR, le=MAX_YEAR)],
-    statuses: Annotated[list[ActiveVacationStatus] | None, Query(alias="status")] = None,
+    statuses: Annotated[list[QueryActiveVacationStatus] | None, Query(alias="status")] = None,
 ) -> ControlGroupGanttResponse:
     """Возвращает годовую сводку диаграммы Ганта контрольной группы с учётом области доступа и приватности."""
     await _get_control_group_or_404(db, group_id)

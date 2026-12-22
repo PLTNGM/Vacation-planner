@@ -43,7 +43,7 @@ async def test_gantt_validation_404_and_empty_group(client: AsyncClient) -> None
         "control_group_name": "Пустая группа",
         "is_active": True,
         "year": 2027,
-        "statuses": ["pending", "approved"],
+        "statuses": ["pending", "revision", "approved"],
         "members": [],
         "collisions": [],
     }
@@ -105,7 +105,7 @@ async def test_gantt_members_sorting_primary_color_bars_compliance_and_collision
     assert data["control_group_name"] == "Основная группа"
     assert data["is_active"] is True
     assert data["year"] == 2027
-    assert data["statuses"] == ["pending", "approved"]
+    assert data["statuses"] == ["pending", "revision", "approved"]
 
     members = data["members"]
     assert [m["employee_id"] for m in members] == [
@@ -125,6 +125,7 @@ async def test_gantt_members_sorting_primary_color_bars_compliance_and_collision
     assert first_member["vacations"] == [
         {
             "request_id": req_cross["id"],
+            "period_id": req_cross["periods"][0]["id"],
             "start_date": "2026-12-28",
             "end_date": "2027-01-10",
             "display_start_date": "2027-01-01",
@@ -138,6 +139,7 @@ async def test_gantt_members_sorting_primary_color_bars_compliance_and_collision
         },
         {
             "request_id": req_may["id"],
+            "period_id": req_may["periods"][0]["id"],
             "start_date": "2027-05-11",
             "end_date": "2027-05-24",
             "display_start_date": "2027-05-11",
@@ -187,12 +189,14 @@ async def test_gantt_members_sorting_primary_color_bars_compliance_and_collision
                     "employee_id": emp_ivanov_none["id"],
                     "full_name": "Иванов Иван",
                     "request_id": req_may["id"],
+                    "period_id": req_may["periods"][0]["id"],
                     "request_status": "approved",
                 },
                 {
                     "employee_id": emp_ivanov_b["id"],
                     "full_name": "Иванов Иван Борисович",
                     "request_id": req_b["id"],
+                    "period_id": req_b["periods"][0]["id"],
                     "request_status": "pending",
                 },
             ],
@@ -263,6 +267,7 @@ async def test_gantt_archived_members_visibility_and_collision_exclusion(client:
                     "employee_id": emp_active["id"],
                     "full_name": "Алексеев Алексей",
                     "request_id": req_active["id"],
+                    "period_id": req_active["periods"][0]["id"],
                     "request_status": "approved",
                 }
             ],

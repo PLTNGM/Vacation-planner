@@ -25,6 +25,7 @@ import {
   formatEmployeePeriodLabel,
   isEditableEmployeeStatus,
   isWithdrawableEmployeeStatus,
+  localTodayIso,
   MyVacationDraftEditor,
   resolveEmployeeRequests,
   useEmployeeStore,
@@ -204,8 +205,7 @@ export function MyVacationsPage() {
   const requestsQuery = useAllVacationRequestsQuery(
     {
       employee_id: employeeId ?? undefined,
-      date_from: `${selectedYear}-01-01`,
-      date_to: `${selectedYear}-12-31`,
+      planning_year: selectedYear,
     },
     { enabled: employeeId !== null },
   );
@@ -275,9 +275,25 @@ export function MyVacationsPage() {
     [selectedYear, availableYears, campaigns],
   );
 
+  const todayIso = localTodayIso();
   const campaignAllowsNew =
     yearCampaign?.status === "active" &&
-    (!yearCampaign.intake_end_date || new Date().toISOString().slice(0, 10) <= yearCampaign.intake_end_date);
+    (!yearCampaign.intake_start_date || todayIso >= yearCampaign.intake_start_date) &&
+    (!yearCampaign.intake_end_date || todayIso <= yearCampaign.intake_end_date);
+
+  const otherActivePeriods = useMemo(
+    () =>
+      allRequests
+        .filter(
+          (req) =>
+            req.id !== activeRequest?.id &&
+            (req.status === "pending" || req.status === "revision" || req.status === "approved"),
+        )
+        .flatMap((req) =>
+          req.periods.map((period) => ({ vacation_days: period.vacationDays ?? 0 })),
+        ),
+    [allRequests, activeRequest?.id],
+  );
 
   if (user && employeeId === null) {
     return (
@@ -512,6 +528,7 @@ export function MyVacationsPage() {
                     status: yearCampaign.status,
                     intake_start_date: yearCampaign.intake_start_date,
                     intake_end_date: yearCampaign.intake_end_date,
+                    approval_end_date: yearCampaign.approval_end_date,
                     min_continuous_days: yearCampaign.min_continuous_days,
                     max_periods: yearCampaign.max_periods,
                   }
@@ -522,7 +539,15 @@ export function MyVacationsPage() {
             calendarLoaded={calendarLoaded}
             managerName={managerName}
             request={activeRequest}
-            onSaved={() => setNewDraftOpen(false)}
+            otherActivePeriods={otherActivePeriods}
+            onSaved={(savedId) => {
+              if (savedId !== undefined) setSelectedRequestId(savedId);
+              setNewDraftOpen(false);
+            }}
+            onDeleted={() => {
+              setSelectedRequestId(null);
+              setNewDraftOpen(false);
+            }}
           />
         ) : null}
 
@@ -568,6 +593,7 @@ export function MyVacationsPage() {
                     status: yearCampaign.status,
                     intake_start_date: yearCampaign.intake_start_date,
                     intake_end_date: yearCampaign.intake_end_date,
+                    approval_end_date: yearCampaign.approval_end_date,
                     min_continuous_days: yearCampaign.min_continuous_days,
                     max_periods: yearCampaign.max_periods,
                   }
@@ -578,8 +604,12 @@ export function MyVacationsPage() {
             calendarLoaded={calendarLoaded}
             managerName={managerName}
             request={null}
+            otherActivePeriods={otherActivePeriods}
             onCancelNew={() => setNewDraftOpen(false)}
-            onSaved={() => setNewDraftOpen(false)}
+            onSaved={(savedId) => {
+              if (savedId !== undefined) setSelectedRequestId(savedId);
+              setNewDraftOpen(false);
+            }}
           />
         ) : null}
 

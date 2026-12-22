@@ -21,6 +21,7 @@ import {
   cancelVacationRequest,
   createVacationDraft,
   createVacationRequestMessage,
+  deleteVacationDraft,
   getVacationRequest,
   listAllVacationRequests,
   listVacationRequestHistory,
@@ -183,7 +184,19 @@ export function useUpdateVacationDraftMutation() {
   });
 }
 
-/** Мутация отправки/повторной отправки заявки сотрудника (контракт #99). */
+/** Мутация удаления черновика заявки (draft). */
+export function useDeleteVacationDraftMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (requestId: number) => deleteVacationDraft(requestId),
+    onSuccess: async () => {
+      await invalidateRequestDecisionCaches(queryClient);
+    },
+  });
+}
+
+/** Мутация отправки/повторной отправки заявки сотрудника (контракт #104). */
 export function useSubmitVacationRequestMutation() {
   const queryClient = useQueryClient();
 

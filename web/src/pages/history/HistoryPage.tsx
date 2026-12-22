@@ -240,9 +240,14 @@ export function HistoryPage() {
         ? (selectedGroup?.id ?? null)
         : (selectedCampaign?.id ?? null);
 
+  const formatRequestSummary = (request: (typeof requests)[number]) =>
+    request.periods
+      .map((period) => `${formatDateRu(period.start_date)} — ${formatDateRu(period.end_date)}`)
+      .join("; ");
+
   const entityTitle =
     scope === "request" && selectedRequest
-      ? `${selectedRequest.employee_full_name} · ${formatDateRu(selectedRequest.start_date)} — ${formatDateRu(selectedRequest.end_date)}`
+      ? `${selectedRequest.employee_full_name} · ${formatRequestSummary(selectedRequest)}`
       : scope === "group" && selectedGroup
         ? selectedGroup.name
         : scope === "campaign" && selectedCampaign
@@ -351,8 +356,7 @@ export function HistoryPage() {
               {scope === "request"
                 ? requests.map((request) => (
                     <option key={request.id} value={request.id}>
-                      {request.employee_full_name} · {formatDateRu(request.start_date)} —{" "}
-                      {formatDateRu(request.end_date)}
+                      {request.employee_full_name} · {formatRequestSummary(request)}
                     </option>
                   ))
                 : null}

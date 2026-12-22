@@ -25,6 +25,7 @@ export const GANTT_STATUS_LABELS: Record<GanttVacationStatus, string> = {
   revision: "На доработке",
   draft: "Черновик",
   rejected: "Отклонено",
+  withdrawn: "Отозвано",
   cancelled: "Отменено",
 };
 

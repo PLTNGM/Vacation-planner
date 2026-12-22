@@ -29,6 +29,7 @@ export {
   formatEmployeePeriodRange,
   getPeriodCalendarDays,
   getRevisionConflictMessages,
+  localTodayIso,
   mapApiRequestToView,
   matchRevisionPeriods,
   resolveEmployeeRequests,

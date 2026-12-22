@@ -111,14 +111,23 @@ async def create_vacation_request(
     employee_id: object,
     start_date: str,
     end_date: str,
+    *,
+    submit: bool = True,
 ) -> dict[str, Any]:
-    """Создаёт заявку на отпуск в статусе pending через публичный HTTP API."""
+    """Создаёт заявку на отпуск и при submit=True отправляет её в статус pending через HTTP API."""
     response = await client.post(
         "/api/v1/vacation-requests",
-        json={"employee_id": employee_id, "start_date": start_date, "end_date": end_date},
+        json={
+            "employee_id": employee_id,
+            "periods": [{"start_date": start_date, "end_date": end_date}],
+        },
     )
     assert response.status_code == 201, response.text
     result: dict[str, Any] = response.json()
+    if submit:
+        submit_response = await client.post(f"/api/v1/vacation-requests/{result['id']}/submit")
+        assert submit_response.status_code == 200, submit_response.text
+        result = submit_response.json()
     return result
 
 

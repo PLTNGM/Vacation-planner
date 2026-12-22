@@ -1,30 +1,33 @@
+from collections.abc import Sequence
 from datetime import UTC, date, datetime
 
 from fastapi import HTTPException, status
-from sqlalchemy import ColumnElement, Select, String, cast, func, select, update
+from sqlalchemy import ColumnElement, Select, String, cast, exists, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, selectinload
 
 from src.models.control_group import ControlGroup
 from src.models.employee import Employee
+from src.models.planning_campaign import CampaignStatus, PlanningCampaign
 from src.models.vacation_balance import BalanceEntryType
-from src.models.vacation_request import VacationRequest, VacationRequestStatus
+from src.models.vacation_request import VacationRequest, VacationRequestPeriod, VacationRequestStatus
 from src.routers._helpers import ensure_patch_fields_not_null
 from src.schemas.errors import validation_error_item
 from src.schemas.vacation_request import (
     CollisionPreviewRequest,
     CollisionPreviewResponse,
-    PeriodBoundsError,
     VacationRequestApproveDecision,
     VacationRequestCancel,
     VacationRequestCreate,
     VacationRequestDecision,
     VacationRequestListResponse,
+    VacationRequestPeriodInput,
+    VacationRequestPeriodResponse,
     VacationRequestResponse,
+    VacationRequestSubmit,
     VacationRequestUpdate,
-    validate_period_bounds,
 )
-from src.schemas.vacations import VacationPeriodInput, VacationPeriodResult
+from src.schemas.vacations import VacationPeriodResult
 from src.services.collisions import (
     find_blocking_confirmed_collisions,
     get_active_control_group_ids_for_employee,
@@ -46,7 +49,20 @@ from src.services.vacation_balances import (
 )
 from src.services.vacations import calculate_vacations
 
-ACTIVE_REQUEST_STATUSES = (VacationRequestStatus.PENDING, VacationRequestStatus.APPROVED)
+ACTIVE_REQUEST_STATUSES = (
+    VacationRequestStatus.PENDING,
+    VacationRequestStatus.REVISION,
+    VacationRequestStatus.APPROVED,
+)
+EDITABLE_REQUEST_STATUSES = (
+    VacationRequestStatus.DRAFT,
+    VacationRequestStatus.REVISION,
+)
+AUTO_CANCEL_REQUEST_STATUSES = (
+    VacationRequestStatus.DRAFT,
+    VacationRequestStatus.PENDING,
+    VacationRequestStatus.REVISION,
+)
 ARCHIVE_AUTO_CANCEL_COMMENT = "Автоматически отменена при архивации сотрудника"
 _DECISION_ACTION_VERB: dict[VacationRequestStatus, str] = {
     VacationRequestStatus.APPROVED: "Утвердить",
@@ -63,24 +79,42 @@ async def _lock_active_employee_for_request(db: AsyncSession, employee_id: int) 
     )
 
 
+def _period_to_response(period: VacationRequestPeriod) -> VacationRequestPeriodResponse:
+    """Преобразует ORM-модель периода заявки в схему ответа API."""
+    return VacationRequestPeriodResponse(
+        id=period.id,
+        start_date=period.start_date,
+        end_date=period.end_date,
+        calendar_days=period.calendar_days,
+        vacation_days=period.vacation_days,
+        excluded_holidays=period.excluded_holidays,
+        unverified_years=list(period.unverified_years),
+        needs_revision=period.needs_revision,
+        revision_note=period.revision_note,
+        sort_order=period.sort_order,
+    )
+
+
 def build_vacation_request_response(
     request: VacationRequest,
     employee: Employee,
     reviewer: Employee | None,
 ) -> VacationRequestResponse:
-    """Собирает схему ответа карточки заявки на отпуск."""
+    """Собирает схему ответа карточки multi-period заявки на отпуск."""
+    ordered_periods = sorted(request.periods, key=lambda period: (period.start_date, period.id))
     return VacationRequestResponse(
         id=request.id,
         employee_id=request.employee_id,
         employee_full_name=employee.full_name,
-        start_date=request.start_date,
-        end_date=request.end_date,
+        planning_year=request.planning_year,
         status=request.status,
-        calendar_days=request.calendar_days,
-        vacation_days=request.vacation_days,
-        excluded_holidays=request.excluded_holidays,
+        periods=[_period_to_response(period) for period in ordered_periods],
+        total_calendar_days=request.total_calendar_days,
+        total_vacation_days=request.total_vacation_days,
+        total_excluded_holidays=request.total_excluded_holidays,
         unverified_years=list(request.unverified_years),
         comment=request.comment,
+        submitted_at=request.submitted_at,
         reviewer_id=request.reviewer_id,
         reviewer_full_name=reviewer.full_name if reviewer is not None else None,
         reviewed_at=request.reviewed_at,
@@ -90,55 +124,86 @@ def build_vacation_request_response(
     )
 
 
-async def _ensure_no_personal_overlap(
+async def _ensure_no_personal_overlaps(
     db: AsyncSession,
     *,
     employee_id: int,
-    start_date: date,
-    end_date: date,
+    periods: Sequence[tuple[date, date]],
     exclude_request_id: int | None = None,
 ) -> None:
-    """Проверяет отсутствие пересечений периода с активными (pending/approved) заявками сотрудника."""
-    overlap_stmt = select(VacationRequest.id).where(
-        VacationRequest.employee_id == employee_id,
-        VacationRequest.status.in_(ACTIVE_REQUEST_STATUSES),
-        VacationRequest.start_date <= end_date,
-        VacationRequest.end_date >= start_date,
-    )
-    if exclude_request_id is not None:
-        overlap_stmt = overlap_stmt.where(VacationRequest.id != exclude_request_id)
-    if (await db.execute(overlap_stmt.limit(1))).scalar_one_or_none() is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=(
-                f"Период {start_date.isoformat()}..{end_date.isoformat()} пересекается с существующей "
-                f"заявкой сотрудника id={employee_id}"
-            ),
+    """Проверяет отсутствие пересечений периодов с другими активными заявками (pending/revision/approved)."""
+    for start_date, end_date in periods:
+        overlap_stmt = (
+            select(VacationRequest.id)
+            .join(VacationRequestPeriod, VacationRequestPeriod.request_id == VacationRequest.id)
+            .where(
+                VacationRequest.employee_id == employee_id,
+                VacationRequest.status.in_(ACTIVE_REQUEST_STATUSES),
+                VacationRequestPeriod.start_date <= end_date,
+                VacationRequestPeriod.end_date >= start_date,
+            )
         )
+        if exclude_request_id is not None:
+            overlap_stmt = overlap_stmt.where(VacationRequest.id != exclude_request_id)
+        if (await db.execute(overlap_stmt.limit(1))).scalar_one_or_none() is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Период {start_date.isoformat()}..{end_date.isoformat()} пересекается с существующей "
+                    f"заявкой сотрудника id={employee_id}"
+                ),
+            )
 
 
-async def _calculate_period_snapshot(
+async def _calculate_periods_snapshot(
     db: AsyncSession,
-    start_date: date,
-    end_date: date,
-) -> tuple[VacationPeriodResult, list[int]]:
-    """Рассчитывает показатели периода и отклоняет с 422 период с нулём списываемых дней."""
-    calc = await calculate_vacations(
-        db,
-        (VacationPeriodInput(start_date=start_date, end_date=end_date),),
-    )
-    period_calc = calc.periods[0]
-    if period_calc.vacation_days <= 0:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=[
-                validation_error_item(
-                    ("body",),
-                    "Период отпуска не может состоять только из праздничных дней (vacation_days = 0)",
-                )
-            ],
+    periods: Sequence[VacationRequestPeriodInput],
+) -> tuple[list[tuple[VacationPeriodResult, list[int]]], list[int]]:
+    """Рассчитывает снэпшот для каждого периода и отклоняет с 422 любой период с vacation_days = 0."""
+    calc = await calculate_vacations(db, periods)
+    unverified_set = set(calc.unverified_years)
+    snapshots: list[tuple[VacationPeriodResult, list[int]]] = []
+    for idx, period_calc in enumerate(calc.periods):
+        if period_calc.vacation_days <= 0:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=[
+                    validation_error_item(
+                        ("body", "periods", idx),
+                        "Период отпуска не может состоять только из праздничных дней (vacation_days = 0)",
+                    )
+                ],
+            )
+        period_unverified = sorted(
+            year for year in range(period_calc.start_date.year, period_calc.end_date.year + 1) if year in unverified_set
         )
-    return period_calc, calc.unverified_years
+        snapshots.append((period_calc, period_unverified))
+    return snapshots, calc.unverified_years
+
+
+def _apply_request_totals(
+    request: VacationRequest,
+    *,
+    planning_year: int,
+    periods: Sequence[VacationRequestPeriod],
+) -> None:
+    """Пересчитывает агрегированные суммы и объединение неподтверждённых лет на шапке заявки."""
+    request.planning_year = planning_year
+    request.total_calendar_days = sum(period.calendar_days for period in periods)
+    request.total_vacation_days = sum(period.vacation_days for period in periods)
+    request.total_excluded_holidays = sum(period.excluded_holidays for period in periods)
+    request.unverified_years = sorted({year for period in periods for year in period.unverified_years})
+
+
+async def _get_available_balance(
+    db: AsyncSession,
+    *,
+    employee_id: int,
+    exclude_request_id: int | None = None,
+) -> int:
+    """Возвращает доступный баланс сотрудника (опционально без собственного резерва заявки)."""
+    aggregate = (await get_balance_aggregates(db, (employee_id,), exclude_request_id=exclude_request_id)).get(employee_id)
+    return compute_available_balance(aggregate)
 
 
 async def _ensure_sufficient_available_balance(
@@ -146,62 +211,85 @@ async def _ensure_sufficient_available_balance(
     *,
     employee_id: int,
     required_days: int,
-    released_reserved_days: int = 0,
-) -> None:
-    """Проверяет достаточность доступного баланса с учётом освобождения прежнего резерва (409)."""
-    aggregate = (await get_balance_aggregates(db, (employee_id,))).get(employee_id)
-    available_balance = compute_available_balance(aggregate) + released_reserved_days
-    if available_balance < required_days:
+    exclude_request_id: int | None = None,
+) -> int:
+    """Проверяет available_balance_after >= 0 (без задвоения себя) и возвращает остаток после заявки."""
+    available_before = await _get_available_balance(
+        db,
+        employee_id=employee_id,
+        exclude_request_id=exclude_request_id,
+    )
+    available_after = available_before - required_days
+    if available_after < 0:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Недостаточно доступных дней отпуска (доступно {available_balance}, требуется {required_days})",
+            detail=f"Недостаточно доступных дней отпуска (доступно {available_before}, требуется {required_days})",
         )
+    return available_after
+
+
+async def _reload_request_with_periods(db: AsyncSession, request_id: int) -> VacationRequest:
+    """Перечитывает заявку вместе со списком её периодов из БД."""
+    stmt = (
+        select(VacationRequest)
+        .options(selectinload(VacationRequest.periods))
+        .where(VacationRequest.id == request_id)
+        .execution_options(populate_existing=True)
+    )
+    return (await db.execute(stmt)).scalar_one()
 
 
 async def create_vacation_request(
     db: AsyncSession,
     payload: VacationRequestCreate,
 ) -> VacationRequestResponse:
-    """Создаёт заявку на отпуск в статусе pending под блокировкой строки сотрудника."""
+    """Создаёт multi-period заявку на отпуск в статусе draft без резервирования баланса."""
     employee = await _lock_active_employee_for_request(db, payload.employee_id)
-    await _ensure_no_personal_overlap(
-        db,
-        employee_id=employee.id,
-        start_date=payload.start_date,
-        end_date=payload.end_date,
-    )
+    snapshots, _ = await _calculate_periods_snapshot(db, payload.periods)
+    ordered_snapshots = sorted(snapshots, key=lambda item: (item[0].start_date, item[0].end_date))
+    planning_year = ordered_snapshots[0][0].start_date.year
 
-    period_calc, unverified_years = await _calculate_period_snapshot(db, payload.start_date, payload.end_date)
-    await _ensure_sufficient_available_balance(
-        db,
-        employee_id=employee.id,
-        required_days=period_calc.vacation_days,
-    )
+    period_models = [
+        VacationRequestPeriod(
+            start_date=period_calc.start_date,
+            end_date=period_calc.end_date,
+            calendar_days=period_calc.calendar_days,
+            vacation_days=period_calc.vacation_days,
+            excluded_holidays=period_calc.excluded_holidays,
+            unverified_years=period_unverified,
+            needs_revision=False,
+            revision_note=None,
+            sort_order=idx,
+        )
+        for idx, (period_calc, period_unverified) in enumerate(ordered_snapshots)
+    ]
 
     request = VacationRequest(
         employee_id=employee.id,
-        start_date=payload.start_date,
-        end_date=payload.end_date,
-        status=VacationRequestStatus.PENDING,
-        calendar_days=period_calc.calendar_days,
-        vacation_days=period_calc.vacation_days,
-        excluded_holidays=period_calc.excluded_holidays,
-        unverified_years=unverified_years,
+        planning_year=planning_year,
+        status=VacationRequestStatus.DRAFT,
+        total_calendar_days=0,
+        total_vacation_days=0,
+        total_excluded_holidays=0,
+        unverified_years=[],
         comment=payload.comment,
+        submitted_at=None,
+        periods=period_models,
     )
+    _apply_request_totals(request, planning_year=planning_year, periods=period_models)
     db.add(request)
-    await reconcile_collision_notifications(db, employee_id=employee.id)
     await db.commit()
-    await db.refresh(request)
-    return build_vacation_request_response(request, employee, None)
+    reloaded = await _reload_request_with_periods(db, request.id)
+    return build_vacation_request_response(reloaded, employee, None)
 
 
 def _vacation_request_with_employees_select() -> Select[VacationRequest, Employee, Employee]:
-    """Возвращает базовый запрос выборки заявок с автором и ревьюером без N+1."""
+    """Возвращает базовый запрос выборки заявок с автором, ревьюером и периодами без N+1."""
     employee_alias = aliased(Employee)
     reviewer_alias = aliased(Employee)
     return (
         select(VacationRequest, employee_alias, reviewer_alias)
+        .options(selectinload(VacationRequest.periods))
         .join(employee_alias, employee_alias.id == VacationRequest.employee_id)
         .outerjoin(reviewer_alias, reviewer_alias.id == VacationRequest.reviewer_id)
     )
@@ -229,13 +317,14 @@ async def list_vacation_requests(
     employee_id: int | None,
     allowed_employee_ids: frozenset[int] | None = None,
     exclude_drafts: bool = False,
+    planning_year: int | None = None,
     status_filter: VacationRequestStatus | None,
     date_from: date | None,
     date_to: date | None,
     limit: int,
     offset: int,
 ) -> VacationRequestListResponse:
-    """Возвращает пагинированный список заявок с фильтрами по сотруднику, статусу, пересечению дат и scope."""
+    """Возвращает пагинированный список заявок с фильтрами по сотруднику, году, статусу, периоду и scope."""
     if date_from is not None and date_to is not None and date_from > date_to:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -250,20 +339,31 @@ async def list_vacation_requests(
         conditions.append(cast(VacationRequest.status, String) != "draft")
     if employee_id is not None:
         conditions.append(VacationRequest.employee_id == employee_id)
+    if planning_year is not None:
+        conditions.append(VacationRequest.planning_year == planning_year)
     if status_filter is not None:
         conditions.append(VacationRequest.status == status_filter)
-    if date_from is not None:
-        conditions.append(VacationRequest.end_date >= date_from)
-    if date_to is not None:
-        conditions.append(VacationRequest.start_date <= date_to)
+    if date_from is not None or date_to is not None:
+        period_conds: list[ColumnElement[bool]] = [VacationRequestPeriod.request_id == VacationRequest.id]
+        if date_from is not None:
+            period_conds.append(VacationRequestPeriod.end_date >= date_from)
+        if date_to is not None:
+            period_conds.append(VacationRequestPeriod.start_date <= date_to)
+        conditions.append(exists(select(1).where(*period_conds)))
 
     total_stmt = select(func.count(VacationRequest.id)).where(*conditions)
     total = int((await db.execute(total_stmt)).scalar_one())
 
+    min_start_sq = (
+        select(func.min(VacationRequestPeriod.start_date))
+        .where(VacationRequestPeriod.request_id == VacationRequest.id)
+        .correlate(VacationRequest)
+        .scalar_subquery()
+    )
     items_stmt = (
         _vacation_request_with_employees_select()
         .where(*conditions)
-        .order_by(VacationRequest.start_date.desc(), VacationRequest.id.desc())
+        .order_by(min_start_sq.desc().nulls_last(), VacationRequest.id.desc())
         .limit(limit)
         .offset(offset)
     )
@@ -284,33 +384,14 @@ async def _get_request_meta_or_404(db: AsyncSession, request_id: int) -> tuple[i
     return int(row[0]), row[1]
 
 
-def _validate_resolved_period(
-    start_date: date,
-    end_date: date,
-    fields: set[str],
-) -> None:
-    """Проверяет порядок дат и допустимую календарную длительность объединённого периода (422)."""
-    try:
-        validate_period_bounds(start_date, end_date)
-    except PeriodBoundsError as exc:
-        loc: tuple[str, ...] = ("body",)
-        if exc.is_date_order:
-            field_name = "start_date" if "start_date" in fields else "end_date"
-            loc = ("body", field_name)
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail=[validation_error_item(loc, str(exc))],
-        ) from exc
-
-
 async def _get_scoped_request_employee_id_or_404(
     db: AsyncSession,
     request_id: int,
     *,
     scope: AccessScope | None = None,
     owner_employee_id: int | None = None,
-) -> int:
-    """Возвращает автора заявки (404 при отсутствии) и проверяет ownership/scope (403)."""
+) -> tuple[int, VacationRequestStatus]:
+    """Возвращает (employee_id, status) заявки (404 при отсутствии) и проверяет ownership/scope (403)."""
     employee_id, req_status = await _get_request_meta_or_404(db, request_id)
     if scope is not None:
         ensure_request_visible_to_viewer(scope, employee_id, req_status)
@@ -319,7 +400,7 @@ async def _get_scoped_request_employee_id_or_404(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Недостаточно прав для доступа к заявке другого сотрудника",
         )
-    return employee_id
+    return employee_id, req_status
 
 
 async def update_vacation_request(
@@ -330,57 +411,278 @@ async def update_vacation_request(
     scope: AccessScope | None = None,
     owner_employee_id: int | None = None,
 ) -> VacationRequestResponse:
-    """Частично обновляет pending-заявку; при передаче дат пересчитывает снэпшот и резерв."""
-    employee_id = await _get_scoped_request_employee_id_or_404(
+    """Обновляет заявку в статусе draft или revision с upsert/diff периодов по опциональному id."""
+    employee_id, _ = await _get_scoped_request_employee_id_or_404(
         db,
         request_id,
         scope=scope,
         owner_employee_id=owner_employee_id,
     )
-    ensure_patch_fields_not_null(payload, ("start_date", "end_date"))
+    ensure_patch_fields_not_null(payload, ("periods",))
     employee, request = await _lock_employee_and_load_request(db, request_id=request_id, employee_id=employee_id)
 
-    if request.status != VacationRequestStatus.PENDING:
+    if request.status not in EDITABLE_REQUEST_STATUSES:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Редактировать можно только заявку в статусе 'pending' (текущий статус: '{request.status.value}')",
+            detail=(
+                f"Редактировать можно только заявку в статусе 'draft' или 'revision' (текущий статус: '{request.status.value}')"
+            ),
         )
 
     fields = payload.model_fields_set
-    if "start_date" in fields or "end_date" in fields:
-        new_start_date = payload.start_date if payload.start_date is not None else request.start_date
-        new_end_date = payload.end_date if payload.end_date is not None else request.end_date
-        _validate_resolved_period(new_start_date, new_end_date, fields)
-        await _ensure_no_personal_overlap(
-            db,
-            employee_id=employee.id,
-            start_date=new_start_date,
-            end_date=new_end_date,
-            exclude_request_id=request.id,
+    periods_changed = "periods" in fields and payload.periods is not None
+    if periods_changed and payload.periods is not None:
+        existing_by_id = {period.id: period for period in request.periods}
+        for idx, item in enumerate(payload.periods):
+            if item.id is not None and item.id not in existing_by_id:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    detail=[
+                        validation_error_item(
+                            ("body", "periods", idx, "id"),
+                            f"Период с id={item.id} не принадлежит заявке id={request.id}",
+                        )
+                    ],
+                )
+
+        snapshots, _ = await _calculate_periods_snapshot(db, payload.periods)
+        new_total_vacation_days = sum(period_calc.vacation_days for period_calc, _ in snapshots)
+        new_planning_year = payload.periods[0].start_date.year
+
+        if request.status == VacationRequestStatus.REVISION:
+            await _ensure_no_personal_overlaps(
+                db,
+                employee_id=employee.id,
+                periods=[(period_calc.start_date, period_calc.end_date) for period_calc, _ in snapshots],
+                exclude_request_id=request.id,
+            )
+            await _ensure_sufficient_available_balance(
+                db,
+                employee_id=employee.id,
+                required_days=new_total_vacation_days,
+                exclude_request_id=request.id,
+            )
+
+        paired_items = sorted(
+            zip(payload.periods, snapshots, strict=True),
+            key=lambda pair: (pair[1][0].start_date, pair[1][0].end_date),
         )
-        period_calc, unverified_years = await _calculate_period_snapshot(db, new_start_date, new_end_date)
-        await _ensure_sufficient_available_balance(
-            db,
-            employee_id=employee.id,
-            required_days=period_calc.vacation_days,
-            released_reserved_days=request.vacation_days,
-        )
-        request.start_date = new_start_date
-        request.end_date = new_end_date
-        request.calendar_days = period_calc.calendar_days
-        request.vacation_days = period_calc.vacation_days
-        request.excluded_holidays = period_calc.excluded_holidays
-        request.unverified_years = unverified_years
+        updated_periods: list[VacationRequestPeriod] = []
+        for sort_order, (item, (period_calc, period_unverified)) in enumerate(paired_items):
+            if item.id is not None:
+                existing_period = existing_by_id[item.id]
+                existing_period.start_date = period_calc.start_date
+                existing_period.end_date = period_calc.end_date
+                existing_period.calendar_days = period_calc.calendar_days
+                existing_period.vacation_days = period_calc.vacation_days
+                existing_period.excluded_holidays = period_calc.excluded_holidays
+                existing_period.unverified_years = period_unverified
+                existing_period.sort_order = sort_order
+                updated_periods.append(existing_period)
+            else:
+                updated_periods.append(
+                    VacationRequestPeriod(
+                        request_id=request.id,
+                        start_date=period_calc.start_date,
+                        end_date=period_calc.end_date,
+                        calendar_days=period_calc.calendar_days,
+                        vacation_days=period_calc.vacation_days,
+                        excluded_holidays=period_calc.excluded_holidays,
+                        unverified_years=period_unverified,
+                        needs_revision=False,
+                        revision_note=None,
+                        sort_order=sort_order,
+                    )
+                )
+
+        # Замена коллекции с cascade='all, delete-orphan' удаляет отсутствующие периоды и сохраняет id обновлённых.
+        request.periods = updated_periods
+        _apply_request_totals(request, planning_year=new_planning_year, periods=updated_periods)
 
     if "comment" in fields:
         request.comment = payload.comment
 
-    if "start_date" in fields or "end_date" in fields:
+    if periods_changed and request.status == VacationRequestStatus.REVISION:
+        await db.flush()
         await reconcile_collision_notifications(db, employee_id=employee.id)
 
+    reviewer = await db.get(Employee, request.reviewer_id) if request.reviewer_id is not None else None
     await db.commit()
-    await db.refresh(request)
-    return build_vacation_request_response(request, employee, None)
+    reloaded = await _reload_request_with_periods(db, request.id)
+    return build_vacation_request_response(reloaded, employee, reviewer)
+
+
+async def delete_vacation_request(
+    db: AsyncSession,
+    request_id: int,
+    *,
+    scope: AccessScope,
+) -> None:
+    """Физически удаляет черновик заявки (доступно только владельцу и admin)."""
+    employee_id, _ = await _get_request_meta_or_404(db, request_id)
+    is_owner = scope.is_employee and scope.own_employee_id == employee_id
+    if not (is_owner or scope.role.value == "admin"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Удалять черновик заявки может только её владелец или администратор",
+        )
+
+    _, request = await _lock_employee_and_load_request(db, request_id=request_id, employee_id=employee_id)
+    if request.status != VacationRequestStatus.DRAFT:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Удалить можно только заявку в статусе 'draft' (текущий статус: '{request.status.value}')",
+        )
+    await db.delete(request)
+    await db.commit()
+
+
+async def _enforce_campaign_rules_on_submit(
+    db: AsyncSession,
+    *,
+    employee: Employee,
+    request: VacationRequest,
+    available_balance_after: int,
+    today: date | None = None,
+) -> None:
+    """Проверяет блокирующие правила активной кампании планирования при отправке заявки сотрудником."""
+    campaign = (
+        await db.execute(select(PlanningCampaign).where(PlanningCampaign.year == request.planning_year))
+    ).scalar_one_or_none()
+    if campaign is None:
+        return
+
+    if campaign.status != CampaignStatus.ACTIVE:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Отправка заявки невозможна: кампания планирования за {request.planning_year} год "
+                f"не активна (статус: '{campaign.status.value}')"
+            ),
+        )
+
+    check_today = today or date.today()
+    if request.status == VacationRequestStatus.DRAFT:
+        if not (campaign.intake_start_date <= check_today <= campaign.intake_end_date):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Отправка заявки возможна только в окно приёма кампании "
+                    f"{campaign.intake_start_date.isoformat()}..{campaign.intake_end_date.isoformat()}"
+                ),
+            )
+    elif check_today > campaign.approval_end_date:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Повторная отправка доработанной заявки невозможна: окно согласования кампании "
+                f"завершилось {campaign.approval_end_date.isoformat()}"
+            ),
+        )
+
+    other_period_days = (
+        (
+            await db.execute(
+                select(VacationRequestPeriod.vacation_days)
+                .join(VacationRequest, VacationRequest.id == VacationRequestPeriod.request_id)
+                .where(
+                    VacationRequest.employee_id == employee.id,
+                    VacationRequest.planning_year == request.planning_year,
+                    VacationRequest.status.in_(ACTIVE_REQUEST_STATUSES),
+                    VacationRequest.id != request.id,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    new_total_periods_count = len(other_period_days) + len(request.periods)
+
+    if campaign.max_periods is not None and new_total_periods_count > campaign.max_periods:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Превышен лимит периодов кампании за {request.planning_year} год: "
+                f"{new_total_periods_count} из {campaign.max_periods}"
+            ),
+        )
+
+    min_days = campaign.min_continuous_days
+    has_long_period = any(days >= min_days for days in other_period_days) or any(
+        period.vacation_days >= min_days for period in request.periods
+    )
+    has_remaining_slot = campaign.max_periods is None or new_total_periods_count < campaign.max_periods
+    can_complete_later = has_remaining_slot and available_balance_after >= min_days
+    if employee.annual_vacation_days >= min_days and not (has_long_period or can_complete_later):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Невозможно выполнить правило кампании о минимальной непрерывной части отпуска "
+                f"({min_days} списываемых дн.): оставшихся слотов или баланса ({available_balance_after} дн.) недостаточно"
+            ),
+        )
+
+
+async def submit_vacation_request(
+    db: AsyncSession,
+    request_id: int,
+    payload: VacationRequestSubmit | None = None,
+    *,
+    scope: AccessScope,
+    today: date | None = None,
+) -> VacationRequestResponse:
+    """Переводит заявку из draft или revision в pending с проверками баланса, пересечений и правил кампании."""
+    employee_id, _ = await _get_scoped_request_employee_id_or_404(db, request_id, scope=scope)
+    employee, request = await _lock_employee_and_load_request(db, request_id=request_id, employee_id=employee_id)
+
+    if request.status not in EDITABLE_REQUEST_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Отправить на согласование можно только заявку в статусе 'draft' или 'revision' "
+                f"(текущий статус: '{request.status.value}')"
+            ),
+        )
+
+    if payload is not None and "comment" in payload.model_fields_set:
+        request.comment = payload.comment
+
+    await _ensure_no_personal_overlaps(
+        db,
+        employee_id=employee.id,
+        periods=[(period.start_date, period.end_date) for period in request.periods],
+        exclude_request_id=request.id,
+    )
+    available_balance_after = await _ensure_sufficient_available_balance(
+        db,
+        employee_id=employee.id,
+        required_days=request.total_vacation_days,
+        exclude_request_id=request.id,
+    )
+
+    if scope.is_employee:
+        await _enforce_campaign_rules_on_submit(
+            db,
+            employee=employee,
+            request=request,
+            available_balance_after=available_balance_after,
+            today=today,
+        )
+
+    if request.status == VacationRequestStatus.REVISION:
+        for period in request.periods:
+            period.needs_revision = False
+            period.revision_note = None
+
+    request.status = VacationRequestStatus.PENDING
+    request.submitted_at = datetime.now(UTC)
+
+    reviewer = await db.get(Employee, request.reviewer_id) if request.reviewer_id is not None else None
+    await db.flush()
+    await reconcile_collision_notifications(db, employee_id=employee.id)
+    await db.commit()
+    reloaded = await _reload_request_with_periods(db, request.id)
+    return build_vacation_request_response(reloaded, employee, reviewer)
 
 
 async def _validate_reviewer(
@@ -416,10 +718,9 @@ async def _lock_employee_and_load_request(
     request_id: int,
     employee_id: int,
 ) -> tuple[Employee, VacationRequest]:
-    """Блокирует строку автора заявки (FOR UPDATE) и перечитывает актуальное состояние заявки."""
+    """Блокирует строку автора заявки (FOR UPDATE) и перечитывает заявку с периодами."""
     employee = await _lock_active_employee_for_request(db, employee_id)
-    stmt = select(VacationRequest).where(VacationRequest.id == request_id).execution_options(populate_existing=True)
-    request = (await db.execute(stmt)).scalar_one()
+    request = await _reload_request_with_periods(db, request_id)
     return employee, request
 
 
@@ -432,7 +733,7 @@ async def _prepare_pending_decision(
     scope: AccessScope | None = None,
 ) -> tuple[Employee, VacationRequest, Employee | None]:
     """Валидирует область ответственности, ревьюера, блокирует сотрудника, перечитывает заявку и проверяет статус pending."""
-    employee_id = await _get_scoped_request_employee_id_or_404(db, request_id, scope=scope)
+    employee_id, _ = await _get_scoped_request_employee_id_or_404(db, request_id, scope=scope)
     reviewer = await _validate_reviewer(db, reviewer_id=payload.reviewer_id, employee_id=employee_id)
     employee, request = await _lock_employee_and_load_request(db, request_id=request_id, employee_id=employee_id)
 
@@ -462,8 +763,8 @@ async def _apply_decision(
 
     await reconcile_collision_notifications(db, employee_id=employee.id)
     await db.commit()
-    await db.refresh(request)
-    return build_vacation_request_response(request, employee, reviewer)
+    reloaded = await _reload_request_with_periods(db, request.id)
+    return build_vacation_request_response(reloaded, employee, reviewer)
 
 
 async def _lock_active_control_groups_for_employee(
@@ -495,7 +796,7 @@ async def _lock_group_members_and_load_request(
     employee_id: int,
     member_ids_to_lock: set[int],
 ) -> tuple[Employee, VacationRequest]:
-    """Блокирует строки сотрудников в детерминированном порядке (id ASC) и перечитывает заявку."""
+    """Блокирует строки сотрудников в детерминированном порядке (id ASC) и перечитывает заявку с периодами."""
     lock_ids = sorted(member_ids_to_lock | {employee_id})
     locked_stmt = select(Employee).where(Employee.id.in_(lock_ids)).order_by(Employee.id.asc()).with_for_update()
     locked_employees = (await db.execute(locked_stmt)).scalars().all()
@@ -511,8 +812,7 @@ async def _lock_group_members_and_load_request(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Операции с заявками на отпуск запрещены для архивного сотрудника id={employee_id}",
         )
-    request_stmt = select(VacationRequest).where(VacationRequest.id == request_id).execution_options(populate_existing=True)
-    request = (await db.execute(request_stmt)).scalar_one()
+    request = await _reload_request_with_periods(db, request_id)
     return employee, request
 
 
@@ -523,8 +823,8 @@ async def approve_vacation_request(
     *,
     scope: AccessScope | None = None,
 ) -> VacationRequestResponse:
-    """Утверждает pending-заявку на отпуск с контролем confirmed-коллизий и списанием в журнал баланса."""
-    employee_id = await _get_scoped_request_employee_id_or_404(db, request_id, scope=scope)
+    """Утверждает pending-заявку на отпуск с контролем confirmed-коллизий по всем периодам и списанием дней."""
+    employee_id, _ = await _get_scoped_request_employee_id_or_404(db, request_id, scope=scope)
     reviewer = await _validate_reviewer(db, reviewer_id=payload.reviewer_id, employee_id=employee_id)
 
     active_group_ids = await _lock_active_control_groups_for_employee(db, employee_id)
@@ -549,7 +849,7 @@ async def approve_vacation_request(
             status_code=status.HTTP_409_CONFLICT,
             detail=(
                 f"Недостаточно доступных дней отпуска для утверждения заявки "
-                f"(доступно {available_balance}, требуется {request.vacation_days})"
+                f"(доступно {available_balance}, требуется {request.total_vacation_days})"
             ),
         )
 
@@ -558,8 +858,7 @@ async def approve_vacation_request(
             db,
             request_id=request.id,
             employee_id=employee.id,
-            start_date=request.start_date,
-            end_date=request.end_date,
+            periods=[(period.start_date, period.end_date, period.id) for period in request.periods],
             control_group_ids=active_group_ids,
         )
         if blocking_collisions:
@@ -579,7 +878,7 @@ async def approve_vacation_request(
         employee_id=employee.id,
         vacation_request_id=request.id,
         entry_type=BalanceEntryType.VACATION_DEDUCTION,
-        vacation_days=request.vacation_days,
+        vacation_days=request.total_vacation_days,
         comment=payload.comment,
         created_by_employee_id=payload.reviewer_id,
     )
@@ -626,8 +925,8 @@ async def cancel_vacation_request(
     scope: AccessScope | None = None,
     owner_employee_id: int | None = None,
 ) -> VacationRequestResponse:
-    """Отменяет pending- или approved-заявку; для approved создаёт запись возврата vacation_refund."""
-    employee_id = await _get_scoped_request_employee_id_or_404(
+    """Отменяет pending-, revision- или approved-заявку; для approved создаёт запись возврата vacation_refund."""
+    employee_id, _ = await _get_scoped_request_employee_id_or_404(
         db,
         request_id,
         scope=scope,
@@ -645,7 +944,10 @@ async def cancel_vacation_request(
     if request.status not in ACTIVE_REQUEST_STATUSES:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Отменить можно только заявку в статусе 'pending' или 'approved' (текущий статус: '{request.status.value}')",
+            detail=(
+                "Отменить можно только заявку в статусе 'pending', 'revision' или 'approved' "
+                f"(текущий статус: '{request.status.value}')"
+            ),
         )
 
     was_approved = request.status == VacationRequestStatus.APPROVED
@@ -659,7 +961,7 @@ async def cancel_vacation_request(
             employee_id=employee.id,
             vacation_request_id=request.id,
             entry_type=BalanceEntryType.VACATION_REFUND,
-            vacation_days=request.vacation_days,
+            vacation_days=request.total_vacation_days,
             comment=payload.comment,
             created_by_employee_id=payload.actor_employee_id,
         )
@@ -667,17 +969,17 @@ async def cancel_vacation_request(
     reviewer = await db.get(Employee, request.reviewer_id) if request.reviewer_id is not None else None
     await reconcile_collision_notifications(db, employee_id=employee.id)
     await db.commit()
-    await db.refresh(request)
-    return build_vacation_request_response(request, employee, reviewer)
+    reloaded = await _reload_request_with_periods(db, request.id)
+    return build_vacation_request_response(reloaded, employee, reviewer)
 
 
 async def cancel_pending_requests_for_employee(db: AsyncSession, employee_id: int) -> int:
-    """Автоматически отменяет все pending-заявки сотрудника при его архивации и возвращает число отменённых."""
+    """Автоматически отменяет все draft-, pending- и revision-заявки сотрудника при его архивации."""
     stmt = (
         update(VacationRequest)
         .where(
             VacationRequest.employee_id == employee_id,
-            VacationRequest.status == VacationRequestStatus.PENDING,
+            VacationRequest.status.in_(AUTO_CANCEL_REQUEST_STATUSES),
         )
         .values(
             status=VacationRequestStatus.CANCELLED,
@@ -697,7 +999,7 @@ async def preview_vacation_request_collisions(
     db: AsyncSession,
     payload: CollisionPreviewRequest,
 ) -> CollisionPreviewResponse:
-    """Выполняет dry-run предпросмотр коллизий, риска блокировки approve и правил ТК РФ / ЛНД без записи в БД."""
+    """Выполняет dry-run предпросмотр коллизий, риска блокировки approve и правил ТК РФ / ЛНД для пакета периодов."""
     employee = await get_employee_or_404(db, payload.employee_id)
     if not employee.is_active:
         raise HTTPException(
@@ -726,25 +1028,27 @@ async def preview_vacation_request_collisions(
         exclude_ids = (payload.exclude_request_id,)
 
     target_status = VacationRequestStatus(payload.target_status)
+    period_bounds = [(period.start_date, period.end_date) for period in payload.periods]
     collisions, would_block_approve = await preview_collisions_for_request(
         db,
         employee_id=employee.id,
-        start_date=payload.start_date,
-        end_date=payload.end_date,
+        periods=period_bounds,
         target_status=target_status,
         exclude_request_id=payload.exclude_request_id,
     )
+    touched_years = sorted({year for start, end in period_bounds for year in range(start.year, end.year + 1)})
     compliance_by_year = await evaluate_employee_compliance(
         db,
         employee,
-        years=range(payload.start_date.year, payload.end_date.year + 1),
+        years=touched_years,
         exclude_request_ids=exclude_ids,
-        virtual_requests=(
+        virtual_requests=tuple(
             VirtualVacationRequest(
-                start_date=payload.start_date,
-                end_date=payload.end_date,
+                start_date=start,
+                end_date=end,
                 status=target_status,
-            ),
+            )
+            for start, end in period_bounds
         ),
     )
     return CollisionPreviewResponse(

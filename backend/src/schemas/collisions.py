@@ -8,6 +8,7 @@ from src.models.vacation_request import VacationRequestStatus
 CollisionKind = Literal["collision", "no_backup"]
 CollisionSeverity = Literal["potential", "confirmed", "warning"]
 ActiveVacationStatus = Literal["pending", "approved"]
+QueryActiveVacationStatus = Literal["pending", "revision", "approved"]
 
 
 class CollisionParticipantResponse(BaseModel):
@@ -16,6 +17,7 @@ class CollisionParticipantResponse(BaseModel):
     employee_id: int
     full_name: str
     request_id: int
+    period_id: int | None = None
     request_status: VacationRequestStatus
 
 

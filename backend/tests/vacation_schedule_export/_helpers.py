@@ -115,18 +115,22 @@ async def create_vacation_request(
     end_date: str,
     *,
     comment: str | None = None,
+    submit: bool = True,
 ) -> dict[str, Any]:
-    """Создаёт заявку на отпуск через HTTP API."""
+    """Создаёт заявку на отпуск и при submit=True отправляет её в статус pending через HTTP API."""
     payload: dict[str, object] = {
         "employee_id": employee_id,
-        "start_date": start_date,
-        "end_date": end_date,
+        "periods": [{"start_date": start_date, "end_date": end_date}],
     }
     if comment is not None:
         payload["comment"] = comment
     response = await client.post("/api/v1/vacation-requests", json=payload)
     assert response.status_code == 201, response.text
     result: dict[str, Any] = response.json()
+    if submit:
+        submit_response = await client.post(f"/api/v1/vacation-requests/{result['id']}/submit")
+        assert submit_response.status_code == 200, submit_response.text
+        result = submit_response.json()
     return result
 
 
@@ -150,7 +154,7 @@ async def reject_vacation_request(client: AsyncClient, request_id: object) -> di
     """Отклоняет заявку на отпуск через HTTP API."""
     response = await client.post(
         f"/api/v1/vacation-requests/{request_id}/reject",
-        json={"decision_comment": "Не согласовано"},
+        json={"comment": "Не согласовано"},
     )
     assert response.status_code == 200, response.text
     result: dict[str, Any] = response.json()

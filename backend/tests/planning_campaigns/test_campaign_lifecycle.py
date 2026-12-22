@@ -12,7 +12,7 @@ from src.models.employee import Employee
 from src.models.group_role_assignment import GroupRoleAssignment
 from src.models.planning_campaign import CampaignStatus, PlanningCampaign
 from src.models.role import Role
-from src.models.vacation_request import VacationRequest, VacationRequestStatus
+from src.models.vacation_request import VacationRequest, VacationRequestPeriod, VacationRequestStatus
 from tests.conftest import AuthClientFactory
 
 
@@ -88,21 +88,37 @@ async def test_public_current_and_current_campaigns(
             [
                 VacationRequest(
                     employee_id=e1.id,
-                    start_date=date(2027, 7, 1),
-                    end_date=date(2027, 7, 14),
+                    planning_year=2027,
                     status=VacationRequestStatus.PENDING,
-                    calendar_days=14,
-                    vacation_days=14,
-                    excluded_holidays=0,
+                    total_calendar_days=14,
+                    total_vacation_days=14,
+                    total_excluded_holidays=0,
+                    periods=[
+                        VacationRequestPeriod(
+                            start_date=date(2027, 7, 1),
+                            end_date=date(2027, 7, 14),
+                            calendar_days=14,
+                            vacation_days=14,
+                            excluded_holidays=0,
+                        )
+                    ],
                 ),
                 VacationRequest(
                     employee_id=e_arch.id,
-                    start_date=date(2027, 8, 1),
-                    end_date=date(2027, 8, 14),
+                    planning_year=2027,
                     status=VacationRequestStatus.APPROVED,
-                    calendar_days=14,
-                    vacation_days=14,
-                    excluded_holidays=0,
+                    total_calendar_days=14,
+                    total_vacation_days=14,
+                    total_excluded_holidays=0,
+                    periods=[
+                        VacationRequestPeriod(
+                            start_date=date(2027, 8, 1),
+                            end_date=date(2027, 8, 14),
+                            calendar_days=14,
+                            vacation_days=14,
+                            excluded_holidays=0,
+                        )
+                    ],
                 ),
             ]
         )
