@@ -386,6 +386,7 @@ export function ApprovalsPage() {
             canCancelApproved={canCancelApproved}
             onApprove={() => setConfirmIds([activeItem.request.id])}
             onOpenGantt={() => navigate("/admin/graphics")}
+            onOpenHistory={() => navigate(`/admin/history?request_id=${activeItem.request.id}`)}
             onReturnForRevision={() => openReturnForRevision(activeItem)}
             onCancelApproval={() => openCancelApproval(activeItem)}
           />

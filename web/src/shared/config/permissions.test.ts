@@ -42,6 +42,7 @@ describe("RBAC permissions & navigation matrix", () => {
       "/admin/groups",
       "/admin/calendar",
       "/admin/reports",
+      "/admin/history",
     ]);
 
     const adminPaths = adminNavigation
@@ -57,6 +58,7 @@ describe("RBAC permissions & navigation matrix", () => {
       "/admin/groups",
       "/admin/calendar",
       "/admin/reports",
+      "/admin/history",
       "/admin/access",
     ]);
   });

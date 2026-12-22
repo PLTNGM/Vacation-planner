@@ -88,6 +88,10 @@ describe("AdminSidebar", () => {
     expect(screen.getByRole("link", { name: "Производственный календарь" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Справочники" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Отчёты" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "История и аудит" })).toHaveAttribute(
+      "href",
+      "/admin/history",
+    );
     expect(screen.getByRole("link", { name: "Пользователи и доступы" })).toBeInTheDocument();
     expect(screen.getByText(/Текущая кампания/i)).toBeInTheDocument();
 
@@ -122,6 +126,10 @@ describe("AdminSidebar", () => {
     expect(screen.getByRole("link", { name: "Производственный календарь" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Справочники" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Отчёты" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "История и аудит" })).toHaveAttribute(
+      "href",
+      "/admin/history",
+    );
 
     expect(screen.queryByRole("link", { name: "Кампании" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Пользователи и доступы" })).not.toBeInTheDocument();
@@ -140,6 +148,7 @@ describe("AdminSidebar", () => {
     expect(screen.queryByRole("link", { name: "Сотрудники" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Справочники" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Отчёты" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "История и аудит" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Пользователи и доступы" })).not.toBeInTheDocument();
   });
 

@@ -6,6 +6,7 @@ import {
   ChartColumn,
   ChartGantt,
   ClipboardCheck,
+  History,
   LayoutDashboard,
   Layers,
   Megaphone,
@@ -42,5 +43,6 @@ export const adminNavigation: NavItem[] = [
   { to: "/admin/groups", label: "Контрольные группы", icon: Layers, role: "employee" },
   { to: "/admin/calendar", label: "Производственный календарь", icon: Calendar, role: "employee" },
   { to: "/admin/reports", label: "Отчёты", icon: ChartColumn, role: "manager" },
+  { to: "/admin/history", label: "История и аудит", icon: History, role: "manager" },
   { to: "/admin/access", label: "Пользователи и доступы", icon: ShieldCheck, role: "admin" },
 ];

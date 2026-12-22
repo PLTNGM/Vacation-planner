@@ -15,6 +15,7 @@ import { ForbiddenPage } from "@/pages/forbidden/ForbiddenPage";
 import { GroupPage } from "@/pages/groups/GroupPage";
 import { GroupsPage } from "@/pages/groups/GroupsPage";
 import { VacationGraphicsPage } from "@/pages/graphics";
+import { HistoryPage } from "@/pages/history";
 import { LoginPage } from "@/pages/login/LoginPage";
 import { NotFoundPage } from "@/pages/not-found/NotFoundPage";
 import { RegisterPage } from "@/pages/register/RegisterPage";
@@ -166,6 +167,14 @@ export const routes: RouteObject[] = [
         element: (
           <RequireRole role="manager">
             <ExportPreviewPage />
+          </RequireRole>
+        ),
+      },
+      {
+        path: "history",
+        element: (
+          <RequireRole role="manager">
+            <HistoryPage />
           </RequireRole>
         ),
       },

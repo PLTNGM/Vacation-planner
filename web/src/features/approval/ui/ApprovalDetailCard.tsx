@@ -1,4 +1,11 @@
-import { AlertTriangle, CheckCircle2, ExternalLink, MessageSquare, XCircle } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ExternalLink,
+  History,
+  MessageSquare,
+  XCircle,
+} from "lucide-react";
 
 import { RequestMessageFeed } from "@/features/manager-workflow";
 import { cn } from "@/shared/lib/cn";
@@ -25,17 +32,20 @@ export type ApprovalDetailCardProps = {
   onReturnForRevision?: () => void;
   /** Точка входа R5: отменить согласование (только администратор). */
   onCancelApproval?: () => void;
+  /** Точка входа R7: открыть историю заявки. */
+  onOpenHistory?: () => void;
   canCancelApproved?: boolean;
   isApproving?: boolean;
 };
 
-/** Карточка заявки на отпуск в разделе «На согласовании» (R4, R5). */
+/** Карточка заявки на отпуск в разделе «На согласовании» (R4, R5, R7). */
 export function ApprovalDetailCard({
   item,
   onApprove,
   onOpenGantt,
   onReturnForRevision,
   onCancelApproval,
+  onOpenHistory,
   canCancelApproved = false,
   isApproving = false,
 }: ApprovalDetailCardProps) {
@@ -54,15 +64,28 @@ export function ApprovalDetailCard({
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span>Изменения статуса фиксируются в истории заявки</span>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={onOpenGantt}
-            className="h-8 text-[11px]"
-          >
-            <ExternalLink aria-hidden size={14} strokeWidth={1.7} />
-            Открыть в Ганте
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenHistory ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={onOpenHistory}
+                className="h-8 text-[11px]"
+              >
+                <History aria-hidden size={14} strokeWidth={1.7} />
+                История заявки
+              </Button>
+            ) : null}
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={onOpenGantt}
+              className="h-8 text-[11px]"
+            >
+              <ExternalLink aria-hidden size={14} strokeWidth={1.7} />
+              Открыть в Ганте
+            </Button>
+          </div>
         </div>
       }
     >
