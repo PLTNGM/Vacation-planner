@@ -321,16 +321,19 @@ export type UnifiedNotificationType =
   | "import_failed";
 
 /**
- * Контракт workflow-уведомления для backend (#89):
+ * Единая запись ленты уведомлений (#107, #89):
  * GET /api/v1/notifications/feed → { items, total, unread_count, limit, offset }.
- * Поля записи: id, recipient_account_id, type, title, text, link, is_read, created_at, actor.
+ * Идентификатор — составная строка ("col:<id>" | "wf:<id>").
  */
 export type WorkflowNotificationType = Exclude<UnifiedNotificationType, "collision">;
 
+export type NotificationFeedSource = "collision" | "workflow";
+
 export type WorkflowNotificationResponse = {
-  id: number;
-  recipient_account_id: number | null;
-  type: WorkflowNotificationType;
+  id: string;
+  source: NotificationFeedSource;
+  entity_id: number;
+  type: UnifiedNotificationType;
   title: string;
   text: string;
   link: string | null;
@@ -348,11 +351,16 @@ export type WorkflowNotificationListResponse = {
 };
 
 export type WorkflowNotificationFeedParams = {
-  recipient_account_id?: number;
   is_read?: boolean;
-  type?: WorkflowNotificationType;
+  type?: UnifiedNotificationType;
   limit?: number;
   offset?: number;
+};
+
+export type NotificationFeedReadAllResponse = {
+  updated_count: number;
+  collision_updated_count: number;
+  workflow_updated_count: number;
 };
 
 export type EntityStatusFilter = "active" | "archived" | "all";

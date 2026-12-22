@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
@@ -100,3 +100,57 @@ class NotificationReadAllResponse(BaseModel):
     recipient_employee_id: int
     control_group_id: int | None
     updated_count: int
+
+
+NotificationFeedSource = Literal["collision", "workflow"]
+UnifiedNotificationType = Literal[
+    "collision",
+    "request_approved",
+    "request_returned",
+    "request_rejected",
+    "request_comment",
+    "manager_message",
+    "request_submitted",
+    "employee_reply",
+    "collision_in_group",
+    "problem_group",
+    "campaign_started",
+    "campaign_published",
+    "campaign_completed",
+    "deadline_approaching",
+    "import_completed",
+    "import_failed",
+]
+
+
+class UnifiedNotificationItemResponse(BaseModel):
+    """Элемент объединённой ленты уведомлений (/api/v1/notifications/feed)."""
+
+    id: str
+    source: NotificationFeedSource
+    entity_id: int
+    type: UnifiedNotificationType
+    title: str
+    text: str
+    link: str | None
+    is_read: bool
+    created_at: datetime
+    actor: str | None
+
+
+class UnifiedNotificationFeedResponse(BaseModel):
+    """Пагинированный ответ объединённой ленты уведомлений со счётчиком непрочитанных."""
+
+    items: list[UnifiedNotificationItemResponse]
+    total: int
+    unread_count: int
+    limit: int
+    offset: int
+
+
+class NotificationFeedReadAllResponse(BaseModel):
+    """Результат массовой отметки всех непрочитанных уведомлений ленты текущего пользователя."""
+
+    updated_count: int
+    collision_updated_count: int
+    workflow_updated_count: int

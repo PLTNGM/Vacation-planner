@@ -1,7 +1,7 @@
 """Добавлены таблицы vacation_request_events и control_group_events для истории и протокола аудита
 
-Revision ID: e3f4a5b6c7d8
-Revises: d2e3f4a5b6c7
+Revision ID: f4a5b6c7d8e9
+Revises: e3f4a5b6c7d8
 Create Date: 2026-12-22 23:45:00.000000
 
 """
@@ -14,8 +14,8 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 # revision identifiers, used by Alembic.
-revision: str = "e3f4a5b6c7d8"
-down_revision: str | Sequence[str] | None = "d2e3f4a5b6c7"
+revision: str = "f4a5b6c7d8e9"
+down_revision: str | Sequence[str] | None = "e3f4a5b6c7d8"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

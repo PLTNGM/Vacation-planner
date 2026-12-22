@@ -7,8 +7,8 @@ import type { AuthUser } from "@/app/providers/auth-context";
 import { endpoints } from "@/shared/api/endpoints";
 import type {
   CalendarResponse,
-  CollisionNotificationListResponse,
-  CollisionNotificationResponse,
+  WorkflowNotificationListResponse,
+  WorkflowNotificationResponse,
 } from "@/shared/api/types";
 import { renderWithProviders } from "@/testing/renderWithProviders";
 
@@ -21,30 +21,20 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-function makeNotification(
-  overrides?: Partial<CollisionNotificationResponse>,
-): CollisionNotificationResponse {
+function makeFeedItem(
+  overrides?: Partial<WorkflowNotificationResponse>,
+): WorkflowNotificationResponse {
   return {
-    id: 1,
-    recipient_employee_id: 42,
-    recipient_full_name: "Петрова Анна Сергеевна",
-    sender_employee_id: 7,
-    sender_full_name: "Иванов Иван",
-    control_group_id: 3,
-    control_group_name: "Платформа",
-    role_id: 2,
-    role_name: "Разработчик",
-    role_color: "#2563EB",
-    collision_start_date: "2026-07-01",
-    collision_end_date: "2026-07-14",
-    severity: "confirmed",
-    status: "active",
-    message: "Пересечение отпусков в группе «Платформа» по роли «Разработчик»",
+    id: "col:1",
+    source: "collision",
+    entity_id: 1,
+    type: "collision",
+    title: "Платформа · Разработчик",
+    text: "Пересечение отпусков в группе «Платформа» по роли «Разработчик»",
+    link: "/admin/graphics?group_id=3",
     is_read: false,
-    read_at: null,
-    resolved_at: null,
     created_at: "2026-06-15T10:30:00Z",
-    updated_at: "2026-06-15T10:30:00Z",
+    actor: "Иванов Иван",
     ...overrides,
   };
 }
@@ -108,8 +98,20 @@ describe("AppHeader", () => {
   it("позволяет переключать год из выпадающего списка годов календаря", async () => {
     const calendarPayload: CalendarResponse = {
       years: [
-        { year: currentYear - 1, xml_date: null, lang: "ru", country: "ru", imported_at: "2025-01-01T00:00:00Z" },
-        { year: currentYear, xml_date: null, lang: "ru", country: "ru", imported_at: "2026-01-01T00:00:00Z" },
+        {
+          year: currentYear - 1,
+          xml_date: null,
+          lang: "ru",
+          country: "ru",
+          imported_at: "2025-01-01T00:00:00Z",
+        },
+        {
+          year: currentYear,
+          xml_date: null,
+          lang: "ru",
+          country: "ru",
+          imported_at: "2026-01-01T00:00:00Z",
+        },
       ],
       days: [],
     };
@@ -139,9 +141,13 @@ describe("AppHeader", () => {
     await userEvent.click(yearButton);
 
     await waitFor(() => {
-      expect(screen.getByRole("menuitemradio", { name: String(currentYear - 1) })).toBeInTheDocument();
+      expect(
+        screen.getByRole("menuitemradio", { name: String(currentYear - 1) }),
+      ).toBeInTheDocument();
     });
-    expect(screen.getByRole("menuitemradio", { name: String(currentYear + 1) })).toBeInTheDocument();
+    expect(
+      screen.getByRole("menuitemradio", { name: String(currentYear + 1) }),
+    ).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("menuitemradio", { name: String(currentYear + 1) }));
 
@@ -150,15 +156,18 @@ describe("AppHeader", () => {
     ).toBeInTheDocument();
   });
 
-  it("отображает уведомления из API, отмечает отдельное уведомление прочитанным и вызывает read-all при employeeId != null", async () => {
-    let items: CollisionNotificationResponse[] = [
-      makeNotification({ id: 101, is_read: false }),
-      makeNotification({
-        id: 102,
+  it("отображает единую ленту /notifications/feed, отмечает отдельное уведомление прочитанным и вызывает feed/read-all", async () => {
+    let items: WorkflowNotificationResponse[] = [
+      makeFeedItem({ id: "col:101", entity_id: 101, is_read: false }),
+      makeFeedItem({
+        id: "wf:101",
+        source: "workflow",
+        entity_id: 101,
+        type: "request_submitted",
+        title: "Новая заявка на отпуск",
+        text: "Потенциальное пересечение в группе «Аналитика»",
+        link: "/admin/approvals?request_id=5",
         is_read: false,
-        control_group_name: "Аналитика",
-        role_name: "Аналитик",
-        message: "Потенциальное пересечение в группе «Аналитика»",
       }),
     ];
 
@@ -173,24 +182,23 @@ describe("AppHeader", () => {
       if (url.includes(endpoints.campaigns.list)) {
         return Promise.resolve(jsonResponse({ items: [], total: 0, limit: 200, offset: 0 }));
       }
-      if (url.includes(endpoints.notifications.read(101)) && init?.method === "POST") {
-        items = items.map((item) => (item.id === 101 ? { ...item, is_read: true } : item));
+      if (url.includes(endpoints.notifications.feedRead("col:101")) && init?.method === "POST") {
+        items = items.map((item) => (item.id === "col:101" ? { ...item, is_read: true } : item));
         return Promise.resolve(jsonResponse(items[0]));
       }
-      if (url.includes(endpoints.notifications.readAll) && init?.method === "POST") {
-        expect(JSON.parse(String(init.body))).toEqual({ recipient_employee_id: 42 });
+      if (url.includes(endpoints.notifications.feedReadAll) && init?.method === "POST") {
         items = items.map((item) => ({ ...item, is_read: true }));
         return Promise.resolve(
-          jsonResponse({ recipient_employee_id: 42, control_group_id: null, updated_count: 1 }),
+          jsonResponse({ updated_count: 1, collision_updated_count: 0, workflow_updated_count: 1 }),
         );
       }
-      if (url.includes(endpoints.notifications.list)) {
-        expect(url).toContain("recipient_employee_id=42");
-        const unreadCount = items.filter((item) => !item.is_read).length;
-        const listRes: CollisionNotificationListResponse = {
+      if (url.includes(endpoints.notifications.feed)) {
+        expect(url).not.toContain("recipient_employee_id=");
+        expect(url).not.toContain("recipient_account_id=");
+        const listRes: WorkflowNotificationListResponse = {
           items,
           total: items.length,
-          unread_count: unreadCount,
+          unread_count: items.filter((item) => !item.is_read).length,
           limit: 20,
           offset: 0,
         };
@@ -236,9 +244,18 @@ describe("AppHeader", () => {
     });
   });
 
-  it("скрывает кнопку «Прочитать все» для технического администратора (employeeId === null)", async () => {
-    let items: CollisionNotificationResponse[] = [
-      makeNotification({ id: 201, recipient_employee_id: 99, is_read: false }),
+  it("показывает кнопку «Прочитать все» и отмечает ленту для технического администратора (employeeId === null)", async () => {
+    let items: WorkflowNotificationResponse[] = [
+      makeFeedItem({
+        id: "wf:201",
+        source: "workflow",
+        entity_id: 201,
+        type: "campaign_completed",
+        title: "Кампания завершена",
+        text: "Кампания 2027 завершена",
+        link: "/admin/campaigns",
+        is_read: false,
+      }),
     ];
 
     fetchMock.mockImplementation((input, init) => {
@@ -252,12 +269,13 @@ describe("AppHeader", () => {
       if (url.includes(endpoints.campaigns.list)) {
         return Promise.resolve(jsonResponse({ items: [], total: 0, limit: 200, offset: 0 }));
       }
-      if (url.includes(endpoints.notifications.read(201)) && init?.method === "POST") {
-        items = items.map((item) => (item.id === 201 ? { ...item, is_read: true } : item));
-        return Promise.resolve(jsonResponse(items[0]));
+      if (url.includes(endpoints.notifications.feedReadAll) && init?.method === "POST") {
+        items = items.map((item) => ({ ...item, is_read: true }));
+        return Promise.resolve(
+          jsonResponse({ updated_count: 1, collision_updated_count: 0, workflow_updated_count: 1 }),
+        );
       }
-      if (url.includes(endpoints.notifications.list)) {
-        expect(url).not.toContain("recipient_employee_id=");
+      if (url.includes(endpoints.notifications.feed)) {
         return Promise.resolve(
           jsonResponse({
             items,
@@ -281,14 +299,9 @@ describe("AppHeader", () => {
     });
 
     await userEvent.click(screen.getByRole("button", { name: "Уведомления, 1 новых" }));
-
-    expect(screen.queryByRole("button", { name: "Прочитать все" })).not.toBeInTheDocument();
-
-    await userEvent.click(
-      screen.getByRole("button", {
-        name: /Пересечение отпусков в группе «Платформа» по роли «Разработчик»/,
-      }),
-    );
+    const readAllButton = screen.getByRole("button", { name: "Прочитать все" });
+    expect(readAllButton).toBeEnabled();
+    await userEvent.click(readAllButton);
 
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Уведомления" })).toBeInTheDocument();
@@ -296,20 +309,20 @@ describe("AppHeader", () => {
   });
 
   it("фильтрует уведомления в колокольчике, ведёт по ссылке и открывает центр уведомлений", async () => {
-    let items: CollisionNotificationResponse[] = [
-      makeNotification({
-        id: 301,
+    let items: WorkflowNotificationResponse[] = [
+      makeFeedItem({
+        id: "col:301",
+        entity_id: 301,
         is_read: true,
-        control_group_name: "Платформа",
-        message: "Прочитанное уведомление",
+        text: "Прочитанное уведомление",
       }),
-      makeNotification({
-        id: 302,
+      makeFeedItem({
+        id: "col:302",
+        entity_id: 302,
         is_read: false,
-        control_group_name: "Аналитика",
-        role_name: "Аналитик",
-        control_group_id: 7,
-        message: "Непрочитанное уведомление о коллизии",
+        title: "Аналитика · Аналитик",
+        link: "/admin/graphics?group_id=7",
+        text: "Непрочитанное уведомление о коллизии",
       }),
     ];
 
@@ -324,11 +337,11 @@ describe("AppHeader", () => {
       if (url.includes(endpoints.campaigns.list)) {
         return Promise.resolve(jsonResponse({ items: [], total: 0, limit: 200, offset: 0 }));
       }
-      if (url.includes(endpoints.notifications.read(302)) && init?.method === "POST") {
-        items = items.map((item) => (item.id === 302 ? { ...item, is_read: true } : item));
+      if (url.includes(endpoints.notifications.feedRead("col:302")) && init?.method === "POST") {
+        items = items.map((item) => (item.id === "col:302" ? { ...item, is_read: true } : item));
         return Promise.resolve(jsonResponse(items[1]));
       }
-      if (url.includes(endpoints.notifications.list)) {
+      if (url.includes(endpoints.notifications.feed)) {
         return Promise.resolve(
           jsonResponse({
             items,

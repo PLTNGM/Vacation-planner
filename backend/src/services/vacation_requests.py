@@ -14,6 +14,7 @@ from src.models.planning_campaign import CampaignStatus, PlanningCampaign
 from src.models.request_message import RequestMessage, RequestMessageAuthorRole, RequestMessageKind
 from src.models.vacation_balance import BalanceEntryType
 from src.models.vacation_request import VacationRequest, VacationRequestPeriod, VacationRequestStatus
+from src.models.workflow_notification import WorkflowNotificationType
 from src.routers._helpers import ensure_patch_fields_not_null
 from src.schemas.errors import validation_error_item
 from src.schemas.vacation_request import (
@@ -55,6 +56,11 @@ from src.services.vacation_balances import (
     record_request_balance_entry,
 )
 from src.services.vacations import calculate_vacations
+from src.services.workflow_notifications import (
+    emit_workflow_notifications,
+    find_active_employee_account_id,
+    resolve_responsible_recipient_ids_for_employee,
+)
 
 ACTIVE_REQUEST_STATUSES = (
     VacationRequestStatus.PENDING,
@@ -712,8 +718,8 @@ async def submit_vacation_request(
     payload: VacationRequestSubmit | None = None,
     *,
     scope: AccessScope,
-    today: date | None = None,
     actor_account_id: int | None = None,
+    today: date | None = None,
 ) -> VacationRequestResponse:
     """Переводит заявку из draft или revision в pending с проверками баланса, пересечений и правил кампании."""
     employee_id, _ = await _get_scoped_request_employee_id_or_404(db, request_id, scope=scope)
@@ -754,7 +760,8 @@ async def submit_vacation_request(
         )
 
     prev_status = request.status
-    if prev_status == VacationRequestStatus.REVISION:
+    was_revision = prev_status == VacationRequestStatus.REVISION
+    if was_revision:
         for period in request.periods:
             period.needs_revision = False
             period.revision_note = None
@@ -783,6 +790,34 @@ async def submit_vacation_request(
     reviewer = await db.get(Employee, request.reviewer_id) if request.reviewer_id is not None else None
     await db.flush()
     await reconcile_collision_notifications(db, employee_id=employee.id)
+
+    recipient_ids = await resolve_responsible_recipient_ids_for_employee(db, employee.id)
+    if was_revision:
+        await emit_workflow_notifications(
+            db,
+            recipient_account_ids=recipient_ids,
+            notification_type=WorkflowNotificationType.EMPLOYEE_REPLY,
+            title="Заявка отправлена повторно после доработки",
+            notification_text=(
+                f"{employee.full_name} повторно отправил(а) заявку на {request.planning_year} год "
+                f"({request.total_vacation_days} дн.)."
+            ),
+            actor_account_id=actor_account_id,
+            link=f"/admin/approvals?request_id={request.id}",
+        )
+    else:
+        await emit_workflow_notifications(
+            db,
+            recipient_account_ids=recipient_ids,
+            notification_type=WorkflowNotificationType.REQUEST_SUBMITTED,
+            title="Новая заявка на отпуск",
+            notification_text=(
+                f"{employee.full_name} отправил(а) заявку на {request.planning_year} год ({request.total_vacation_days} дн.)."
+            ),
+            actor_account_id=actor_account_id,
+            link=f"/admin/approvals?request_id={request.id}",
+        )
+
     await db.commit()
     reloaded = await _reload_request_with_periods(db, request.id)
     return build_vacation_request_response(reloaded, employee, reviewer)
@@ -835,6 +870,7 @@ async def _apply_decision(
     reviewer: Employee | None,
     target_status: VacationRequestStatus,
     payload: VacationRequestDecision,
+    actor_account_id: int | None = None,
 ) -> VacationRequestResponse:
     """Применяет решение согласующего к заявке, фиксирует транзакцию и возвращает ответ API."""
     request.status = target_status
@@ -843,6 +879,29 @@ async def _apply_decision(
     request.decision_comment = payload.comment
 
     await reconcile_collision_notifications(db, employee_id=employee.id)
+
+    employee_account_id = await find_active_employee_account_id(db, employee.id)
+    if employee_account_id is not None and employee_account_id != actor_account_id:
+        if target_status == VacationRequestStatus.APPROVED:
+            notif_type = WorkflowNotificationType.REQUEST_APPROVED
+            notif_title = "Заявка согласована"
+            notif_text = (
+                payload.comment or f"Ваша заявка на {request.planning_year} год ({request.total_vacation_days} дн.) согласована."
+            )
+        else:
+            notif_type = WorkflowNotificationType.REQUEST_REJECTED
+            notif_title = "Заявка отклонена"
+            notif_text = payload.comment or f"Ваша заявка на {request.planning_year} год отклонена."
+        await emit_workflow_notifications(
+            db,
+            recipient_account_ids=(employee_account_id,),
+            notification_type=notif_type,
+            title=notif_title,
+            notification_text=notif_text,
+            actor_account_id=actor_account_id,
+            link=f"/my-vacations?request_id={request.id}",
+        )
+
     await db.commit()
     reloaded = await _reload_request_with_periods(db, request.id)
     return build_vacation_request_response(reloaded, employee, reviewer)
@@ -986,6 +1045,7 @@ async def approve_vacation_request(
         reviewer=reviewer,
         target_status=VacationRequestStatus.APPROVED,
         payload=payload,
+        actor_account_id=actor_account_id,
     )
 
 
@@ -1034,6 +1094,7 @@ async def reject_vacation_request(
         reviewer=reviewer,
         target_status=VacationRequestStatus.REJECTED,
         payload=payload,
+        actor_account_id=actor_account_id,
     )
 
 
@@ -1112,6 +1173,19 @@ async def return_vacation_request(
     )
     await db.flush()
     await reconcile_collision_notifications(db, employee_id=employee.id)
+
+    employee_account_id = await find_active_employee_account_id(db, employee.id)
+    if employee_account_id is not None and employee_account_id != author.id:
+        await emit_workflow_notifications(
+            db,
+            recipient_account_ids=(employee_account_id,),
+            notification_type=WorkflowNotificationType.REQUEST_RETURNED,
+            title="Заявка возвращена на доработку",
+            notification_text=note_text,
+            actor_account_id=author.id,
+            link=f"/my-vacations?request_id={request.id}",
+        )
+
     await db.commit()
     reloaded = await _reload_request_with_periods(db, request.id)
     return build_vacation_request_response(reloaded, employee, reviewer)
@@ -1273,6 +1347,20 @@ async def cancel_vacation_request(
 
     reviewer = await db.get(Employee, request.reviewer_id) if request.reviewer_id is not None else None
     await reconcile_collision_notifications(db, employee_id=employee.id)
+
+    if was_approved:
+        employee_account_id = await find_active_employee_account_id(db, employee.id)
+        if employee_account_id is not None and employee_account_id != actor_account_id:
+            await emit_workflow_notifications(
+                db,
+                recipient_account_ids=(employee_account_id,),
+                notification_type=WorkflowNotificationType.REQUEST_COMMENT,
+                title="Согласование отменено",
+                notification_text=payload.comment or f"Согласование заявки за {request.planning_year} год отменено.",
+                actor_account_id=actor_account_id,
+                link=f"/my-vacations?request_id={request.id}",
+            )
+
     await db.commit()
     reloaded = await _reload_request_with_periods(db, request.id)
     return build_vacation_request_response(reloaded, employee, reviewer)

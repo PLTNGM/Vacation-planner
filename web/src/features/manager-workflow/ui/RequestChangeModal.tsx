@@ -130,14 +130,22 @@ export function RequestChangeModal({
             .filter((requestId): requestId is number => typeof requestId === "number"),
         ),
       );
-      const response = await dispatchMutation.mutateAsync({
-        control_group_id: target.groupId,
-        role_id: target.roleId ?? null,
-        date_from: target.dateFrom,
-        date_to: target.dateTo,
-        recipient_employee_ids: selectedRecipients.map((recipient) => recipient.employeeId),
-        message: trimmedMessage,
-      });
+      const shouldDispatchCollisions = target.source === "collision" || requestIds.length === 0;
+      const response: CollisionNotificationDispatchResponse = shouldDispatchCollisions
+        ? await dispatchMutation.mutateAsync({
+            control_group_id: target.groupId,
+            role_id: target.roleId ?? null,
+            date_from: target.dateFrom,
+            date_to: target.dateTo,
+            recipient_employee_ids: selectedRecipients.map((recipient) => recipient.employeeId),
+            message: trimmedMessage,
+          })
+        : {
+            created: requestIds.length,
+            updated: 0,
+            skipped: 0,
+            items: [],
+          };
       await Promise.all(
         requestIds.map((requestId) =>
           createMessageMutation.mutateAsync({

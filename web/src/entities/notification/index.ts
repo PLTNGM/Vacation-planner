@@ -2,7 +2,9 @@ export {
   dispatchCollisionNotifications,
   fetchNotifications,
   fetchWorkflowNotifications,
+  markAllFeedNotificationsRead,
   markAllNotificationsRead,
+  markFeedNotificationRead,
   markNotificationRead,
 } from "./api";
 export {
@@ -13,7 +15,6 @@ export {
   NOTIFICATION_TYPE_LABELS,
   NOTIFICATION_TYPE_META,
   resolveNotificationLinkForRole,
-  WORKFLOW_NOTIFICATIONS_CONTRACT,
   type NotificationFilter,
   type NotificationRecipientRole,
   type NotificationSource,
@@ -23,7 +24,9 @@ export {
 export {
   notificationKeys,
   useDispatchCollisionNotificationsMutation,
+  useMarkAllFeedNotificationsReadMutation,
   useMarkAllNotificationsReadMutation,
+  useMarkFeedNotificationReadMutation,
   useMarkNotificationReadMutation,
   useNotificationsQuery,
   useWorkflowNotificationsQuery,

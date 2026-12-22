@@ -31,7 +31,7 @@ from src.models.vacation_request import VacationRequest, VacationRequestPeriod, 
 from src.services.security import hash_password
 
 TRUNCATE_ALL_SQL = (
-    "TRUNCATE TABLE export_journal, planning_campaign_events, planning_campaigns, refresh_tokens, "
+    "TRUNCATE TABLE workflow_notifications, export_journal, planning_campaign_events, planning_campaigns, refresh_tokens, "
     "account_invite_scope_groups, account_invites, "
     "collision_notifications, vacation_balance_entries, request_messages, vacation_request_events, "
     "vacation_request_periods, vacation_requests, control_group_events, "

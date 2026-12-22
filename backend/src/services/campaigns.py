@@ -20,6 +20,7 @@ from src.models.planning_campaign import (
     PlanningCampaignEvent,
 )
 from src.models.vacation_request import VacationRequest, VacationRequestPeriod, VacationRequestStatus
+from src.models.workflow_notification import WorkflowNotificationType
 from src.routers._helpers import escape_like_pattern
 from src.schemas.calendar import CalendarYearMetaResponse
 from src.schemas.campaigns import (
@@ -849,7 +850,37 @@ async def publish_campaign(
             changes={},
         )
     )
+    # Локальный импорт разрывает цикл campaigns -> workflow_notifications -> scope -> campaigns.
+    from src.services.workflow_notifications import (
+        emit_workflow_notifications,
+        find_active_account_ids_by_roles,
+    )
+
     try:
+        employee_account_ids = await find_active_account_ids_by_roles(db, (SystemRole.EMPLOYEE,))
+        admin_account_ids = await find_active_account_ids_by_roles(db, (SystemRole.ADMIN,))
+        admin_only_ids = [acc_id for acc_id in admin_account_ids if acc_id not in set(employee_account_ids)]
+        await emit_workflow_notifications(
+            db,
+            recipient_account_ids=employee_account_ids,
+            notification_type=WorkflowNotificationType.CAMPAIGN_STARTED,
+            title=f"Кампания планирования {campaign.year} запущена",
+            notification_text=(
+                f"Открыт приём заявок на {campaign.year} год: "
+                f"с {campaign.intake_start_date.isoformat()} по {campaign.intake_end_date.isoformat()}."
+            ),
+            actor_account_id=current_account.id,
+            link="/dashboard",
+        )
+        await emit_workflow_notifications(
+            db,
+            recipient_account_ids=admin_only_ids,
+            notification_type=WorkflowNotificationType.CAMPAIGN_STARTED,
+            title=f"Кампания планирования {campaign.year} запущена",
+            notification_text=f"Кампания планирования за {campaign.year} год переведена в статус активной.",
+            actor_account_id=current_account.id,
+            link="/admin/campaigns",
+        )
         await db.flush()
         await db.commit()
     except IntegrityError as exc:
@@ -899,6 +930,22 @@ async def complete_campaign(
             comment=payload.comment,
             changes={},
         )
+    )
+    # Локальный импорт разрывает цикл campaigns -> workflow_notifications -> scope -> campaigns.
+    from src.services.workflow_notifications import (
+        emit_workflow_notifications,
+        find_active_account_ids_by_roles,
+    )
+
+    admin_account_ids = await find_active_account_ids_by_roles(db, (SystemRole.ADMIN,))
+    await emit_workflow_notifications(
+        db,
+        recipient_account_ids=admin_account_ids,
+        notification_type=WorkflowNotificationType.CAMPAIGN_COMPLETED,
+        title=f"Кампания планирования {campaign.year} завершена",
+        notification_text=f"Кампания планирования отпусков за {campaign.year} год успешно завершена.",
+        actor_account_id=current_account.id,
+        link="/admin/campaigns",
     )
     await db.flush()
     await db.commit()

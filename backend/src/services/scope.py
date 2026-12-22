@@ -250,6 +250,56 @@ def _is_account_effectively_active(account: Account) -> bool:
     return account.employee_id is None or (account.employee is not None and account.employee.is_active)
 
 
+async def _load_active_manager_and_admin_accounts(db: AsyncSession) -> list[Account]:
+    """Загружает все фактически активные учётные записи ролей manager и admin."""
+    accounts_stmt = (
+        select(Account)
+        .options(joinedload(Account.employee), selectinload(Account.scope_groups))
+        .where(
+            Account.is_active.is_(True),
+            or_(Account.system_role == SystemRole.MANAGER, Account.system_role == SystemRole.ADMIN),
+        )
+        .order_by(Account.id.asc())
+    )
+    return [acc for acc in (await db.execute(accounts_stmt)).scalars().all() if _is_account_effectively_active(acc)]
+
+
+def _select_responsible_accounts(
+    active_accounts: Sequence[Account],
+    *,
+    target_group_ids: frozenset[int],
+    ancestor_dept_ids: frozenset[int],
+) -> tuple[ResponsibleScopeTier, list[Account]]:
+    """Выбирает ответственных руководителей по приоритету groups -> department -> all -> admin_fallback."""
+    active_managers = [acc for acc in active_accounts if acc.system_role == SystemRole.MANAGER]
+
+    if target_group_ids:
+        by_groups = [
+            acc
+            for acc in active_managers
+            if acc.responsibility_scope == ResponsibilityScope.GROUPS
+            and any(item.control_group_id in target_group_ids for item in acc.scope_groups)
+        ]
+        if by_groups:
+            return "groups", by_groups
+
+    if ancestor_dept_ids:
+        by_department = [
+            acc
+            for acc in active_managers
+            if acc.responsibility_scope == ResponsibilityScope.DEPARTMENT and acc.scope_department_id in ancestor_dept_ids
+        ]
+        if by_department:
+            return "department", by_department
+
+    by_all = [acc for acc in active_managers if acc.responsibility_scope == ResponsibilityScope.ALL]
+    if by_all:
+        return "all", by_all
+
+    active_admins = [acc for acc in active_accounts if acc.system_role == SystemRole.ADMIN]
+    return "admin_fallback", active_admins
+
+
 async def resolve_responsible_manager_accounts(
     db: AsyncSession,
     *,
@@ -282,44 +332,46 @@ async def resolve_responsible_manager_accounts(
     ancestor_dept_ids: frozenset[int] = (
         await get_department_ancestor_ids(db, employee.department_id) if employee.department_id is not None else frozenset()
     )
-
-    accounts_stmt = (
-        select(Account)
-        .options(joinedload(Account.employee), selectinload(Account.scope_groups))
-        .where(
-            Account.is_active.is_(True),
-            or_(Account.system_role == SystemRole.MANAGER, Account.system_role == SystemRole.ADMIN),
-        )
-        .order_by(Account.id.asc())
+    active_accounts = await _load_active_manager_and_admin_accounts(db)
+    return _select_responsible_accounts(
+        active_accounts,
+        target_group_ids=target_group_ids,
+        ancestor_dept_ids=ancestor_dept_ids,
     )
-    active_accounts = [acc for acc in (await db.execute(accounts_stmt)).scalars().all() if _is_account_effectively_active(acc)]
-    active_managers = [acc for acc in active_accounts if acc.system_role == SystemRole.MANAGER]
 
-    if target_group_ids:
-        by_groups = [
-            acc
-            for acc in active_managers
-            if acc.responsibility_scope == ResponsibilityScope.GROUPS
-            and any(item.control_group_id in target_group_ids for item in acc.scope_groups)
-        ]
-        if by_groups:
-            return "groups", by_groups
 
-    if ancestor_dept_ids:
-        by_department = [
-            acc
-            for acc in active_managers
-            if acc.responsibility_scope == ResponsibilityScope.DEPARTMENT and acc.scope_department_id in ancestor_dept_ids
-        ]
-        if by_department:
-            return "department", by_department
+async def resolve_responsible_manager_accounts_for_group(
+    db: AsyncSession,
+    control_group_id: int,
+) -> tuple[ResponsibleScopeTier, list[Account]]:
+    """Вычисляет ответственных руководителей для контрольной группы (groups -> department участников -> all -> admin)."""
+    dept_rows = (
+        (
+            await db.execute(
+                select(Employee.department_id)
+                .join(GroupRoleAssignment, GroupRoleAssignment.employee_id == Employee.id)
+                .where(
+                    GroupRoleAssignment.control_group_id == control_group_id,
+                    Employee.is_active.is_(True),
+                    Employee.department_id.is_not(None),
+                )
+                .distinct()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    ancestor_dept_ids: set[int] = set()
+    for dept_id in dept_rows:
+        if dept_id is not None:
+            ancestor_dept_ids.update(await get_department_ancestor_ids(db, int(dept_id)))
 
-    by_all = [acc for acc in active_managers if acc.responsibility_scope == ResponsibilityScope.ALL]
-    if by_all:
-        return "all", by_all
-
-    active_admins = [acc for acc in active_accounts if acc.system_role == SystemRole.ADMIN]
-    return "admin_fallback", active_admins
+    active_accounts = await _load_active_manager_and_admin_accounts(db)
+    return _select_responsible_accounts(
+        active_accounts,
+        target_group_ids=frozenset({control_group_id}),
+        ancestor_dept_ids=frozenset(ancestor_dept_ids),
+    )
 
 
 async def get_responsible_managers_response(
