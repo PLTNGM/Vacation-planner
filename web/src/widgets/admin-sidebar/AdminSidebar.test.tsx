@@ -94,24 +94,24 @@ describe("AdminSidebar", () => {
   it("показывает руководителю только доступные разделы", () => {
     renderSidebar("manager");
 
+    expect(screen.getByRole("link", { name: "Обзор" })).toHaveAttribute("href", "/dashboard");
     expect(screen.getByRole("link", { name: "Сотрудники" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Контрольные группы" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Производственный календарь" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Справочники" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Отчёты" })).toBeInTheDocument();
 
-    expect(screen.queryByRole("link", { name: "Обзор" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Кампании" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Пользователи и доступы" })).not.toBeInTheDocument();
   });
 
-  it("показывает сотруднику только группы и производственный календарь", () => {
+  it("показывает сотруднику обзор, группы и производственный календарь", () => {
     renderSidebar("employee");
 
+    expect(screen.getByRole("link", { name: "Обзор" })).toHaveAttribute("href", "/dashboard");
     expect(screen.getByRole("link", { name: "Контрольные группы" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Производственный календарь" })).toBeInTheDocument();
 
-    expect(screen.queryByRole("link", { name: "Обзор" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Кампании" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Сотрудники" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Справочники" })).not.toBeInTheDocument();

@@ -31,7 +31,7 @@ export type NavItem = {
  * Пункты сайдбара с минимально требуемой системной ролью.
  */
 export const adminNavigation: NavItem[] = [
-  { to: "/admin", label: "Обзор", icon: LayoutDashboard, role: "admin", end: true },
+  { to: "/dashboard", label: "Обзор", icon: LayoutDashboard, role: "employee", end: true },
   { to: "/admin/dictionaries", label: "Справочники", icon: BookOpen, role: "manager" },
   { to: "/admin/campaigns", label: "Кампании", icon: Megaphone, role: "admin" },
   { to: "/admin/employees", label: "Сотрудники", icon: Users, role: "manager" },

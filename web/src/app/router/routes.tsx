@@ -1,11 +1,11 @@
-import type { RouteObject } from "react-router-dom";
+import { Navigate, type RouteObject } from "react-router-dom";
 
 import { AccessPage } from "@/pages/access/AccessPage";
-import { AdminDashboardPage } from "@/pages/admin/AdminDashboardPage";
 import { CalendarPage } from "@/pages/calendar/CalendarPage";
 import { CampaignCreatePage } from "@/pages/campaigns/CampaignCreatePage";
 import { CampaignPreviewPage } from "@/pages/campaigns/CampaignPreviewPage";
 import { CampaignsPage } from "@/pages/campaigns/CampaignsPage";
+import { RoleDashboardPage } from "@/pages/dashboard";
 import { DictionariesPage } from "@/pages/dictionaries/DictionariesPage";
 import { EmployeeCreatePage } from "@/pages/employees/EmployeeCreatePage";
 import { EmployeeImportPage } from "@/pages/employees/EmployeeImportPage";
@@ -30,6 +30,15 @@ export const routes: RouteObject[] = [
   { path: "/login", element: <LoginPage /> },
   { path: "/register", element: <RegisterPage /> },
   {
+    path: "/dashboard",
+    element: (
+      <RequireAuth>
+        <AppShell />
+      </RequireAuth>
+    ),
+    children: [{ index: true, element: <RoleDashboardPage /> }],
+  },
+  {
     path: "/admin",
     element: (
       <RequireAuth>
@@ -37,14 +46,7 @@ export const routes: RouteObject[] = [
       </RequireAuth>
     ),
     children: [
-      {
-        index: true,
-        element: (
-          <RequireRole role="admin">
-            <AdminDashboardPage />
-          </RequireRole>
-        ),
-      },
+      { index: true, element: <Navigate to="/dashboard" replace /> },
       {
         path: "campaigns",
         element: (

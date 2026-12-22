@@ -55,7 +55,7 @@ function renderLoginPage(initialEntries: Array<string | { pathname: string; stat
           <ToastProvider>
             <Routes>
               <Route path="/login" element={<LoginPage />} />
-              <Route path="/admin" element={<div>Кабинет администратора — главная</div>} />
+              <Route path="/dashboard" element={<div>Обзор — главная</div>} />
               <Route path="/admin/reports" element={<div>Отчёты руководителя</div>} />
               <Route path="/admin/groups" element={<div>Контрольные группы</div>} />
             </Routes>
@@ -217,11 +217,11 @@ describe("LoginPage", () => {
     renderLoginPage();
 
     await waitFor(() => {
-      expect(screen.getByText("Кабинет администратора — главная")).toBeInTheDocument();
+      expect(screen.getByText("Обзор — главная")).toBeInTheDocument();
     });
   });
 
-  it("после входа без state.from перенаправляет manager в /admin/reports и employee в /admin/groups", async () => {
+  it("после входа без state.from перенаправляет manager и employee на /dashboard", async () => {
     fetchMock.mockImplementation((input) => {
       const url = String(input);
       if (url.endsWith(endpoints.campaigns.publicCurrent)) {
@@ -249,7 +249,7 @@ describe("LoginPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Войти" }));
 
     await waitFor(() => {
-      expect(screen.getByText("Отчёты руководителя")).toBeInTheDocument();
+      expect(screen.getByText("Обзор — главная")).toBeInTheDocument();
     });
     managerView.unmount();
 
@@ -281,7 +281,7 @@ describe("LoginPage", () => {
     await userEvent.click(screen.getByRole("button", { name: "Войти" }));
 
     await waitFor(() => {
-      expect(screen.getByText("Контрольные группы")).toBeInTheDocument();
+      expect(screen.getByText("Обзор — главная")).toBeInTheDocument();
     });
   });
 

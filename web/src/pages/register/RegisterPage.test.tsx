@@ -49,7 +49,7 @@ function renderRegisterPage(entry = "/register?token=invite-token-123") {
           <Routes>
             <Route path="/register" element={<RegisterPage />} />
             <Route path="/login" element={<div>Вход в систему</div>} />
-            <Route path="/admin/groups" element={<div>График отпусков</div>} />
+            <Route path="/dashboard" element={<div>График отпусков</div>} />
           </Routes>
         </ToastProvider>
       </AuthProvider>
