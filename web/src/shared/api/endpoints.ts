@@ -72,6 +72,8 @@ export const endpoints = {
   },
   reports: {
     vacationScheduleXlsx: "/reports/vacation-schedule.xlsx",
+    /** Контракт серверного журнала выгрузок (R6, ожидает backend-реализации). */
+    exportJournal: "/reports/export-journal",
   },
   campaigns: {
     publicCurrent: "/campaigns/public-current",

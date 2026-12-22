@@ -13,6 +13,7 @@ import {
   ReportFiltersCard,
   ReportPreviewTable,
   statusLabelFor,
+  useExportJournal,
   useReportData,
   useReportExport,
   type ExportJournalEntry,
@@ -44,6 +45,7 @@ export function ReportsPage() {
   const [journal, setJournal] = useState<ExportJournalEntry[]>(() =>
     readExportJournal(),
   );
+  const exportJournal = useExportJournal(journal);
 
   const { groups, departments, dataset, isLoading, isError, errorMessage, retry } =
     useReportData(filters);
@@ -52,7 +54,10 @@ export function ReportsPage() {
       onExported: (entries) => setJournal(entries),
     });
 
-  const lastEntry = journal[0] ?? null;
+  const lastEntry =
+    exportJournal.isLoading && exportJournal.entries.length === 0
+      ? null
+      : (exportJournal.entries[0] ?? null);
   const showPendingWarning =
     !isLoading && !isError && filters.statusFilter === "approved" && dataset.pendingCount > 0;
 
@@ -85,7 +90,7 @@ export function ReportsPage() {
         <div className="min-w-0">
           <h1 className="text-h1 font-bold text-ink">Отчёты и выгрузка</h1>
           <p className="mt-2 text-body text-muted">
-            График отпусков для 1С · {selectedYear} ·{" "}
+            Excel для 1С · {selectedYear} ·{" "}
             {statusLabelFor(filters.statusFilter).toLowerCase()}
           </p>
         </div>
@@ -120,6 +125,36 @@ export function ReportsPage() {
           onChange={updateFilters}
         />
       </div>
+
+      <section
+        aria-label="Сводка выгрузки"
+        className="mt-4 flex flex-wrap items-center gap-6 rounded-[10px] border border-line-soft bg-surface-soft px-4 py-2.5 text-[11.5px] leading-[15px] text-muted"
+      >
+        <span>
+          Согласовано:{" "}
+          <strong className="font-semibold text-ink">
+            {isLoading ? "…" : dataset.approvedCount}
+          </strong>
+        </span>
+        <span>
+          Не согласовано:{" "}
+          <strong
+            className={
+              dataset.pendingCount > 0
+                ? "font-semibold text-[#8A6D00]"
+                : "font-semibold text-ink"
+            }
+          >
+            {isLoading ? "…" : dataset.pendingCount}
+          </strong>
+        </span>
+        <span>
+          Попадёт в Excel:{" "}
+          <strong className="font-semibold text-ink">
+            {isLoading ? "…" : dataset.rows.length}
+          </strong>
+        </span>
+      </section>
 
       {showPendingWarning ? (
         <div
@@ -183,6 +218,7 @@ export function ReportsPage() {
       <LastExportCard
         entry={lastEntry}
         isDownloading={isExporting}
+        journalSource={exportJournal.source}
         onDownload={() => {
           if (lastEntry) void redownloadEntry(lastEntry);
         }}
@@ -236,7 +272,15 @@ export function ReportsPage() {
 
       <ExportJournalModal
         open={journalOpen}
-        entries={journal}
+        entries={exportJournal.entries}
+        source={exportJournal.source}
+        isLoading={exportJournal.isLoading}
+        isError={exportJournal.isError}
+        errorMessage={exportJournal.errorMessage}
+        isFallback={exportJournal.isFallback}
+        fallbackNote={exportJournal.fallbackNote}
+        contractNote={exportJournal.contractNote}
+        onRetry={exportJournal.retry}
         onClose={() => setJournalOpen(false)}
       />
     </div>

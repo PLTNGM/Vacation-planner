@@ -157,9 +157,13 @@ function renderReports(initialEntry = "/admin/reports") {
 describe("ReportsPage / ExportPreviewPage (A10)", () => {
   const fetchMock = vi.fn<typeof fetch>();
   const exportRequests: string[] = [];
+  let journalHandler:
+    | ((url: URL, init?: RequestInit) => Promise<Response> | Response)
+    | null = null;
 
   beforeEach(() => {
     exportRequests.length = 0;
+    journalHandler = null;
     window.localStorage.clear();
     vi.stubGlobal("fetch", fetchMock);
     Object.defineProperty(URL, "createObjectURL", {
@@ -170,7 +174,7 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
       configurable: true,
       value: vi.fn(),
     });
-    fetchMock.mockImplementation((input) => {
+    fetchMock.mockImplementation((input, init) => {
       const url = new URL(String(input), "http://localhost");
       if (url.pathname === "/api/v1/employees") {
         return Promise.resolve(
@@ -228,6 +232,12 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
             },
           }),
         );
+      }
+      if (url.pathname === "/api/v1/reports/export-journal") {
+        if (journalHandler) {
+          return Promise.resolve(journalHandler(url, init));
+        }
+        throw new Error(`Unexpected request: ${url.pathname}${url.search}`);
       }
       throw new Error(`Unexpected request: ${url.pathname}${url.search}`);
     });
@@ -306,5 +316,213 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
     const journalDialog = await screen.findByRole("dialog");
     expect(within(journalDialog).getByText("Журнал выгрузок")).toBeInTheDocument();
     expect(within(journalDialog).getByText(/vacation-schedule-2026.xlsx/)).toBeInTheDocument();
+  });
+
+  function makeServerJournalEntry(overrides?: Record<string, unknown>) {
+    return {
+      id: 501,
+      created_at: "2026-12-01T12:30:00Z",
+      user_id: 2,
+      user_name: "Ярослав Вотинов",
+      year: 2026,
+      department: "ИТ",
+      control_group_id: 10,
+      control_group_name: "Платёжный контур",
+      status_filter: "approved",
+      template: "1c-zup-3.1",
+      file_name: "server-schedule-2026.xlsx",
+      file_size: 2048,
+      download_url: null,
+      ...overrides,
+    };
+  }
+
+  it("показывает сводку «согласовано / не согласовано» и серверный журнал выгрузок (R6)", async () => {
+    journalHandler = (url, init) => {
+      if ((init?.method ?? "GET") === "GET") {
+        return jsonResponse({
+          items: [makeServerJournalEntry()],
+          total: 1,
+          limit: 50,
+          offset: 0,
+        });
+      }
+      throw new Error(`Unexpected journal request: ${url.pathname}`);
+    };
+
+    renderReports();
+    await waitFor(() => {
+      expect(screen.getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
+    });
+
+    const subtitle = screen.getByText(/Excel для 1С · 2026/);
+    expect(subtitle).toBeInTheDocument();
+    const summary = screen.getByRole("region", { name: "Сводка выгрузки" });
+    expect(summary).toHaveTextContent("Согласовано: 2");
+    expect(summary).toHaveTextContent("Не согласовано: 1");
+    expect(summary).toHaveTextContent("Попадёт в Excel: 2");
+
+    await waitFor(() => {
+      const lastCard = screen.getByRole("region", { name: "Последняя выгрузка" });
+      expect(lastCard).toHaveTextContent("server-schedule-2026.xlsx");
+      expect(lastCard).toHaveTextContent("Серверный журнал");
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Журнал выгрузок" }));
+    const dialog = await screen.findByRole("dialog", { name: "Журнал выгрузок" });
+    expect(dialog).toHaveTextContent("Серверный журнал сформированных Excel-файлов");
+    expect(within(dialog).getByText("server-schedule-2026.xlsx")).toBeInTheDocument();
+    expect(within(dialog).getByText("Сервер")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Серверный журнал ещё не подключён/)).not.toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/GET \/api\/v1\/reports\/export-journal/),
+    ).toBeInTheDocument();
+  });
+
+  it("показывает загрузку и пустое состояние серверного журнала (R6)", async () => {
+    let resolveJournal: ((response: Response) => void) | null = null;
+    journalHandler = () =>
+      new Promise<Response>((resolve) => {
+        resolveJournal = resolve;
+      });
+
+    renderReports();
+    await waitFor(() => {
+      expect(screen.getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Журнал выгрузок" }));
+    const loadingDialog = await screen.findByRole("dialog", { name: "Журнал выгрузок" });
+    expect(
+      within(loadingDialog).getByLabelText("Загрузка журнала выгрузок"),
+    ).toBeInTheDocument();
+
+    resolveJournal?.(
+      jsonResponse({ items: [], total: 0, limit: 50, offset: 0 }),
+    );
+    await waitFor(() => {
+      expect(within(loadingDialog).getByText("Журнал пока пуст")).toBeInTheDocument();
+    });
+    expect(
+      within(loadingDialog).getByText("Сформируйте Excel-файл, и запись появится здесь."),
+    ).toBeInTheDocument();
+    const closeButtons = within(loadingDialog).getAllByRole("button", { name: "Закрыть" });
+    await userEvent.click(closeButtons[closeButtons.length - 1] as HTMLElement);
+  });
+
+  it("показывает ошибку серверного журнала и повторяет загрузку (R6)", async () => {
+    let shouldFail = true;
+    journalHandler = (url, init) => {
+      if ((init?.method ?? "GET") === "GET") {
+        if (shouldFail) {
+          return jsonResponse({ detail: "Сервис журнала временно недоступен" }, 500);
+        }
+        return jsonResponse({
+          items: [makeServerJournalEntry({ file_name: "retry-schedule-2026.xlsx" })],
+          total: 1,
+          limit: 50,
+          offset: 0,
+        });
+      }
+      throw new Error(`Unexpected journal request: ${url.pathname}`);
+    };
+
+    renderReports();
+    await waitFor(() => {
+      expect(screen.getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Журнал выгрузок" }));
+    const dialog = await screen.findByRole("dialog", { name: "Журнал выгрузок" });
+    expect(dialog).toHaveTextContent("Не удалось загрузить журнал выгрузок");
+    expect(dialog).toHaveTextContent("Сервис журнала временно недоступен");
+
+    shouldFail = false;
+    await userEvent.click(within(dialog).getByRole("button", { name: "Повторить" }));
+    await waitFor(() => {
+      expect(within(dialog).getByText("retry-schedule-2026.xlsx")).toBeInTheDocument();
+    });
+    expect(within(dialog).queryByText("Не удалось загрузить журнал выгрузок")).not.toBeInTheDocument();
+  });
+
+  it("отправляет POST в серверный журнал после формирования Excel и обновляет журнал (R6)", async () => {
+    const created: Record<string, unknown>[] = [];
+    journalHandler = (url, init) => {
+      const method = init?.method ?? "GET";
+      if (method === "POST") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        created.push(body);
+        return jsonResponse(
+          makeServerJournalEntry({
+            id: 777,
+            created_at: "2026-12-02T09:00:00Z",
+            year: body.year,
+            department: body.department,
+            control_group_id: body.control_group_id,
+            control_group_name: "Все группы",
+            status_filter: body.status_filter,
+            template: body.template,
+            file_name: body.file_name,
+            file_size: body.file_size,
+          }),
+        );
+      }
+      if (method === "GET") {
+        return jsonResponse({
+          items: created.map((body, index) =>
+            makeServerJournalEntry({
+              id: 777 + index,
+              created_at: "2026-12-02T09:00:00Z",
+              year: body.year,
+              department: body.department,
+              control_group_id: body.control_group_id,
+              control_group_name: "Все группы",
+              status_filter: body.status_filter,
+              template: body.template,
+              file_name: body.file_name,
+              file_size: body.file_size,
+            }),
+          ),
+          total: created.length,
+          limit: 50,
+          offset: 0,
+        });
+      }
+      throw new Error(`Unexpected journal request: ${url.pathname}${url.search}`);
+    };
+
+    renderReports();
+    await waitFor(() => {
+      expect(screen.getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Сформировать Excel" }));
+    await waitFor(() => {
+      expect(screen.getByText("Excel сформирован")).toBeInTheDocument();
+    });
+    await waitFor(() => {
+      expect(created).toHaveLength(1);
+    });
+    expect(created[0]).toEqual({
+      year: 2026,
+      department: null,
+      control_group_id: null,
+      status_filter: "approved",
+      template: "1c-zup-3.1",
+      file_name: "vacation-schedule-2026.xlsx",
+      file_size: expect.any(Number),
+    });
+
+    await waitFor(() => {
+      const lastCard = screen.getByRole("region", { name: "Последняя выгрузка" });
+      expect(lastCard).toHaveTextContent("Серверный журнал");
+      expect(lastCard).toHaveTextContent("vacation-schedule-2026.xlsx");
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Журнал выгрузок" }));
+    const dialog = await screen.findByRole("dialog", { name: "Журнал выгрузок" });
+    await waitFor(() => {
+      expect(within(dialog).getByText("vacation-schedule-2026.xlsx")).toBeInTheDocument();
+    });
   });
 });

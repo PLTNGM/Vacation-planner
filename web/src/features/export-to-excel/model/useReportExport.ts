@@ -2,7 +2,10 @@ import { useRef, useState } from "react";
 
 import { useAuth } from "@/app/providers/useAuth";
 import { useToast } from "@/app/providers/useToast";
-import { exportVacationScheduleXlsx } from "@/entities/report";
+import {
+  exportVacationScheduleXlsx,
+  useCreateExportJournalEntryMutation,
+} from "@/entities/report";
 import { isApiError } from "@/shared/api/errors";
 
 import {
@@ -34,6 +37,7 @@ type ExportOptions = {
 export function useReportExport({ onExported }: ExportOptions = {}) {
   const { user } = useAuth();
   const { notify } = useToast();
+  const createJournalMutation = useCreateExportJournalEntryMutation();
   const [isExporting, setIsExporting] = useState(false);
   const [error, setError] = useState<string>();
   const lastAttemptRef = useRef<{
@@ -66,9 +70,24 @@ export function useReportExport({ onExported }: ExportOptions = {}) {
         template: filters.template,
         fileName: finalName,
         fileSize: blob.size,
+        source: "local",
       };
       const nextJournal = appendExportJournal(entry);
       onExported?.(nextJournal, entry);
+      // R6: фиксация выгрузки в серверном журнале. Пока эндпоинт не реализован,
+      // ошибка POST игнорируется — запись остаётся в локальном fallback.
+      createJournalMutation.mutate(
+        {
+          year: entry.year,
+          department: entry.department || null,
+          control_group_id: entry.controlGroupId,
+          status_filter: entry.statusFilter,
+          template: entry.template,
+          file_name: entry.fileName,
+          file_size: entry.fileSize,
+        },
+        { onError: () => undefined },
+      );
       notify({
         title: "Excel сформирован",
         description: finalName,

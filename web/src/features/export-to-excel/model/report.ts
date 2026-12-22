@@ -1,3 +1,5 @@
+import type { ExportJournalEntryResponse } from "@/entities/report";
+import { isApiError } from "@/shared/api/errors";
 import type {
   ControlGroupListItemResponse,
   EmployeeResponse,
@@ -211,6 +213,8 @@ export function formatFileSize(bytes: number): string {
   return `${(kb / 1024).toFixed(1)} МБ`;
 }
 
+export type ExportJournalSource = "server" | "local";
+
 export type ExportJournalEntry = {
   id: string;
   createdAt: string;
@@ -223,7 +227,12 @@ export type ExportJournalEntry = {
   template: string;
   fileName: string;
   fileSize: number;
+  /** Откуда получена запись: серверный журнал или локальный fallback. */
+  source: ExportJournalSource;
 };
+
+export const LOCAL_JOURNAL_NOTE =
+  "Локальный журнал (временно): серверный журнал выгрузок ещё не подключён, записи хранятся только на этом устройстве.";
 
 const JOURNAL_KEY = "vacation-planner:reports:export-journal";
 const JOURNAL_LIMIT = 50;
@@ -235,13 +244,15 @@ export function readExportJournal(): ExportJournalEntry[] {
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is ExportJournalEntry =>
-        Boolean(item) &&
-        typeof item === "object" &&
-        typeof (item as ExportJournalEntry).fileName === "string" &&
-        typeof (item as ExportJournalEntry).createdAt === "string",
-    );
+    return parsed
+      .filter(
+        (item): item is Omit<ExportJournalEntry, "source"> =>
+          Boolean(item) &&
+          typeof item === "object" &&
+          typeof (item as ExportJournalEntry).fileName === "string" &&
+          typeof (item as ExportJournalEntry).createdAt === "string",
+      )
+      .map((item) => ({ ...item, source: "local" as const }));
   } catch {
     return [];
   }
@@ -251,13 +262,42 @@ export function appendExportJournal(
   entry: ExportJournalEntry,
 ): ExportJournalEntry[] {
   const current = readExportJournal();
-  const next = [entry, ...current].slice(0, JOURNAL_LIMIT);
+  const normalized: ExportJournalEntry = { ...entry, source: "local" };
+  const next = [normalized, ...current].slice(0, JOURNAL_LIMIT);
   try {
     window.localStorage.setItem(JOURNAL_KEY, JSON.stringify(next));
   } catch {
     // localStorage может быть недоступен — журнал остаётся в памяти страницы.
   }
   return next;
+}
+
+/** Преобразует запись серверного журнала (контракт R6) в модель UI. */
+export function mapServerJournalEntry(entry: ExportJournalEntryResponse): ExportJournalEntry {
+  return {
+    id: String(entry.id),
+    createdAt: entry.created_at,
+    userName: entry.user_name,
+    year: entry.year,
+    department: entry.department ?? "",
+    controlGroupId: entry.control_group_id,
+    controlGroupName: entry.control_group_name ?? "Все группы",
+    statusFilter:
+      entry.status_filter === "approved_pending" ? "approved_pending" : "approved",
+    template: entry.template,
+    fileName: entry.file_name,
+    fileSize: entry.file_size,
+    source: "server",
+  };
+}
+
+/**
+ * Серверный журнал ещё не реализован (404/405/501 или сетевой сбой без ответа API) —
+ * в этом случае показываем локальный fallback с явной пометкой.
+ */
+export function isExportJournalUnavailableError(error: unknown): boolean {
+  if (!isApiError(error)) return true;
+  return error.status === 404 || error.status === 405 || error.status === 501;
 }
 
 export function buildReportQueryString(filters: ReportFilters): string {
