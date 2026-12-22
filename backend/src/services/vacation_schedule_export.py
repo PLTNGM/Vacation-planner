@@ -3,7 +3,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
 
-from sqlalchemy import ColumnElement, exists, func, select
+from sqlalchemy import ColumnElement, String, cast, exists, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models.control_group import ControlGroup
@@ -18,6 +18,7 @@ from src.services.employees import (
     build_department_filter_condition,
     normalize_department_filter,
 )
+from src.services.scope import employee_id_in_set_condition
 from src.services.vacation_balances import compute_available_balance, get_balance_aggregates
 from src.services.vacation_schedule_xlsx import (
     ALL_FILTER_LABEL as ALL_FILTER_LABEL,
@@ -185,6 +186,8 @@ async def load_vacation_schedule_export_data(
     control_group_id: int | None = None,
     department: str | None = None,
     statuses: Sequence[VacationRequestStatus] | None = None,
+    allowed_employee_ids: frozenset[int] | None = None,
+    exclude_drafts: bool = False,
 ) -> VacationScheduleExportData:
     """Пакетно загружает отфильтрованные заявки, сотрудников, их группы/роли, начисления и балансы без N+1."""
     control_group_name: str | None = None
@@ -208,6 +211,11 @@ async def load_vacation_schedule_export_data(
         VacationRequest.start_date <= year_end,
         VacationRequest.end_date >= year_start,
     ]
+    if exclude_drafts:
+        conditions.append(cast(VacationRequest.status, String) != "draft")
+    emp_scope_cond = employee_id_in_set_condition(Employee.id, allowed_employee_ids)
+    if emp_scope_cond is not None:
+        conditions.append(emp_scope_cond)
     if control_group_id is not None:
         conditions.append(
             exists(
@@ -346,6 +354,8 @@ async def export_vacation_schedule_xlsx(
     control_group_id: int | None = None,
     department: str | None = None,
     statuses: Sequence[VacationRequestStatus] | None = None,
+    allowed_employee_ids: frozenset[int] | None = None,
+    exclude_drafts: bool = False,
 ) -> bytes:
     """Загружает данные графика отпусков и генерирует `.xlsx`-книгу."""
     data = await load_vacation_schedule_export_data(
@@ -354,5 +364,7 @@ async def export_vacation_schedule_xlsx(
         control_group_id=control_group_id,
         department=department,
         statuses=statuses,
+        allowed_employee_ids=allowed_employee_ids,
+        exclude_drafts=exclude_drafts,
     )
     return build_vacation_schedule_xlsx(data)

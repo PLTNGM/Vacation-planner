@@ -89,6 +89,18 @@ class ControlGroupMemberResponse(BaseModel):
     roles: list[RoleBriefResponse]
 
 
+class ControlGroupMemberPublicResponse(BaseModel):
+    """Усечённый участник контрольной группы без контактного email."""
+
+    employee_id: int
+    last_name: str
+    first_name: str
+    middle_name: str | None
+    full_name: str
+    is_active: bool
+    roles: list[RoleBriefResponse]
+
+
 class RoleCoverageSummaryResponse(BaseModel):
     """Сводка укомплектованности роли в контрольной группе."""
 
@@ -99,5 +111,5 @@ class RoleCoverageSummaryResponse(BaseModel):
 class ControlGroupDetailResponse(ControlGroupResponse):
     """Детальная карточка контрольной группы."""
 
-    members: list[ControlGroupMemberResponse] = []
+    members: list[ControlGroupMemberResponse | ControlGroupMemberPublicResponse] = []
     role_summary: list[RoleCoverageSummaryResponse] = []

@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.auth import get_current_account, require_role
 from src.db import get_db
 from src.models.account import Account, SystemRole
+from src.models.employee import Employee
 from src.models.vacation_balance import BalanceEntryType
 from src.routers._helpers import autofill_admin_actor_field, ensure_employee_ownership
 from src.schemas.common import EntityStatusFilter
@@ -19,6 +20,11 @@ from src.schemas.vacation_balance import (
     VacationBalanceSummaryResponse,
 )
 from src.services.employees import EMPLOYEE_ORDER_BY, build_employee_filter_conditions, get_employee_or_404
+from src.services.scope import (
+    employee_id_in_set_condition,
+    ensure_employee_in_strict_scope,
+    resolve_access_scope,
+)
 from src.services.vacation_balances import (
     accrue_year_for_active_employees,
     build_balance_summary,
@@ -41,6 +47,9 @@ async def get_employee_vacation_balance(
     """Возвращает сводку сквозного баланса отпускных дней сотрудника."""
     ensure_employee_ownership(current_account, employee_id)
     employee = await get_employee_or_404(db, employee_id)
+    scope = await resolve_access_scope(db, current_account)
+    if not scope.is_unrestricted and not scope.is_employee:
+        ensure_employee_in_strict_scope(scope, employee_id)
     aggregates = await get_balance_aggregates(db, (employee.id,))
     return build_balance_summary(employee, aggregates.get(employee.id))
 
@@ -57,6 +66,9 @@ async def list_employee_vacation_balance_entries(
     """Возвращает пагинированную историю операций баланса сотрудника."""
     ensure_employee_ownership(current_account, employee_id)
     await get_employee_or_404(db, employee_id)
+    scope = await resolve_access_scope(db, current_account)
+    if not scope.is_unrestricted and not scope.is_employee:
+        ensure_employee_in_strict_scope(scope, employee_id)
     return await list_balance_entries(db, employee_id, entry_type=entry_type, limit=limit, offset=offset)
 
 
@@ -103,20 +115,21 @@ async def accrue_vacation_balances_for_year(
     return await accrue_year_for_active_employees(db, effective_payload)
 
 
-@router.get(
-    "/vacation-balances",
-    response_model=VacationBalanceListResponse,
-    dependencies=[Depends(require_role(SystemRole.MANAGER))],
-)
+@router.get("/vacation-balances", response_model=VacationBalanceListResponse)
 async def list_employee_vacation_balances(
+    current_account: Annotated[Account, Depends(require_role(SystemRole.MANAGER))],
     db: Annotated[AsyncSession, Depends(get_db)],
     status_filter: Annotated[EntityStatusFilter, Query(alias="status")] = "active",
     q: Annotated[str | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> VacationBalanceListResponse:
-    """Возвращает пагинированный список сводок балансов сотрудников."""
+    """Возвращает пагинированный список сводок балансов сотрудников в области ответственности."""
+    scope = await resolve_access_scope(db, current_account)
     conditions = build_employee_filter_conditions(status_filter, q)
+    scope_cond = employee_id_in_set_condition(Employee.id, scope.employee_ids)
+    if scope_cond is not None:
+        conditions.append(scope_cond)
     return await list_vacation_balances(
         db,
         conditions=conditions,

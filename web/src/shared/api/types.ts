@@ -394,7 +394,7 @@ export type ControlGroupMemberResponse = {
   first_name: string;
   middle_name: string | null;
   full_name: string;
-  email: string;
+  email?: string | null;
   is_active: boolean;
   roles: RoleBriefResponse[];
 };
@@ -440,6 +440,37 @@ export type EmployeeResponse = {
   is_active: boolean;
   created_at: string;
   updated_at: string;
+};
+
+export type EmployeePublicResponse = {
+  id: number;
+  last_name: string;
+  first_name: string;
+  middle_name: string | null;
+  full_name: string;
+  department_id?: number | null;
+  department: string | null;
+  position_id?: number | null;
+  position: string | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ResponsibleManagerScopeTier = "groups" | "department" | "all" | "admin_fallback";
+
+export type ResponsibleManagerItem = {
+  account_id: number;
+  employee_id: number | null;
+  display_name: string;
+  system_role: SystemRole;
+  responsibility_scope: ResponsibilityScopeKind;
+};
+
+export type ResponsibleManagersResponse = {
+  employee_id: number;
+  scope_tier: ResponsibleManagerScopeTier;
+  items: ResponsibleManagerItem[];
 };
 
 export type EmployeeGroupAssignmentResponse = {
@@ -828,7 +859,8 @@ export type GanttMemberResponse = {
   primary_color: string;
   roles: RoleBriefResponse[];
   vacations: GanttVacationBarResponse[];
-  compliance: EmployeeComplianceResponse;
+  compliance: EmployeeComplianceResponse | null;
+  is_read_only?: boolean;
 };
 
 export type ControlGroupGanttResponse = {

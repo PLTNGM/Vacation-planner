@@ -9,12 +9,14 @@ import type {
   EmployeeListResponse,
   EmployeeResponse,
   EmployeeUpdate,
+  ResponsibleManagersResponse,
 } from "@/shared/api/types";
 
 import {
   archiveEmployee,
   createEmployee,
   getEmployee,
+  getResponsibleManagers,
   listAllEmployees,
   listEmployees,
   updateEmployee,
@@ -30,6 +32,8 @@ export const employeeKeys = {
   details: () => [...employeeKeys.all, "detail"] as const,
   detail: (id: number, params: EmployeeDetailParams = {}) =>
     [...employeeKeys.details(), id, params] as const,
+  responsibleManagers: (id: number) =>
+    [...employeeKeys.all, "responsible-managers", id] as const,
 };
 
 /** Запрос пагинированного списка сотрудников. */
@@ -67,6 +71,20 @@ export function useEmployeeQuery(
   return useQuery<EmployeeDetailResponse>({
     queryKey: employeeKeys.detail(isValidId ? employeeId : 0, params),
     queryFn: ({ signal }) => getEmployee(employeeId as number, params, signal),
+    enabled: isValidId && (options?.enabled ?? true),
+  });
+}
+
+/** Запрос ответственных руководителей сотрудника (groups → department → all → admin). */
+export function useResponsibleManagersQuery(
+  employeeId: number | undefined,
+  options?: { enabled?: boolean },
+) {
+  const isValidId = employeeId !== undefined && Number.isInteger(employeeId) && employeeId >= 1;
+
+  return useQuery<ResponsibleManagersResponse>({
+    queryKey: employeeKeys.responsibleManagers(isValidId ? employeeId : 0),
+    queryFn: ({ signal }) => getResponsibleManagers(employeeId as number, signal),
     enabled: isValidId && (options?.enabled ?? true),
   });
 }

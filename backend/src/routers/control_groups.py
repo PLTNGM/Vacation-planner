@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth import SystemRole, get_current_account, require_role
 from src.db import get_db
+from src.models.account import Account
 from src.models.calendar import MAX_YEAR, MIN_YEAR
 from src.models.control_group import ControlGroup
 from src.models.employee import Employee
@@ -26,6 +27,7 @@ from src.schemas.control_group import (
     ControlGroupDetailResponse,
     ControlGroupListItemResponse,
     ControlGroupListResponse,
+    ControlGroupMemberPublicResponse,
     ControlGroupMemberResponse,
     ControlGroupResponse,
     ControlGroupUpdate,
@@ -38,6 +40,11 @@ from src.services.collisions import normalize_active_statuses
 from src.services.employees import get_employee_or_404
 from src.services.gantt import get_control_group_gantt
 from src.services.notifications import reconcile_collision_notifications
+from src.services.scope import (
+    employee_id_in_set_condition,
+    ensure_group_in_scope,
+    resolve_access_scope,
+)
 
 router = APIRouter(prefix="/api/v1/control-groups", tags=["control-groups"])
 
@@ -81,20 +88,21 @@ async def _commit_control_group_or_conflict(
     return ControlGroupResponse.model_validate(saved)
 
 
-@router.get(
-    "",
-    response_model=ControlGroupListResponse,
-    dependencies=[Depends(get_current_account)],
-)
+@router.get("", response_model=ControlGroupListResponse)
 async def list_control_groups(
+    current_account: Annotated[Account, Depends(get_current_account)],
     db: Annotated[AsyncSession, Depends(get_db)],
     group_status: Annotated[EntityStatusFilter, Query(alias="status")] = "active",
     q: Annotated[str | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=MAX_PAGE_LIMIT)] = DEFAULT_PAGE_LIMIT,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> ControlGroupListResponse:
-    """Возвращает пагинированный список контрольных групп с фильтрацией по статусу и названию."""
+    """Возвращает пагинированный список контрольных групп с учётом области ответственности и роли employee."""
+    scope = await resolve_access_scope(db, current_account)
     conditions: list[ColumnElement[bool]] = []
+    scope_cond = employee_id_in_set_condition(ControlGroup.id, scope.group_ids)
+    if scope_cond is not None:
+        conditions.append(scope_cond)
     if group_status == "active":
         conditions.append(ControlGroup.is_active.is_(True))
     elif group_status == "archived":
@@ -148,18 +156,17 @@ async def list_control_groups(
     return ControlGroupListResponse(items=items, total=total, limit=limit, offset=offset)
 
 
-@router.get(
-    "/{group_id}",
-    response_model=ControlGroupDetailResponse,
-    dependencies=[Depends(get_current_account)],
-)
+@router.get("/{group_id}", response_model=ControlGroupDetailResponse)
 async def get_control_group(
     group_id: Annotated[int, Path(ge=1)],
+    current_account: Annotated[Account, Depends(get_current_account)],
     db: Annotated[AsyncSession, Depends(get_db)],
     include_archived: Annotated[bool, Query()] = False,
 ) -> ControlGroupDetailResponse:
     """Возвращает детальную карточку контрольной группы с участниками и ролевой сводкой."""
     group = await _get_control_group_or_404(db, group_id)
+    scope = await resolve_access_scope(db, current_account)
+    ensure_group_in_scope(scope, group_id)
 
     members_stmt = (
         select(Employee, Role)
@@ -179,19 +186,38 @@ async def get_control_group(
     )
     member_rows = (await db.execute(members_stmt)).all()
 
-    members = [
-        ControlGroupMemberResponse(
-            employee_id=emp.id,
-            last_name=emp.last_name,
-            first_name=emp.first_name,
-            middle_name=emp.middle_name,
-            full_name=emp.full_name,
-            email=emp.email,
-            is_active=emp.is_active,
-            roles=roles,
+    members: list[ControlGroupMemberResponse | ControlGroupMemberPublicResponse] = []
+    for emp, roles in group_roles_by_parent(member_rows):
+        hide_email = (scope.is_employee and emp.id != scope.own_employee_id) or (
+            scope.is_department_scoped_manager
+            and scope.department_ids is not None
+            and emp.department_id not in scope.department_ids
         )
-        for emp, roles in group_roles_by_parent(member_rows)
-    ]
+        if hide_email:
+            members.append(
+                ControlGroupMemberPublicResponse(
+                    employee_id=emp.id,
+                    last_name=emp.last_name,
+                    first_name=emp.first_name,
+                    middle_name=emp.middle_name,
+                    full_name=emp.full_name,
+                    is_active=emp.is_active,
+                    roles=roles,
+                )
+            )
+        else:
+            members.append(
+                ControlGroupMemberResponse(
+                    employee_id=emp.id,
+                    last_name=emp.last_name,
+                    first_name=emp.first_name,
+                    middle_name=emp.middle_name,
+                    full_name=emp.full_name,
+                    email=emp.email,
+                    is_active=emp.is_active,
+                    roles=roles,
+                )
+            )
 
     summary_stmt = (
         select(
@@ -226,23 +252,25 @@ async def get_control_group(
     )
 
 
-@router.get(
-    "/{group_id}/gantt",
-    response_model=ControlGroupGanttResponse,
-    dependencies=[Depends(get_current_account)],
-)
+@router.get("/{group_id}/gantt", response_model=ControlGroupGanttResponse)
 async def get_control_group_gantt_endpoint(
     group_id: Annotated[int, Path(ge=1)],
+    current_account: Annotated[Account, Depends(get_current_account)],
     db: Annotated[AsyncSession, Depends(get_db)],
     year: Annotated[int, Query(ge=MIN_YEAR, le=MAX_YEAR)],
     statuses: Annotated[list[ActiveVacationStatus] | None, Query(alias="status")] = None,
 ) -> ControlGroupGanttResponse:
-    """Возвращает годовую сводку диаграммы Ганта контрольной группы."""
+    """Возвращает годовую сводку диаграммы Ганта контрольной группы с учётом области доступа и приватности."""
+    await _get_control_group_or_404(db, group_id)
+    scope = await resolve_access_scope(db, current_account)
+    ensure_group_in_scope(scope, group_id)
     return await get_control_group_gantt(
         db,
         group_id,
         year=year,
         statuses=normalize_active_statuses(statuses),
+        scope=scope,
+        status_explicit=statuses is not None,
     )
 
 

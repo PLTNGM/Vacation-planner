@@ -173,6 +173,23 @@ function mockApi(options: MockOptions = {}) {
     if (url.pathname === "/api/v1/employees/10/vacation-balance") {
       return Promise.resolve(jsonResponse(balance));
     }
+    if (url.pathname === "/api/v1/employees/10/responsible-managers") {
+      return Promise.resolve(
+        jsonResponse({
+          employee_id: 10,
+          scope_tier: "groups",
+          items: [
+            {
+              account_id: 3,
+              employee_id: 30,
+              display_name: "Петрова Мария Сергеевна",
+              system_role: "manager",
+              responsibility_scope: "groups",
+            },
+          ],
+        }),
+      );
+    }
     if (url.pathname === "/api/v1/vacation-requests" && method === "GET") {
       if (options.cancelled) {
         return Promise.resolve(
@@ -321,7 +338,7 @@ describe("MyVacationsPage (C2–C4)", () => {
     await userEvent.click(submitButton);
 
     const modal = await screen.findByRole("dialog", { name: "Отправить руководителю" });
-    expect(within(modal).getByText("Ярослав Вотинов")).toBeInTheDocument();
+    expect(within(modal).getByText("Петрова Мария Сергеевна")).toBeInTheDocument();
     expect(within(modal).getByText("1 июня 2026 — 14 июня 2026")).toBeInTheDocument();
     expect(within(modal).getByText("1 июля 2026 — 7 июля 2026")).toBeInTheDocument();
     await userEvent.click(

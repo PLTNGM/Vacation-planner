@@ -65,6 +65,7 @@ export const endpoints = {
   employees: {
     list: "/employees",
     detail: (id: number | string) => `/employees/${id}`,
+    responsibleManagers: (id: number | string) => `/employees/${id}/responsible-managers`,
   },
   accounts: {
     list: "/accounts",

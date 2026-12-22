@@ -2,6 +2,7 @@ export {
   archiveEmployee,
   createEmployee,
   getEmployee,
+  getResponsibleManagers,
   listAllEmployees,
   listEmployees,
   updateEmployee,
@@ -13,6 +14,7 @@ export {
   useCreateEmployeeMutation,
   useEmployeeQuery,
   useEmployeesQuery,
+  useResponsibleManagersQuery,
   useUpdateEmployeeMutation,
   type UpdateEmployeeVariables,
 } from "./queries";

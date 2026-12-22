@@ -1,7 +1,7 @@
 from datetime import UTC, date, datetime
 
 from fastapi import HTTPException, status
-from sqlalchemy import ColumnElement, Select, func, select, update
+from sqlalchemy import ColumnElement, Select, String, cast, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -34,6 +34,11 @@ from src.services.collisions import (
 from src.services.compliance import VirtualVacationRequest, evaluate_employee_compliance
 from src.services.employees import get_employee_or_404, lock_active_employee_or_error, resolve_employee_or_404
 from src.services.notifications import reconcile_collision_notifications
+from src.services.scope import (
+    AccessScope,
+    employee_id_in_set_condition,
+    ensure_request_visible_to_viewer,
+)
 from src.services.vacation_balances import (
     compute_available_balance,
     get_balance_aggregates,
@@ -222,13 +227,15 @@ async def list_vacation_requests(
     db: AsyncSession,
     *,
     employee_id: int | None,
+    allowed_employee_ids: frozenset[int] | None = None,
+    exclude_drafts: bool = False,
     status_filter: VacationRequestStatus | None,
     date_from: date | None,
     date_to: date | None,
     limit: int,
     offset: int,
 ) -> VacationRequestListResponse:
-    """Возвращает пагинированный список заявок с фильтрами по сотруднику, статусу и пересечению дат."""
+    """Возвращает пагинированный список заявок с фильтрами по сотруднику, статусу, пересечению дат и scope."""
     if date_from is not None and date_to is not None and date_from > date_to:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -236,6 +243,11 @@ async def list_vacation_requests(
         )
 
     conditions: list[ColumnElement[bool]] = []
+    scope_cond = employee_id_in_set_condition(VacationRequest.employee_id, allowed_employee_ids)
+    if scope_cond is not None:
+        conditions.append(scope_cond)
+    if exclude_drafts:
+        conditions.append(cast(VacationRequest.status, String) != "draft")
     if employee_id is not None:
         conditions.append(VacationRequest.employee_id == employee_id)
     if status_filter is not None:
@@ -260,16 +272,16 @@ async def list_vacation_requests(
     return VacationRequestListResponse(items=items, total=total, limit=limit, offset=offset)
 
 
-async def _get_request_employee_id_or_404(db: AsyncSession, request_id: int) -> int:
-    """Возвращает идентификатор автора заявки на отпуск или выбрасывает 404 Not Found."""
-    stmt = select(VacationRequest.employee_id).where(VacationRequest.id == request_id)
-    employee_id = (await db.execute(stmt)).scalar_one_or_none()
-    if employee_id is None:
+async def _get_request_meta_or_404(db: AsyncSession, request_id: int) -> tuple[int, VacationRequestStatus]:
+    """Возвращает (employee_id, status) заявки на отпуск или выбрасывает 404 Not Found."""
+    stmt = select(VacationRequest.employee_id, VacationRequest.status).where(VacationRequest.id == request_id)
+    row = (await db.execute(stmt)).one_or_none()
+    if row is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Заявка на отпуск с id={request_id} не найдена",
         )
-    return employee_id
+    return int(row[0]), row[1]
 
 
 def _validate_resolved_period(
@@ -291,15 +303,18 @@ def _validate_resolved_period(
         ) from exc
 
 
-async def _get_owned_request_employee_id_or_404(
+async def _get_scoped_request_employee_id_or_404(
     db: AsyncSession,
     request_id: int,
     *,
+    scope: AccessScope | None = None,
     owner_employee_id: int | None = None,
 ) -> int:
-    """Возвращает автора заявки (404 при отсутствии) и проверяет ownership при заданном owner_employee_id (403)."""
-    employee_id = await _get_request_employee_id_or_404(db, request_id)
-    if owner_employee_id is not None and employee_id != owner_employee_id:
+    """Возвращает автора заявки (404 при отсутствии) и проверяет ownership/scope (403)."""
+    employee_id, req_status = await _get_request_meta_or_404(db, request_id)
+    if scope is not None:
+        ensure_request_visible_to_viewer(scope, employee_id, req_status)
+    elif owner_employee_id is not None and employee_id != owner_employee_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Недостаточно прав для доступа к заявке другого сотрудника",
@@ -312,10 +327,16 @@ async def update_vacation_request(
     request_id: int,
     payload: VacationRequestUpdate,
     *,
+    scope: AccessScope | None = None,
     owner_employee_id: int | None = None,
 ) -> VacationRequestResponse:
     """Частично обновляет pending-заявку; при передаче дат пересчитывает снэпшот и резерв."""
-    employee_id = await _get_owned_request_employee_id_or_404(db, request_id, owner_employee_id=owner_employee_id)
+    employee_id = await _get_scoped_request_employee_id_or_404(
+        db,
+        request_id,
+        scope=scope,
+        owner_employee_id=owner_employee_id,
+    )
     ensure_patch_fields_not_null(payload, ("start_date", "end_date"))
     employee, request = await _lock_employee_and_load_request(db, request_id=request_id, employee_id=employee_id)
 
@@ -408,9 +429,10 @@ async def _prepare_pending_decision(
     payload: VacationRequestDecision,
     *,
     target_status: VacationRequestStatus,
+    scope: AccessScope | None = None,
 ) -> tuple[Employee, VacationRequest, Employee | None]:
-    """Валидирует ревьюера, блокирует сотрудника, перечитывает заявку и проверяет статус pending."""
-    employee_id = await _get_request_employee_id_or_404(db, request_id)
+    """Валидирует область ответственности, ревьюера, блокирует сотрудника, перечитывает заявку и проверяет статус pending."""
+    employee_id = await _get_scoped_request_employee_id_or_404(db, request_id, scope=scope)
     reviewer = await _validate_reviewer(db, reviewer_id=payload.reviewer_id, employee_id=employee_id)
     employee, request = await _lock_employee_and_load_request(db, request_id=request_id, employee_id=employee_id)
 
@@ -498,9 +520,11 @@ async def approve_vacation_request(
     db: AsyncSession,
     request_id: int,
     payload: VacationRequestApproveDecision,
+    *,
+    scope: AccessScope | None = None,
 ) -> VacationRequestResponse:
     """Утверждает pending-заявку на отпуск с контролем confirmed-коллизий и списанием в журнал баланса."""
-    employee_id = await _get_request_employee_id_or_404(db, request_id)
+    employee_id = await _get_scoped_request_employee_id_or_404(db, request_id, scope=scope)
     reviewer = await _validate_reviewer(db, reviewer_id=payload.reviewer_id, employee_id=employee_id)
 
     active_group_ids = await _lock_active_control_groups_for_employee(db, employee_id)
@@ -573,6 +597,8 @@ async def reject_vacation_request(
     db: AsyncSession,
     request_id: int,
     payload: VacationRequestDecision,
+    *,
+    scope: AccessScope | None = None,
 ) -> VacationRequestResponse:
     """Отклоняет pending-заявку на отпуск с освобождением резерва без записи в журнал."""
     employee, request, reviewer = await _prepare_pending_decision(
@@ -580,6 +606,7 @@ async def reject_vacation_request(
         request_id,
         payload,
         target_status=VacationRequestStatus.REJECTED,
+        scope=scope,
     )
     return await _apply_decision(
         db,
@@ -596,10 +623,16 @@ async def cancel_vacation_request(
     request_id: int,
     payload: VacationRequestCancel,
     *,
+    scope: AccessScope | None = None,
     owner_employee_id: int | None = None,
 ) -> VacationRequestResponse:
     """Отменяет pending- или approved-заявку; для approved создаёт запись возврата vacation_refund."""
-    employee_id = await _get_owned_request_employee_id_or_404(db, request_id, owner_employee_id=owner_employee_id)
+    employee_id = await _get_scoped_request_employee_id_or_404(
+        db,
+        request_id,
+        scope=scope,
+        owner_employee_id=owner_employee_id,
+    )
     await resolve_employee_or_404(
         db,
         payload.actor_employee_id,

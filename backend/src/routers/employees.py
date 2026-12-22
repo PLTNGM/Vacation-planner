@@ -24,8 +24,11 @@ from src.schemas.employee import (
     EmployeeDetailResponse,
     EmployeeGroupAssignmentResponse,
     EmployeeListResponse,
+    EmployeePublicDetailResponse,
+    EmployeePublicResponse,
     EmployeeResponse,
     EmployeeUpdate,
+    ResponsibleManagersResponse,
 )
 from src.services.accounts import deactivate_account_and_invites_for_employee, sync_linked_account_email
 from src.services.departments import resolve_employee_department
@@ -37,6 +40,14 @@ from src.services.employees import (
 )
 from src.services.notifications import reconcile_collision_notifications
 from src.services.positions import resolve_employee_position
+from src.services.scope import (
+    employee_id_in_set_condition,
+    ensure_employee_in_strict_scope,
+    ensure_employee_visible_in_directory,
+    ensure_group_in_scope,
+    get_responsible_managers_response,
+    resolve_access_scope,
+)
 from src.services.vacation_requests import cancel_pending_requests_for_employee
 
 router = APIRouter(prefix="/api/v1/employees", tags=["employees"])
@@ -90,12 +101,9 @@ async def _commit_employee_or_conflict(
     return EmployeeResponse.model_validate(saved)
 
 
-@router.get(
-    "",
-    response_model=EmployeeListResponse,
-    dependencies=[Depends(get_current_account)],
-)
+@router.get("", response_model=EmployeeListResponse)
 async def list_employees(
+    current_account: Annotated[Account, Depends(get_current_account)],
     db: Annotated[AsyncSession, Depends(get_db)],
     status_filter: Annotated[EntityStatusFilter, Query(alias="status")] = "active",
     q: Annotated[str | None, Query()] = None,
@@ -105,8 +113,21 @@ async def list_employees(
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> EmployeeListResponse:
-    """Возвращает пагинированный список сотрудников с фильтрацией по статусу, подразделению, поиску, группе и роли."""
-    conditions = build_employee_filter_conditions(status_filter, q, department=department)
+    """Возвращает пагинированный список сотрудников с учётом области ответственности и приватности employee."""
+    scope = await resolve_access_scope(db, current_account)
+    if control_group_id is not None:
+        ensure_group_in_scope(scope, control_group_id)
+
+    conditions = build_employee_filter_conditions(
+        status_filter,
+        q,
+        department=department,
+        hr_search_employee_id=scope.own_employee_id,
+        restrict_hr_search=scope.is_employee,
+    )
+    scope_condition = employee_id_in_set_condition(Employee.id, scope.colleague_employee_ids)
+    if scope_condition is not None:
+        conditions.append(scope_condition)
 
     if control_group_id is not None or role_id is not None:
         assignment_conditions: list[ColumnElement[bool]] = [
@@ -123,40 +144,47 @@ async def list_employees(
 
     items_stmt = select(Employee).where(*conditions).order_by(*EMPLOYEE_ORDER_BY).limit(limit).offset(offset)
     employees = (await db.execute(items_stmt)).scalars().all()
-    return EmployeeListResponse(
-        items=[EmployeeResponse.model_validate(item) for item in employees],
-        total=total,
-        limit=limit,
-        offset=offset,
-    )
+    items: list[EmployeeResponse | EmployeePublicResponse] = [
+        (
+            EmployeeResponse.model_validate(item)
+            if not scope.is_employee or item.id == scope.own_employee_id
+            else EmployeePublicResponse.model_validate(item)
+        )
+        for item in employees
+    ]
+    return EmployeeListResponse(items=items, total=total, limit=limit, offset=offset)
 
 
-@router.get(
-    "/{employee_id}",
-    response_model=EmployeeDetailResponse,
-    dependencies=[Depends(get_current_account)],
-)
+@router.get("/{employee_id}", response_model=EmployeeDetailResponse | EmployeePublicDetailResponse)
 async def get_employee(
     employee_id: Annotated[int, Path(ge=1)],
+    current_account: Annotated[Account, Depends(get_current_account)],
     db: Annotated[AsyncSession, Depends(get_db)],
     include_archived: Annotated[bool, Query()] = False,
-) -> EmployeeDetailResponse:
-    """Возвращает детальную карточку сотрудника по ID с перечнем контрольных групп и ролей."""
+) -> EmployeeDetailResponse | EmployeePublicDetailResponse:
+    """Возвращает детальную карточку сотрудника (усечённую для коллег роли employee)."""
     employee = await get_employee_or_404(db, employee_id)
+    scope = await resolve_access_scope(db, current_account)
+    ensure_employee_visible_in_directory(scope, employee_id)
+
+    group_conditions: list[ColumnElement[bool]] = [GroupRoleAssignment.employee_id == employee_id]
+    group_scope_cond = employee_id_in_set_condition(ControlGroup.id, scope.group_ids)
+    if group_scope_cond is not None:
+        group_conditions.append(group_scope_cond)
+    if not include_archived:
+        group_conditions.append(ControlGroup.is_active.is_(True))
 
     stmt = (
         select(ControlGroup, Role)
         .join(GroupRoleAssignment, GroupRoleAssignment.control_group_id == ControlGroup.id)
         .join(Role, Role.id == GroupRoleAssignment.role_id)
-        .where(GroupRoleAssignment.employee_id == employee_id)
-    )
-    if not include_archived:
-        stmt = stmt.where(ControlGroup.is_active.is_(True))
-    stmt = stmt.order_by(
-        func.lower(ControlGroup.name).asc(),
-        ControlGroup.id.asc(),
-        func.lower(Role.name).asc(),
-        Role.id.asc(),
+        .where(*group_conditions)
+        .order_by(
+            func.lower(ControlGroup.name).asc(),
+            ControlGroup.id.asc(),
+            func.lower(Role.name).asc(),
+            Role.id.asc(),
+        )
     )
     rows = (await db.execute(stmt)).all()
 
@@ -170,8 +198,27 @@ async def get_employee(
         for group, roles in group_roles_by_parent(rows)
     ]
 
-    base = EmployeeResponse.model_validate(employee)
-    return EmployeeDetailResponse(**base.model_dump(), control_groups=control_groups)
+    if not scope.is_employee or employee.id == scope.own_employee_id:
+        base = EmployeeResponse.model_validate(employee)
+        return EmployeeDetailResponse(**base.model_dump(), control_groups=control_groups)
+    public_base = EmployeePublicResponse.model_validate(employee)
+    return EmployeePublicDetailResponse(**public_base.model_dump(), control_groups=control_groups)
+
+
+@router.get("/{employee_id}/responsible-managers", response_model=ResponsibleManagersResponse)
+async def get_employee_responsible_managers(
+    employee_id: Annotated[int, Path(ge=1)],
+    current_account: Annotated[Account, Depends(get_current_account)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> ResponsibleManagersResponse:
+    """Возвращает динамически вычисленных ответственных руководителей сотрудника (groups -> department -> all -> admin)."""
+    scope = await resolve_access_scope(db, current_account)
+    if scope.is_employee:
+        ensure_employee_in_strict_scope(scope, employee_id)
+    else:
+        await get_employee_or_404(db, employee_id)
+        ensure_employee_in_strict_scope(scope, employee_id)
+    return await get_responsible_managers_response(db, employee_id, viewer=current_account)
 
 
 @router.post(

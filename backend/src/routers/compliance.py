@@ -10,6 +10,8 @@ from src.models.calendar import MAX_YEAR, MIN_YEAR
 from src.routers._helpers import ensure_employee_ownership
 from src.schemas.compliance import EmployeeComplianceResponse
 from src.services.compliance import get_employee_compliance
+from src.services.employees import get_employee_or_404
+from src.services.scope import ensure_employee_in_strict_scope, resolve_access_scope
 
 router = APIRouter(prefix="/api/v1", tags=["employees"])
 
@@ -23,4 +25,8 @@ async def get_employee_vacation_compliance(
 ) -> EmployeeComplianceResponse:
     """Возвращает диагностический аудит правил ТК РФ и ЛНД по отпускам сотрудника за календарный год."""
     ensure_employee_ownership(current_account, employee_id)
+    scope = await resolve_access_scope(db, current_account)
+    if not scope.is_unrestricted and not scope.is_employee:
+        await get_employee_or_404(db, employee_id)
+        ensure_employee_in_strict_scope(scope, employee_id)
     return await get_employee_compliance(db, employee_id, year=year)
