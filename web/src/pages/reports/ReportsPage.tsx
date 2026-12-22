@@ -9,14 +9,12 @@ import {
   ExportJournalModal,
   formatPendingDateRange,
   LastExportCard,
-  readExportJournal,
   ReportFiltersCard,
   ReportPreviewTable,
   statusLabelFor,
   useExportJournal,
   useReportData,
   useReportExport,
-  type ExportJournalEntry,
   type ReportFilters,
 } from "@/features/export-to-excel";
 import { pluralize } from "@/shared/lib/format";
@@ -42,17 +40,12 @@ export function ReportsPage() {
   const [page, setPage] = useState(1);
   const [pendingModalOpen, setPendingModalOpen] = useState(false);
   const [journalOpen, setJournalOpen] = useState(false);
-  const [journal, setJournal] = useState<ExportJournalEntry[]>(() =>
-    readExportJournal(),
-  );
-  const exportJournal = useExportJournal(journal);
+  const exportJournal = useExportJournal();
 
   const { groups, departments, dataset, isLoading, isError, errorMessage, retry } =
     useReportData(filters);
   const { isExporting, error, clearError, retry: retryExport, exportForFilters, redownloadEntry } =
-    useReportExport({
-      onExported: (entries) => setJournal(entries),
-    });
+    useReportExport();
 
   const lastEntry =
     exportJournal.isLoading && exportJournal.entries.length === 0
@@ -218,7 +211,6 @@ export function ReportsPage() {
       <LastExportCard
         entry={lastEntry}
         isDownloading={isExporting}
-        journalSource={exportJournal.source}
         onDownload={() => {
           if (lastEntry) void redownloadEntry(lastEntry);
         }}
@@ -273,13 +265,9 @@ export function ReportsPage() {
       <ExportJournalModal
         open={journalOpen}
         entries={exportJournal.entries}
-        source={exportJournal.source}
         isLoading={exportJournal.isLoading}
         isError={exportJournal.isError}
         errorMessage={exportJournal.errorMessage}
-        isFallback={exportJournal.isFallback}
-        fallbackNote={exportJournal.fallbackNote}
-        contractNote={exportJournal.contractNote}
         onRetry={exportJournal.retry}
         onClose={() => setJournalOpen(false)}
       />
