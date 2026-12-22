@@ -28,7 +28,7 @@ ResponsibleScopeTier = Literal["groups", "department", "all", "admin_fallback"]
 
 
 def is_draft_status(request_status: StrEnum | str) -> bool:
-    """Проверяет, является ли статус заявки черновиком (подготовка к #104 без миграций)."""
+    """Проверяет, является ли статус заявки черновиком."""
     raw = request_status.value if isinstance(request_status, StrEnum) else request_status
     return raw == "draft"
 
@@ -243,7 +243,7 @@ def resolve_list_employee_filter(scope: AccessScope, requested_employee_id: int 
     return requested_employee_id
 
 
-def _is_account_effectively_active(account: Account) -> bool:
+def is_account_effectively_active(account: Account) -> bool:
     """Проверяет, что учётная запись активна и привязанный сотрудник (если есть) не архивирован."""
     if not account.is_active:
         return False
@@ -261,7 +261,7 @@ async def _load_active_manager_and_admin_accounts(db: AsyncSession) -> list[Acco
         )
         .order_by(Account.id.asc())
     )
-    return [acc for acc in (await db.execute(accounts_stmt)).scalars().all() if _is_account_effectively_active(acc)]
+    return [acc for acc in (await db.execute(accounts_stmt)).scalars().all() if is_account_effectively_active(acc)]
 
 
 def _select_responsible_accounts(

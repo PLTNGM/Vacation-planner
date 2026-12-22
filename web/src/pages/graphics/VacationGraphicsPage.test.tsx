@@ -555,4 +555,131 @@ describe("VacationGraphicsPage", () => {
     });
     expect(within(ganttRegion).queryByText("Сотрудник 01")).not.toBeInTheDocument();
   });
+
+  it("скрывает действия и переписку для read-only участников коллизий", async () => {
+    const requestedMessageUrls: string[] = [];
+    const crossGroupGantt = {
+      ...ganttGroup10,
+      collisions: [
+        {
+          control_group_id: 10,
+          control_group_name: "Платёжный контур",
+          role_id: 1,
+          role_name: "Аналитик",
+          role_color: "#2D6BFF",
+          kind: "collision",
+          severity: "confirmed",
+          start_date: "2026-06-01",
+          end_date: "2026-06-05",
+          working_days_count: 5,
+          active_role_members_count: 2,
+          participants: [
+            {
+              employee_id: 91,
+              full_name: "Чужой Сотрудник Первый",
+              request_id: null,
+              period_id: null,
+              request_status: "approved",
+              is_read_only: true,
+            },
+            {
+              employee_id: 92,
+              full_name: "Чужой Сотрудник Второй",
+              request_id: null,
+              period_id: null,
+              request_status: "pending",
+              is_read_only: true,
+            },
+          ],
+        },
+        {
+          control_group_id: 10,
+          control_group_name: "Платёжный контур",
+          role_id: 2,
+          role_name: "Программист",
+          role_color: "#C9A227",
+          kind: "collision",
+          severity: "potential",
+          start_date: "2026-07-06",
+          end_date: "2026-07-10",
+          working_days_count: 5,
+          active_role_members_count: 2,
+          participants: [
+            {
+              employee_id: 2,
+              full_name: "Соколов Дмитрий",
+              request_id: 103,
+              period_id: 1031,
+              request_status: "pending",
+              is_read_only: false,
+            },
+            {
+              employee_id: 93,
+              full_name: "Чужой Программист",
+              request_id: null,
+              period_id: null,
+              request_status: "approved",
+              is_read_only: true,
+            },
+          ],
+        },
+      ],
+    };
+
+    fetchMock.mockImplementation((input) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/v1/control-groups") {
+        return Promise.resolve(
+          jsonResponse({ items: groups.slice(0, 1), total: 1, limit: 200, offset: 0 }),
+        );
+      }
+      if (url.pathname === "/api/v1/calendar") {
+        return Promise.resolve(jsonResponse({ years: [], days: [] }));
+      }
+      if (url.pathname === "/api/v1/control-groups/10/gantt") {
+        return Promise.resolve(jsonResponse(crossGroupGantt));
+      }
+      if (/^\/api\/v1\/vacation-requests\/\d+\/messages$/.test(url.pathname)) {
+        requestedMessageUrls.push(url.pathname);
+        return Promise.resolve(jsonResponse([]));
+      }
+      throw new Error(`Unexpected request: ${url.pathname}${url.search}`);
+    });
+
+    renderPage();
+
+    const ganttRegion = await screen.findByRole("region", { name: "Диаграмма Ганта" });
+    await waitFor(() => {
+      expect(within(ganttRegion).getByText("Соколов Дмитрий")).toBeInTheDocument();
+    });
+
+    // Полностью read-only коллизия: нет кнопки «Запросить изменение» и нет RequestMessageFeed
+    await userEvent.click(
+      within(ganttRegion).getByRole("button", { name: /Коллизия.*Аналитик/i }),
+    );
+    const detailsPanel = screen.getByRole("complementary", { name: "Детали диаграммы" });
+    expect(within(detailsPanel).getByText("Чужой Сотрудник Первый")).toBeInTheDocument();
+    expect(
+      within(detailsPanel).queryByRole("button", { name: "Запросить изменение" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(detailsPanel).queryByRole("region", { name: "Сообщения по заявке" }),
+    ).not.toBeInTheDocument();
+    expect(requestedMessageUrls).toEqual([]);
+
+    // Смешанная коллизия: действия и лента только для редактируемого участника
+    await userEvent.click(
+      within(ganttRegion).getByRole("button", { name: /Коллизия.*Программист/i }),
+    );
+    expect(within(detailsPanel).getByText("Чужой Программист")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(requestedMessageUrls).toEqual(["/api/v1/vacation-requests/103/messages"]);
+    });
+    await userEvent.click(
+      within(detailsPanel).getByRole("button", { name: "Запросить изменение" }),
+    );
+    const modal = await screen.findByRole("dialog", { name: "Запросить изменение" });
+    expect(within(modal).getAllByText("Соколов Дмитрий").length).toBeGreaterThan(0);
+    expect(within(modal).queryByText("Чужой Программист")).not.toBeInTheDocument();
+  });
 });

@@ -936,9 +936,10 @@ export type CollisionSeverity = "potential" | "confirmed" | "warning";
 export type CollisionParticipantResponse = {
   employee_id: number;
   full_name: string;
-  request_id: number;
+  request_id: number | null;
   period_id?: number | null;
   request_status: VacationRequestStatus;
+  is_read_only?: boolean;
 };
 
 export type CollisionIntervalResponse = {

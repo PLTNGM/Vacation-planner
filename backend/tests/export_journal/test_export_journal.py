@@ -254,15 +254,21 @@ async def test_export_journal_scoping_for_groups_department_and_all(
             params={"year": 2031, "control_group_id": group_cross["id"], "department": "Бэкенд"},
         )
     ).status_code == 200
+    assert (
+        await mgr_dept.get(
+            "/api/v1/reports/vacation-schedule.xlsx",
+            params={"year": 2032, "control_group_id": group_cross["id"]},
+        )
+    ).status_code == 200
 
     all_years = {item["year"] for item in (await mgr_all.get("/api/v1/reports/export-journal")).json()["items"]}
-    assert all_years == set(range(2021, 2032))
+    assert all_years == set(range(2021, 2033))
 
     admin_years = {item["year"] for item in (await client.get("/api/v1/reports/export-journal")).json()["items"]}
-    assert admin_years == set(range(2021, 2032))
+    assert admin_years == set(range(2021, 2033))
 
     groups_years = {item["year"] for item in (await mgr_groups.get("/api/v1/reports/export-journal")).json()["items"]}
-    assert groups_years == {2022, 2025, 2030, 2031}
+    assert groups_years == {2022, 2025, 2030, 2031, 2032}
     assert (
         await mgr_groups.get("/api/v1/reports/export-journal", params={"control_group_id": group_fin["id"]})
     ).status_code == 403
@@ -272,8 +278,10 @@ async def test_export_journal_scoping_for_groups_department_and_all(
     assert empty_groups_resp.status_code == 200
     assert empty_groups_resp.json() == {"items": [], "total": 0, "limit": 50, "offset": 0}
 
+    # Чужая выгрузка (2025, group_cross, department=None) НЕ должна утекать в журнал manager(department),
+    # а собственная (2032, group_cross, department=None) видна автору.
     dept_years = {item["year"] for item in (await mgr_dept.get("/api/v1/reports/export-journal")).json()["items"]}
-    assert dept_years == {2024, 2025, 2027, 2028, 2031}
+    assert dept_years == {2024, 2027, 2028, 2031, 2032}
     assert (await mgr_dept.get("/api/v1/reports/export-journal", params={"control_group_id": group_fin["id"]})).status_code == 403
 
 
@@ -333,3 +341,27 @@ async def test_export_journal_filters_pagination_status_csv_and_download_url(cli
     assert redownload.headers["content-type"] == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
     after = (await client.get("/api/v1/reports/export-journal")).json()
     assert after["total"] == 4
+
+
+async def test_export_journal_status_filter_6_statuses_and_all(client: AsyncClient) -> None:
+    """Подмножество из 6 статусов (>50 символов) не обрезается, а все 7 статусов нормализуются в 'all'."""
+    six_statuses = ["approved", "cancelled", "pending", "rejected", "revision", "withdrawn"]
+    six_resp = await client.get(
+        "/api/v1/reports/vacation-schedule.xlsx",
+        params=[("year", "2027"), *[("status", item) for item in six_statuses]],
+    )
+    assert six_resp.status_code == 200, six_resp.text
+
+    all_statuses = [*six_statuses, "draft"]
+    all_resp = await client.get(
+        "/api/v1/reports/vacation-schedule.xlsx",
+        params=[("year", "2028"), *[("status", item) for item in all_statuses]],
+    )
+    assert all_resp.status_code == 200, all_resp.text
+
+    journal = (await client.get("/api/v1/reports/export-journal")).json()["items"]
+    by_year = {item["year"]: item["status_filter"] for item in journal}
+    expected_six = ",".join(sorted(six_statuses))
+    assert len(expected_six) > 50
+    assert by_year[2027] == expected_six
+    assert by_year[2028] == "all"

@@ -126,6 +126,7 @@ async def test_basic_collision_potential_and_confirmed(client: AsyncClient) -> N
                     "request_id": req1["id"],
                     "period_id": req1["periods"][0]["id"],
                     "request_status": "approved",
+                    "is_read_only": False,
                 },
                 {
                     "employee_id": emp2["id"],
@@ -133,6 +134,7 @@ async def test_basic_collision_potential_and_confirmed(client: AsyncClient) -> N
                     "request_id": req2["id"],
                     "period_id": req2["periods"][0]["id"],
                     "request_status": "pending",
+                    "is_read_only": False,
                 },
             ],
         }
@@ -274,6 +276,7 @@ async def test_multi_role_no_backup_and_archived_employees_excluded(client: Asyn
             "request_id": r_multi["id"],
             "period_id": r_multi["periods"][0]["id"],
             "request_status": "pending",
+            "is_read_only": False,
         }
     ]
 

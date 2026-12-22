@@ -16,9 +16,10 @@ class CollisionParticipantResponse(BaseModel):
 
     employee_id: int
     full_name: str
-    request_id: int
+    request_id: int | None = None
     period_id: int | None = None
     request_status: VacationRequestStatus
+    is_read_only: bool = False
 
 
 class CollisionIntervalResponse(BaseModel):

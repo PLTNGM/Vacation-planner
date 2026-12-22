@@ -191,6 +191,7 @@ async def test_gantt_members_sorting_primary_color_bars_compliance_and_collision
                     "request_id": req_may["id"],
                     "period_id": req_may["periods"][0]["id"],
                     "request_status": "approved",
+                    "is_read_only": False,
                 },
                 {
                     "employee_id": emp_ivanov_b["id"],
@@ -198,6 +199,7 @@ async def test_gantt_members_sorting_primary_color_bars_compliance_and_collision
                     "request_id": req_b["id"],
                     "period_id": req_b["periods"][0]["id"],
                     "request_status": "pending",
+                    "is_read_only": False,
                 },
             ],
         }
@@ -269,6 +271,7 @@ async def test_gantt_archived_members_visibility_and_collision_exclusion(client:
                     "request_id": req_active["id"],
                     "period_id": req_active["periods"][0]["id"],
                     "request_status": "approved",
+                    "is_read_only": False,
                 }
             ],
         }

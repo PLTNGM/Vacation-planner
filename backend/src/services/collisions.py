@@ -21,11 +21,15 @@ from src.schemas.collisions import (
     CollisionSeverity,
     QueryActiveVacationStatus,
 )
+from src.services.scope import AccessScope
 
 DEFAULT_ACTIVE_STATUSES: tuple[VacationRequestStatus, ...] = (
     VacationRequestStatus.PENDING,
     VacationRequestStatus.REVISION,
     VacationRequestStatus.APPROVED,
+)
+_CROSS_DEPT_VISIBLE_STATUSES: frozenset[VacationRequestStatus] = frozenset(
+    {VacationRequestStatus.PENDING, VacationRequestStatus.APPROVED}
 )
 
 
@@ -249,7 +253,7 @@ def _has_only_non_working_days_between(
     return True
 
 
-def _participant_identity_keys(interval: CollisionIntervalResponse) -> list[tuple[int, int, int | None]]:
+def _participant_identity_keys(interval: CollisionIntervalResponse) -> list[tuple[int, int | None, int | None]]:
     """Возвращает упорядоченный список ключей (employee_id, request_id, period_id) участников интервала."""
     return [(participant.employee_id, participant.request_id, participant.period_id) for participant in interval.participants]
 
@@ -410,6 +414,29 @@ def compute_collisions_from_data(
     return intervals
 
 
+def redact_collisions_for_scope(
+    intervals: Sequence[CollisionIntervalResponse],
+    scope: AccessScope | None,
+) -> list[CollisionIntervalResponse]:
+    """Скрывает request_id/period_id и помечает is_read_only участников вне дерева подразделений manager(department)."""
+    if scope is None or not scope.is_department_scoped_manager or scope.employee_ids is None:
+        return list(intervals)
+    allowed_ids = scope.employee_ids
+    return [
+        interval.model_copy(
+            update={
+                "participants": [
+                    participant.model_copy(update={"request_id": None, "period_id": None, "is_read_only": True})
+                    if participant.employee_id not in allowed_ids
+                    else participant
+                    for participant in interval.participants
+                ]
+            }
+        )
+        for interval in intervals
+    ]
+
+
 async def calculate_collisions(
     db: AsyncSession,
     *,
@@ -417,6 +444,7 @@ async def calculate_collisions(
     range_start: date | None = None,
     range_end: date | None = None,
     statuses: Sequence[VacationRequestStatus] = DEFAULT_ACTIVE_STATUSES,
+    scope: AccessScope | None = None,
 ) -> list[CollisionIntervalResponse]:
     """Загружает данные без N+1 запросов и рассчитывает коллизии взаимозаменяемости."""
     members = await load_group_role_members(db, control_group_ids=control_group_ids)
@@ -431,6 +459,9 @@ async def calculate_collisions(
         range_start=range_start,
         range_end=range_end,
     )
+    if scope is not None and scope.is_department_scoped_manager and scope.employee_ids is not None:
+        allowed_ids = scope.employee_ids
+        requests = [req for req in requests if req.employee_id in allowed_ids or req.status in _CROSS_DEPT_VISIBLE_STATUSES]
     if not requests:
         return []
 
@@ -438,13 +469,14 @@ async def calculate_collisions(
     eff_end = range_end if range_end is not None else max(req.end_date for req in requests)
     day_types_by_date = await load_calendar_day_types(db, eff_start, eff_end)
 
-    return compute_collisions_from_data(
+    intervals = compute_collisions_from_data(
         members=members,
         requests=requests,
         day_types_by_date=day_types_by_date,
         range_start=range_start,
         range_end=range_end,
     )
+    return redact_collisions_for_scope(intervals, scope)
 
 
 def _filter_collision_intervals(
@@ -475,6 +507,7 @@ async def get_group_collisions(
     statuses: Sequence[VacationRequestStatus] = DEFAULT_ACTIVE_STATUSES,
     kind: CollisionKind | None = None,
     severity: CollisionSeverity | None = None,
+    scope: AccessScope | None = None,
 ) -> list[CollisionIntervalResponse]:
     """Возвращает коллизии взаимозаменяемости и предупреждения для контрольной группы за период."""
     group = await get_entity_or_404(
@@ -492,6 +525,7 @@ async def get_group_collisions(
         range_start=range_start,
         range_end=range_end,
         statuses=statuses,
+        scope=scope,
     )
     return _filter_collision_intervals(intervals, kind=kind, severity=severity)
 
@@ -506,6 +540,7 @@ async def list_summary_collisions(
     employee_id: int | None = None,
     kind: CollisionKind | None = None,
     severity: CollisionSeverity | None = None,
+    scope: AccessScope | None = None,
 ) -> list[CollisionIntervalResponse]:
     """Возвращает сводный список коллизий и предупреждений по доступным активным контрольным группам."""
     group_ids: Sequence[int] | None
@@ -521,6 +556,7 @@ async def list_summary_collisions(
         range_start=range_start,
         range_end=range_end,
         statuses=DEFAULT_ACTIVE_STATUSES,
+        scope=scope,
     )
     return _filter_collision_intervals(
         intervals,

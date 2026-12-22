@@ -624,3 +624,128 @@ async def test_lazy_deadline_approaching_targeting_and_dedup(
             .all()
         )
     assert set(dedup_keys) == {f"deadline:{camp_id}:intake_end", f"deadline:{camp_id}:approval_end"}
+
+
+async def test_submit_does_not_self_notify_manager_or_admin(
+    db_session_factory: async_sessionmaker[AsyncSession],
+    auth_client_factory: AuthClientFactory,
+) -> None:
+    """Руководитель/админ при отправке (submit/resubmit) собственной заявки не получает уведомление сам себе."""
+    group_id, role_id = await _seed_group_and_role(db_session_factory, group_name="Руководство")
+    mgr_self_client, mgr_self_acc = await auth_client_factory(
+        system_role=SystemRole.MANAGER,
+        create_employee=True,
+        responsibility_scope=ResponsibilityScope.GROUPS,
+        scope_group_ids=(group_id,),
+    )
+    peer_mgr_client, _ = await auth_client_factory(
+        system_role=SystemRole.MANAGER,
+        create_employee=True,
+        responsibility_scope=ResponsibilityScope.GROUPS,
+        scope_group_ids=(group_id,),
+    )
+    assert mgr_self_acc.employee_id is not None
+    await _add_member(db_session_factory, group_id=group_id, employee_id=mgr_self_acc.employee_id, role_id=role_id)
+    await _grant_balance(db_session_factory, employee_id=mgr_self_acc.employee_id)
+
+    create_res = await mgr_self_client.post(
+        "/api/v1/vacation-requests",
+        json={"employee_id": mgr_self_acc.employee_id, "periods": [{"start_date": "2027-07-05", "end_date": "2027-07-11"}]},
+    )
+    assert create_res.status_code == 201, create_res.text
+    req_id = create_res.json()["id"]
+    period_id = create_res.json()["periods"][0]["id"]
+
+    # Первичная отправка (draft -> pending)
+    assert (await mgr_self_client.post(f"/api/v1/vacation-requests/{req_id}/submit")).status_code == 200
+    assert (await mgr_self_client.get("/api/v1/notifications/feed")).json()["items"] == []
+    peer_items = (await peer_mgr_client.get("/api/v1/notifications/feed")).json()["items"]
+    assert [item["type"] for item in peer_items] == ["request_submitted"]
+
+    # Возврат и повторная отправка (revision -> pending): только peer получает employee_reply
+    assert (
+        await peer_mgr_client.post(
+            f"/api/v1/vacation-requests/{req_id}/return",
+            json={"reason": "collision", "period_ids": [period_id], "comment": "Проверьте даты"},
+        )
+    ).status_code == 200
+    assert (await mgr_self_client.post(f"/api/v1/vacation-requests/{req_id}/submit")).status_code == 200
+    self_types = [item["type"] for item in (await mgr_self_client.get("/api/v1/notifications/feed")).json()["items"]]
+    assert self_types == ["request_returned"]
+    peer_types = [item["type"] for item in (await peer_mgr_client.get("/api/v1/notifications/feed")).json()["items"]]
+    assert sorted(peer_types) == ["employee_reply", "request_submitted"]
+
+
+async def test_dispatch_confirmed_collision_emits_deduplicated_problem_group_to_admins(
+    db_session_factory: async_sessionmaker[AsyncSession],
+    auth_client_factory: AuthClientFactory,
+) -> None:
+    """Подтверждённая коллизия при dispatch отправляет problem_group активным admin с дедупликацией по группе и году."""
+    admin_client, admin_acc = await auth_client_factory(system_role=SystemRole.ADMIN, create_employee=False)
+    _, inactive_admin_acc = await auth_client_factory(
+        system_role=SystemRole.ADMIN,
+        create_employee=False,
+        is_active=False,
+    )
+    _, emp1_acc = await auth_client_factory(system_role=SystemRole.EMPLOYEE, create_employee=True)
+    _, emp2_acc = await auth_client_factory(system_role=SystemRole.EMPLOYEE, create_employee=True)
+    assert emp1_acc.employee_id is not None
+    assert emp2_acc.employee_id is not None
+
+    group_id, role_id = await _seed_group_and_role(db_session_factory, group_name="Критичная группа")
+    await _add_member(db_session_factory, group_id=group_id, employee_id=emp1_acc.employee_id, role_id=role_id)
+    await _add_member(db_session_factory, group_id=group_id, employee_id=emp2_acc.employee_id, role_id=role_id)
+    mgr_client, _ = await auth_client_factory(
+        system_role=SystemRole.MANAGER,
+        create_employee=True,
+        responsibility_scope=ResponsibilityScope.GROUPS,
+        scope_group_ids=(group_id,),
+    )
+
+    await _grant_balance(db_session_factory, employee_id=emp1_acc.employee_id)
+    await _grant_balance(db_session_factory, employee_id=emp2_acc.employee_id)
+
+    future_start = date.today() + timedelta(days=45)
+    future_end = future_start + timedelta(days=6)
+    req_ids: list[int] = []
+    for emp_id in (emp1_acc.employee_id, emp2_acc.employee_id):
+        req_res = await admin_client.post(
+            "/api/v1/vacation-requests",
+            json={
+                "employee_id": emp_id,
+                "periods": [{"start_date": future_start.isoformat(), "end_date": future_end.isoformat()}],
+            },
+        )
+        assert req_res.status_code == 201
+        req_id = int(req_res.json()["id"])
+        req_ids.append(req_id)
+        assert (await admin_client.post(f"/api/v1/vacation-requests/{req_id}/submit")).status_code == 200
+
+    # 1. Только потенциальная коллизия (pending + pending) -> problem_group не создаётся.
+    assert (await mgr_client.post("/api/v1/notifications/collisions", json={"control_group_id": group_id})).status_code == 200
+    admin_pg_before = (await admin_client.get("/api/v1/notifications/feed", params={"type": "problem_group"})).json()
+    assert admin_pg_before["total"] == 0
+
+    # 2. Обе заявки утверждены (вторая с force=True) -> confirmed коллизия, dispatch шлёт problem_group только активным admin.
+    assert (await admin_client.post(f"/api/v1/vacation-requests/{req_ids[0]}/approve")).status_code == 200
+    assert (await admin_client.post(f"/api/v1/vacation-requests/{req_ids[1]}/approve", json={"force": True})).status_code == 200
+
+    assert (await mgr_client.post("/api/v1/notifications/collisions", json={"control_group_id": group_id})).status_code == 200
+    # Повторный dispatch не создаёт дубликат problem_group.
+    assert (await mgr_client.post("/api/v1/notifications/collisions", json={"control_group_id": group_id})).status_code == 200
+
+    admin_pg = (await admin_client.get("/api/v1/notifications/feed", params={"type": "problem_group"})).json()
+    assert admin_pg["total"] == 1
+    assert admin_pg["items"][0]["link"] == f"/admin/graphics?group_id={group_id}"
+    assert (await mgr_client.get("/api/v1/notifications/feed", params={"type": "problem_group"})).json()["total"] == 0
+
+    async with db_session_factory() as session:
+        rows = (
+            await session.execute(
+                select(WorkflowNotification.recipient_account_id, WorkflowNotification.dedup_key).where(
+                    WorkflowNotification.type == WorkflowNotificationType.PROBLEM_GROUP
+                )
+            )
+        ).all()
+    assert rows == [(admin_acc.id, f"problem_group:{group_id}:{future_start.year}")]
+    assert all(recipient_id != inactive_admin_acc.id for recipient_id, _ in rows)

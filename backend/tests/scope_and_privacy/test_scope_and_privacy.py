@@ -525,3 +525,127 @@ async def test_responsible_managers_priority_and_admin_fallback(
     # 6. Чужой сотрудник для employee -> 403
     outsider = await create_employee(client, "Другой", "Дмитрий", "other-rm@company.ru")
     assert (await emp_client.get(f"/api/v1/employees/{outsider['id']}/responsible-managers")).status_code == 403
+
+
+async def test_manager_department_cross_dept_collisions_hide_revision_and_redact_ids(
+    client: AsyncClient,
+    auth_client_factory: AuthClientFactory,
+) -> None:
+    """manager(department) не видит чужой revision и получает is_read_only/None ID для чужих pending|approved в коллизиях."""
+    dept_it = await _create_department(client, "ИТ-коллизии")
+    dept_fin = await _create_department(client, "Финансы-коллизии")
+    dept_it_id = int(str(dept_it["id"]))
+    dept_fin_id = int(str(dept_fin["id"]))
+
+    role = await create_role(client, "Разработчик-кросс", "#1976D2")
+    group = await create_control_group(client, "Кросс-коллизии")
+
+    emp_it = (
+        await client.post(
+            "/api/v1/employees",
+            json={"last_name": "Свой", "first_name": "Сергей", "email": "own-col@company.ru", "department_id": dept_it_id},
+        )
+    ).json()
+    emp_fin = (
+        await client.post(
+            "/api/v1/employees",
+            json={
+                "last_name": "Чужой",
+                "first_name": "Фёдор",
+                "email": "foreign-col@company.ru",
+                "department_id": dept_fin_id,
+            },
+        )
+    ).json()
+    await assign_member_roles(client, group["id"], emp_it["id"], [role["id"]])
+    await assign_member_roles(client, group["id"], emp_fin["id"], [role["id"]])
+
+    mon_pending = next_monday(date.today() + timedelta(days=20))
+    fri_pending = mon_pending + timedelta(days=4)
+    mon_rev = mon_pending + timedelta(days=14)
+    fri_rev = mon_rev + timedelta(days=4)
+    mon_appr = mon_pending + timedelta(days=28)
+    fri_appr = mon_appr + timedelta(days=4)
+
+    for emp in (emp_it, emp_fin):
+        await accrue_year(client, emp["id"], mon_appr.year)
+        if mon_pending.year != mon_appr.year:
+            await accrue_year(client, emp["id"], mon_pending.year)
+
+    # 1. pending + pending -> коллизия видна, но чужой участник помечен is_read_only=True, request_id/period_id=None
+    req_it_pending = await create_vacation_request(client, emp_it["id"], mon_pending.isoformat(), fri_pending.isoformat())
+    await create_vacation_request(client, emp_fin["id"], mon_pending.isoformat(), fri_pending.isoformat())
+
+    # 2. pending (in-dept) + revision (out-of-dept) -> коллизия должна быть скрыта для manager(department)
+    await create_vacation_request(client, emp_it["id"], mon_rev.isoformat(), fri_rev.isoformat())
+    req_fin_rev = await create_vacation_request(client, emp_fin["id"], mon_rev.isoformat(), fri_rev.isoformat())
+    rev_period_id = req_fin_rev["periods"][0]["id"]
+    ret_resp = await client.post(
+        f"/api/v1/vacation-requests/{req_fin_rev['id']}/return",
+        json={"reason": "collision", "period_ids": [rev_period_id], "comment": "Сдвиньте даты"},
+    )
+    assert ret_resp.status_code == 200, ret_resp.text
+
+    # 3. approved (in-dept) + approved (out-of-dept) -> коллизия видна, чужой участник redacted
+    req_it_appr = await create_vacation_request(client, emp_it["id"], mon_appr.isoformat(), fri_appr.isoformat())
+    req_fin_appr = await create_vacation_request(client, emp_fin["id"], mon_appr.isoformat(), fri_appr.isoformat())
+    await approve_vacation_request(client, req_it_appr["id"])
+    await approve_vacation_request(client, req_fin_appr["id"], force=True)
+
+    mgr_dept, _ = await auth_client_factory(
+        system_role=SystemRole.MANAGER,
+        create_employee=True,
+        responsibility_scope=ResponsibilityScope.DEPARTMENT,
+        scope_department_id=dept_it_id,
+    )
+
+    date_params = {"date_from": mon_pending.isoformat(), "date_to": fri_appr.isoformat()}
+    group_col_resp = await mgr_dept.get(f"/api/v1/control-groups/{group['id']}/collisions", params=date_params)
+    assert group_col_resp.status_code == 200, group_col_resp.text
+    group_cols = group_col_resp.json()
+
+    summary_col_resp = await mgr_dept.get("/api/v1/collisions", params=date_params)
+    assert summary_col_resp.status_code == 200, summary_col_resp.text
+    summary_cols = summary_col_resp.json()
+
+    gantt_resp = await mgr_dept.get(f"/api/v1/control-groups/{group['id']}/gantt", params={"year": mon_pending.year})
+    assert gantt_resp.status_code == 200, gantt_resp.text
+    gantt = gantt_resp.json()
+    gantt_cols = [item for item in gantt["collisions"] if mon_pending.isoformat() <= item["start_date"] <= fri_appr.isoformat()]
+
+    # Явный запрос status=revision не должен раскрывать чужую revision-заявку
+    rev_only_resp = await mgr_dept.get(
+        f"/api/v1/control-groups/{group['id']}/collisions",
+        params={**date_params, "status": "revision"},
+    )
+    assert rev_only_resp.status_code == 200, rev_only_resp.text
+    assert rev_only_resp.json() == []
+
+    # На Ганте у чужого сотрудника нет revision-полосы
+    gantt_members = {m["employee_id"]: m for m in gantt["members"]}
+    assert all(v["status"] != "revision" for v in gantt_members[emp_fin["id"]]["vacations"])
+
+    for source_cols in (group_cols, summary_cols, gantt_cols):
+        assert [c["start_date"] for c in source_cols] == [
+            mon_pending.isoformat(),
+            mon_appr.isoformat(),
+        ]
+        for col, expected_own_req in zip(source_cols, (req_it_pending, req_it_appr), strict=True):
+            by_emp = {p["employee_id"]: p for p in col["participants"]}
+            own_p = by_emp[emp_it["id"]]
+            foreign_p = by_emp[emp_fin["id"]]
+            assert own_p["is_read_only"] is False
+            assert own_p["request_id"] == expected_own_req["id"]
+            assert own_p["period_id"] == expected_own_req["periods"][0]["id"]
+            assert foreign_p["is_read_only"] is True
+            assert foreign_p["request_id"] is None
+            assert foreign_p["period_id"] is None
+
+    # Для admin видны все 3 коллизии (включая чужой revision) и без редактирования ID
+    admin_cols = (await client.get(f"/api/v1/control-groups/{group['id']}/collisions", params=date_params)).json()
+    assert len(admin_cols) == 3
+    admin_rev_col = next(c for c in admin_cols if c["start_date"] == mon_rev.isoformat())
+    admin_foreign = next(p for p in admin_rev_col["participants"] if p["employee_id"] == emp_fin["id"])
+    assert admin_foreign["is_read_only"] is False
+    assert admin_foreign["request_id"] == req_fin_rev["id"]
+    assert admin_foreign["period_id"] == rev_period_id

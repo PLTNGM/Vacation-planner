@@ -68,7 +68,7 @@ class ExportJournal(Base):
         nullable=True,
     )
     control_group_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
-    status_filter: Mapped[str] = mapped_column(String(50), nullable=False)
+    status_filter: Mapped[str] = mapped_column(String(100), nullable=False)
     template: Mapped[str] = mapped_column(
         String(50),
         nullable=False,
