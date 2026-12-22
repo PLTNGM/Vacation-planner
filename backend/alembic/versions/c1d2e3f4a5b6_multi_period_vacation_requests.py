@@ -1,7 +1,7 @@
 """Multi-period заявки на отпуск и 7-статусный жизненный цикл
 
 Revision ID: c1d2e3f4a5b6
-Revises: b9c4d3e2f1a0
+Revises: c7e4f1a2b3d8
 Create Date: 2026-12-22 23:10:00.000000
 
 """
@@ -15,7 +15,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "c1d2e3f4a5b6"
-down_revision: str | Sequence[str] | None = "b9c4d3e2f1a0"
+down_revision: str | Sequence[str] | None = "c7e4f1a2b3d8"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
