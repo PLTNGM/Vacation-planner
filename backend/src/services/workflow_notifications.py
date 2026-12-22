@@ -29,6 +29,7 @@ from src.schemas.notifications import (
 from src.services.campaigns import resolve_account_display_name
 from src.services.scope import (
     employee_id_in_set_condition,
+    is_account_effectively_active,
     resolve_access_scope,
     resolve_responsible_manager_accounts,
     resolve_responsible_manager_accounts_for_group,
@@ -101,13 +102,6 @@ def parse_feed_id(feed_id: str) -> tuple[NotificationFeedSource, int]:
     return source, entity_id
 
 
-def _is_account_effectively_active(account: Account) -> bool:
-    """Проверяет активность аккаунта и связанного сотрудника (если он указан)."""
-    if not account.is_active:
-        return False
-    return account.employee_id is None or (account.employee is not None and account.employee.is_active)
-
-
 async def find_active_employee_account_id(db: AsyncSession, employee_id: int) -> int | None:
     """Возвращает ID активной учётной записи сотрудника или None, если аккаунт отсутствует/архивирован."""
     stmt = (
@@ -117,7 +111,7 @@ async def find_active_employee_account_id(db: AsyncSession, employee_id: int) ->
         .limit(1)
     )
     account = (await db.execute(stmt)).scalar_one_or_none()
-    if account is None or not _is_account_effectively_active(account):
+    if account is None or not is_account_effectively_active(account):
         return None
     return account.id
 
@@ -136,7 +130,7 @@ async def find_active_account_ids_by_roles(
         .order_by(Account.id.asc())
     )
     accounts = (await db.execute(stmt)).scalars().all()
-    return [acc.id for acc in accounts if _is_account_effectively_active(acc)]
+    return [acc.id for acc in accounts if is_account_effectively_active(acc)]
 
 
 async def resolve_responsible_recipient_ids_for_employee(

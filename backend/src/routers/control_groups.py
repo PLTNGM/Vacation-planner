@@ -72,6 +72,20 @@ async def _lock_control_group_or_404(db: AsyncSession, group_id: int) -> Control
     return group
 
 
+def _record_group_archived_event(db: AsyncSession, *, group: ControlGroup, actor_account_id: int) -> None:
+    """Фиксирует событие архивации контрольной группы в журнале аудита."""
+    record_control_group_event(
+        db,
+        control_group_id=group.id,
+        event_type=ControlGroupEventType.ARCHIVED,
+        actor_account_id=actor_account_id,
+        payload={
+            "name": group.name,
+            "changes": {"is_active": {"old": True, "new": False}},
+        },
+    )
+
+
 async def _commit_control_group_or_conflict(
     db: AsyncSession,
     group: ControlGroup,
@@ -366,16 +380,7 @@ async def update_control_group(
                 payload={"changes": non_archive_changes},
             )
         if archived_transition:
-            record_control_group_event(
-                db,
-                control_group_id=group.id,
-                event_type=ControlGroupEventType.ARCHIVED,
-                actor_account_id=current_account.id,
-                payload={
-                    "name": group.name,
-                    "changes": {"is_active": {"old": True, "new": False}},
-                },
-            )
+            _record_group_archived_event(db, group=group, actor_account_id=current_account.id)
 
     before_commit: Callable[[], Awaitable[None]] | None = (
         _before_commit if (payload.is_active is not None or non_archive_changes or archived_transition) else None
@@ -396,16 +401,7 @@ async def archive_control_group(
     group = await _lock_control_group_or_404(db, group_id)
     if group.is_active:
         group.is_active = False
-        record_control_group_event(
-            db,
-            control_group_id=group.id,
-            event_type=ControlGroupEventType.ARCHIVED,
-            actor_account_id=current_account.id,
-            payload={
-                "name": group.name,
-                "changes": {"is_active": {"old": True, "new": False}},
-            },
-        )
+        _record_group_archived_event(db, group=group, actor_account_id=current_account.id)
         await reconcile_collision_notifications(db, control_group_ids=(group.id,))
         await db.commit()
 

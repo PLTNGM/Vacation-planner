@@ -311,3 +311,57 @@ async def test_request_history_access_control(
     assert own_mgr_hist.status_code == 200
     assert [item["event_type"] for item in own_mgr_hist.json()] == ["created"]
     assert own_mgr_hist.json()[0]["is_draft_event"] is True
+
+
+async def test_request_history_records_clearing_comment_to_none(
+    client: AsyncClient,
+    auth_client_factory: AuthClientFactory,
+) -> None:
+    """Очистка comment (значение -> None) записывает событие 'comment' в draft и revision."""
+    emp_client, emp_account = await auth_client_factory(system_role=SystemRole.EMPLOYEE, create_employee=True)
+    assert emp_account.employee_id is not None
+    emp_id = emp_account.employee_id
+    await seed_balance(client, employee_id=emp_id, vacation_days=28)
+
+    created = await create_draft_request(
+        emp_client,
+        employee_id=emp_id,
+        periods=[{"start_date": "2027-07-05", "end_date": "2027-07-11"}],
+        comment="Исходный комментарий",
+    )
+    req_id = int(created["id"])
+    period_id = int(created["periods"][0]["id"])
+
+    # Очистка комментария в черновике -> comment-событие с is_draft_event=True
+    clear_draft = await emp_client.patch(f"/api/v1/vacation-requests/{req_id}", json={"comment": None})
+    assert clear_draft.status_code == 200, clear_draft.text
+    assert clear_draft.json()["comment"] is None
+
+    # Добавляем комментарий, отправляем, возвращаем на доработку, очищаем комментарий -> is_draft_event=False
+    set_comment = await emp_client.patch(f"/api/v1/vacation-requests/{req_id}", json={"comment": "Комментарий к заявке"})
+    assert set_comment.status_code == 200
+    assert (await emp_client.post(f"/api/v1/vacation-requests/{req_id}/submit")).status_code == 200
+    assert (
+        await client.post(
+            f"/api/v1/vacation-requests/{req_id}/return",
+            json={"reason": "other", "period_ids": [period_id], "comment": "Поправьте"},
+        )
+    ).status_code == 200
+
+    clear_rev = await emp_client.patch(f"/api/v1/vacation-requests/{req_id}", json={"comment": None})
+    assert clear_rev.status_code == 200, clear_rev.text
+    assert clear_rev.json()["comment"] is None
+
+    hist = (await emp_client.get(f"/api/v1/vacation-requests/{req_id}/history")).json()
+    comment_events = [item for item in hist if item["event_type"] == "comment"]
+    assert len(comment_events) == 3
+
+    rev_clear_event = comment_events[0]
+    assert rev_clear_event["is_draft_event"] is False
+    assert rev_clear_event["comment"] is None
+    assert rev_clear_event["payload"] == {"field": "comment", "old": "Комментарий к заявке", "new": None}
+
+    draft_clear_event = comment_events[2]
+    assert draft_clear_event["is_draft_event"] is True
+    assert draft_clear_event["comment"] is None
+    assert draft_clear_event["payload"] == {"field": "comment", "old": "Исходный комментарий", "new": None}

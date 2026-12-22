@@ -421,6 +421,12 @@ function SelectionPanel({
     );
   } else if (selection.type === "collision") {
     const { collision } = selection;
+    const editableParticipants = collision.participants.filter(
+      (participant) => !participant.is_read_only && participant.request_id != null,
+    );
+    const editableRequestIds = editableParticipants
+      .map((participant) => participant.request_id)
+      .filter((id): id is number => id != null);
     eyebrow = "Коллизия";
     title = getCollisionKindLabel(collision.kind);
     body = (
@@ -459,7 +465,7 @@ function SelectionPanel({
         <ul className="mt-2 space-y-1.5">
           {collision.participants.map((participant) => (
             <li
-              key={`${participant.employee_id}-${participant.request_id}`}
+              key={`${participant.employee_id}-${participant.request_id ?? "ro"}-${participant.period_id ?? "none"}`}
               className="flex items-center justify-between gap-2 rounded-[8px] border border-line-soft px-2.5 py-2 text-[11.5px]"
             >
               <span className="min-w-0 truncate font-semibold text-ink">
@@ -469,7 +475,7 @@ function SelectionPanel({
             </li>
           ))}
         </ul>
-        {!readOnly && collision.participants.length > 0 ? (
+        {!readOnly && editableParticipants.length > 0 ? (
           <div className="mt-4">
             <Button
               disabled={!onRequestChange}
@@ -486,10 +492,8 @@ function SelectionPanel({
             </Button>
           </div>
         ) : null}
-        {!readOnly ? (
-          <RequestMessageFeed
-            requestIds={collision.participants.map((participant) => participant.request_id)}
-          />
+        {!readOnly && editableRequestIds.length > 0 ? (
+          <RequestMessageFeed requestIds={editableRequestIds} />
         ) : null}
       </>
     );

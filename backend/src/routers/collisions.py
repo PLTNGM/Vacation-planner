@@ -96,6 +96,7 @@ async def get_control_group_collisions_endpoint(
         statuses=normalize_active_statuses(statuses),
         kind=kind,
         severity=severity,
+        scope=scope,
     )
 
 
@@ -137,4 +138,5 @@ async def list_collisions_endpoint(
         employee_id=employee_id,
         kind=kind,
         severity=severity,
+        scope=scope,
     )

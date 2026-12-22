@@ -13,18 +13,20 @@ from src.services.employees import normalize_department_filter
 from src.services.scope import AccessScope
 
 MAX_DOWNLOAD_URL_LENGTH = 500
-MAX_STATUS_FILTER_LENGTH = 50
 EXPORT_DOWNLOAD_PATH = "/api/v1/reports/vacation-schedule.xlsx"
+_ALL_REQUEST_STATUS_VALUES: frozenset[str] = frozenset(item.value for item in VacationRequestStatus)
 
 
 def format_export_status_filter(statuses: Sequence[VacationRequestStatus]) -> str:
-    """Сериализует набор статусов выгрузки в компактный код для export_journal.status_filter."""
+    """Сериализует набор статусов выгрузки в код для export_journal.status_filter."""
     unique_values = {item.value for item in statuses}
     if not unique_values or unique_values == {VacationRequestStatus.APPROVED.value}:
         return "approved"
     if unique_values == {VacationRequestStatus.APPROVED.value, VacationRequestStatus.PENDING.value}:
         return "approved_pending"
-    return ",".join(sorted(unique_values))[:MAX_STATUS_FILTER_LENGTH]
+    if unique_values == _ALL_REQUEST_STATUS_VALUES:
+        return "all"
+    return ",".join(sorted(unique_values))
 
 
 def build_export_download_url(
@@ -130,32 +132,29 @@ async def _build_journal_scope_condition(
             return None
         subtree_dept_names = await _load_department_names_lower(db, scope.department_ids)
         group_ids = scope.group_ids or frozenset()
-        clauses: list[ColumnElement[bool]] = [own_unfiltered_clause]
+        clauses: list[ColumnElement[bool]] = [ExportJournal.user_account_id == current_account.id]
         if subtree_dept_names:
-            clauses.append(
-                and_(
-                    ExportJournal.control_group_id.is_(None),
-                    ExportJournal.department.is_not(None),
-                    func.lower(ExportJournal.department).in_(subtree_dept_names),
-                )
+            dept_match = and_(
+                ExportJournal.department.is_not(None),
+                func.lower(ExportJournal.department).in_(subtree_dept_names),
             )
-        if group_ids:
-            clauses.append(
-                and_(
-                    ExportJournal.control_group_id.is_not(None),
-                    ExportJournal.department.is_(None),
-                    ExportJournal.control_group_id.in_(group_ids),
+            if group_ids:
+                clauses.append(
+                    and_(
+                        dept_match,
+                        or_(
+                            ExportJournal.control_group_id.is_(None),
+                            ExportJournal.control_group_id.in_(group_ids),
+                        ),
+                    )
                 )
-            )
-        if group_ids and subtree_dept_names:
-            clauses.append(
-                and_(
-                    ExportJournal.control_group_id.is_not(None),
-                    ExportJournal.department.is_not(None),
-                    ExportJournal.control_group_id.in_(group_ids),
-                    func.lower(ExportJournal.department).in_(subtree_dept_names),
+            else:
+                clauses.append(
+                    and_(
+                        dept_match,
+                        ExportJournal.control_group_id.is_(None),
+                    )
                 )
-            )
         return or_(*clauses)
 
     return None

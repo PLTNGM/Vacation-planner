@@ -33,12 +33,14 @@ function buildChangeTarget(context: GanttRequestChangeContext): ChangeRequestTar
       dateFrom: collision.start_date,
       dateTo: collision.end_date,
       source: "collision",
-      recipients: collision.participants.map((participant) => ({
-        employeeId: participant.employee_id,
-        fullName: participant.full_name,
-        requestId: participant.request_id,
-        requestStatus: participant.request_status,
-      })),
+      recipients: collision.participants
+        .filter((participant) => !participant.is_read_only && participant.request_id != null)
+        .map((participant) => ({
+          employeeId: participant.employee_id,
+          fullName: participant.full_name,
+          requestId: participant.request_id,
+          requestStatus: participant.request_status,
+        })),
     };
   }
 

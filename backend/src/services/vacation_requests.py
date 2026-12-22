@@ -584,14 +584,18 @@ async def update_vacation_request(
         )
         if request.status == VacationRequestStatus.REVISION:
             await reconcile_collision_notifications(db, employee_id=employee.id)
-    elif comment_changed and payload.comment is not None:
+    elif comment_changed:
         record_vacation_request_event(
             db,
             request_id=request.id,
             event_type=VacationRequestEventType.COMMENT,
             actor_account_id=actor_account_id,
             comment=payload.comment,
-            payload={"field": "comment"},
+            payload={
+                "field": "comment",
+                "old": old_comment,
+                "new": payload.comment,
+            },
             is_draft_event=is_draft_event,
         )
 
@@ -791,7 +795,11 @@ async def submit_vacation_request(
     await db.flush()
     await reconcile_collision_notifications(db, employee_id=employee.id)
 
-    recipient_ids = await resolve_responsible_recipient_ids_for_employee(db, employee.id)
+    recipient_ids = await resolve_responsible_recipient_ids_for_employee(
+        db,
+        employee.id,
+        exclude_account_id=actor_account_id,
+    )
     if was_revision:
         await emit_workflow_notifications(
             db,

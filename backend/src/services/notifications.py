@@ -6,6 +6,7 @@ from sqlalchemy import ColumnElement, Select, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from src.models.account import SystemRole
 from src.models.collision_notification import (
     CollisionNotification,
     NotificationSeverity,
@@ -36,6 +37,7 @@ from src.services.scope import (
 )
 from src.services.workflow_notifications import (
     emit_workflow_notifications,
+    find_active_account_ids_by_roles,
     resolve_responsible_recipient_ids_for_group,
 )
 
@@ -338,6 +340,25 @@ async def dispatch_collision_notifications(
                 actor_account_id=actor_account_id,
                 link=f"/admin/graphics?group_id={group.id}",
             )
+
+        confirmed_intervals = [interval for interval in target_intervals if interval.severity == "confirmed"]
+        if confirmed_intervals:
+            admin_recipient_ids = await find_active_account_ids_by_roles(db, (SystemRole.ADMIN,))
+            if admin_recipient_ids:
+                for year in sorted({interval.start_date.year for interval in confirmed_intervals}):
+                    year_count = sum(1 for interval in confirmed_intervals if interval.start_date.year == year)
+                    await emit_workflow_notifications(
+                        db,
+                        recipient_account_ids=admin_recipient_ids,
+                        notification_type=WorkflowNotificationType.PROBLEM_GROUP,
+                        title=f"Проблемная группа «{group.name}» ({year})",
+                        notification_text=(
+                            f"В группе «{group.name}» обнаружены подтверждённые коллизии ({year_count}) за {year} год."
+                        ),
+                        actor_account_id=actor_account_id,
+                        link=f"/admin/graphics?group_id={group.id}",
+                        dedup_key=f"problem_group:{group.id}:{year}",
+                    )
 
     await db.commit()
     item_ids = [notif.id for notif in touched_notifications]

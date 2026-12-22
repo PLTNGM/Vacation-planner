@@ -23,6 +23,7 @@ from src.services.collisions import (
     compute_collisions_from_data,
     count_working_days,
     load_calendar_day_types,
+    redact_collisions_for_scope,
 )
 from src.services.compliance import evaluate_employees_compliance
 from src.services.employees import EMPLOYEE_ORDER_BY
@@ -238,13 +239,16 @@ async def get_control_group_gantt(
     if is_employee_view:
         collisions: list[CollisionIntervalResponse] = []
     else:
-        collisions = _compute_gantt_collisions(
-            group,
-            included_members,
-            all_visible_bars,
-            day_types_by_date,
-            year_start=year_start,
-            year_end=year_end,
+        collisions = redact_collisions_for_scope(
+            _compute_gantt_collisions(
+                group,
+                included_members,
+                all_visible_bars,
+                day_types_by_date,
+                year_start=year_start,
+                year_end=year_end,
+            ),
+            scope,
         )
 
     members_response = [
