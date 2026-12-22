@@ -94,7 +94,7 @@ export function ApprovalResultModal({
                 </li>
               ))}
             </ul>
-            <Button className="mt-2" size="sm" onClick={onForceApprove} disabled={isLoading}>
+            <Button className="mt-2" onClick={onForceApprove} disabled={isLoading}>
               {isLoading
                 ? "Согласование..."
                 : `Согласовать с коллизией (${forceable.length})`}

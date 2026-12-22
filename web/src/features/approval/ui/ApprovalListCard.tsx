@@ -152,7 +152,7 @@ export function ApprovalListCard({
             </span>
           ) : null}
           <Button
-            size="sm"
+           
             className="h-8 text-[11px]"
             onClick={onApproveSelected}
             disabled={selectedCount === 0 || isApproving}
@@ -177,7 +177,7 @@ export function ApprovalListCard({
           <p className="text-[11.5px] leading-[15px] text-danger">
             {errorMessage ?? "Не удалось загрузить заявки. Проверьте соединение и попробуйте снова."}
           </p>
-          <Button variant="secondary" size="sm" className="h-8 text-[11px]" onClick={onRetry}>
+          <Button variant="secondary" className="h-8 text-[11px]" onClick={onRetry}>
             Повторить
           </Button>
         </div>

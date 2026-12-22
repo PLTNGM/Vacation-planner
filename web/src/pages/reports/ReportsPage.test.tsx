@@ -380,10 +380,10 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
   });
 
   it("показывает загрузку и пустое состояние серверного журнала (R6)", async () => {
-    let resolveJournal: ((response: Response) => void) | null = null;
+    const journalDeferred: { resolve?: (response: Response) => void } = {};
     journalHandler = () =>
       new Promise<Response>((resolve) => {
-        resolveJournal = resolve;
+        journalDeferred.resolve = resolve;
       });
 
     renderReports();
@@ -397,7 +397,7 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
       within(loadingDialog).getByLabelText("Загрузка журнала выгрузок"),
     ).toBeInTheDocument();
 
-    resolveJournal?.(
+    journalDeferred.resolve?.(
       jsonResponse({ items: [], total: 0, limit: 50, offset: 0 }),
     );
     await waitFor(() => {

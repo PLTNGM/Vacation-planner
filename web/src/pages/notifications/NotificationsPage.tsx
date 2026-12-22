@@ -155,7 +155,7 @@ export function NotificationsPage() {
             <p className="text-[11.5px] leading-[15px] text-danger">{errorMessage}</p>
             <Button
               variant="secondary"
-              size="sm"
+             
               className="h-8 text-[11px]"
               onClick={() => {
                 void refetch();
@@ -227,7 +227,7 @@ export function NotificationsPage() {
                 {!notification.isRead && notification.collisionNotificationId != null ? (
                   <Button
                     variant="secondary"
-                    size="sm"
+                   
                     aria-label={`Отметить прочитанным: ${notification.title}`}
                     className="h-8 shrink-0 text-[11px]"
                     onClick={() =>

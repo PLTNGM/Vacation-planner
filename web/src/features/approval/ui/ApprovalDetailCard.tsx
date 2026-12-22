@@ -68,7 +68,7 @@ export function ApprovalDetailCard({
             {onOpenHistory ? (
               <Button
                 variant="secondary"
-                size="sm"
+               
                 onClick={onOpenHistory}
                 className="h-8 text-[11px]"
               >
@@ -78,7 +78,7 @@ export function ApprovalDetailCard({
             ) : null}
             <Button
               variant="secondary"
-              size="sm"
+             
               onClick={onOpenGantt}
               className="h-8 text-[11px]"
             >
