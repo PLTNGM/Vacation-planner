@@ -21,6 +21,10 @@ import { useNavigate } from "react-router-dom";
 import { useCalendarQuery } from "@/entities/calendar";
 import { useAllControlGroupsQuery } from "@/entities/control-group";
 import { useControlGroupGanttQueries } from "@/entities/gantt";
+import {
+  RequestMessageFeed,
+  useMockWorkflow,
+} from "@/features/manager-workflow";
 import { isApiError } from "@/shared/api/errors";
 import type {
   CollisionIntervalResponse,
@@ -96,8 +100,19 @@ export type GanttVacationActionContext = {
   vacation: GanttVacationBarResponse;
 };
 
+export type GanttCollisionActionContext = {
+  group: ControlGroupGanttResponse;
+  collision: CollisionIntervalResponse;
+};
+
+export type GanttRequestChangeContext =
+  | ({ kind: "vacation" } & GanttVacationActionContext)
+  | ({ kind: "collision" } & GanttCollisionActionContext);
+
 type VacationGanttProps = {
   year: number;
+  /** Точка входа R3: запрос изменения по периоду или коллизии. */
+  onRequestChange?: (context: GanttRequestChangeContext) => void;
   /** Точка входа R3: сообщение сотруднику по выбранному периоду. */
   onMessageEmployee?: (context: GanttVacationActionContext) => void;
   /** Точка входа R5: возврат периода на доработку. */
@@ -127,7 +142,11 @@ const COLLISIONS_ROW_HEIGHT = 32;
 const MEMBER_ROW_HEIGHT = 44;
 const EMPTY_ROW_HEIGHT = 40;
 
-function StatusBadge({ status }: { status: VacationRequestStatus }) {
+function getStatusLabel(status: VacationRequestStatus | "revision"): string {
+  return status === "revision" ? "На доработке" : GANTT_STATUS_LABELS[status];
+}
+
+function StatusBadge({ status }: { status: VacationRequestStatus | "revision" }) {
   return (
     <span
       className={cn(
@@ -136,10 +155,12 @@ function StatusBadge({ status }: { status: VacationRequestStatus }) {
           ? "bg-ink text-onDark"
           : status === "pending"
             ? "bg-accent-soft text-ink"
-            : "bg-surface-muted text-muted",
+            : status === "revision"
+              ? "bg-[#FFF3D6] text-[#8A6D00]"
+              : "bg-surface-muted text-muted",
       )}
     >
-      {GANTT_STATUS_LABELS[status]}
+      {getStatusLabel(status)}
     </span>
   );
 }
@@ -290,27 +311,31 @@ function SelectionPanel({
   selection,
   groups,
   onClose,
+  onRequestChange,
   onMessageEmployee,
   onReturnForRevision,
 }: {
   selection: Exclude<GanttSelection, null>;
   groups: readonly ControlGroupGanttResponse[];
   onClose: () => void;
+  onRequestChange?: (context: GanttRequestChangeContext) => void;
   onMessageEmployee?: (context: GanttVacationActionContext) => void;
   onReturnForRevision?: (context: GanttVacationActionContext) => void;
 }) {
+  const workflow = useMockWorkflow();
   let eyebrow = "";
   let title = "";
   let body: ReactNode = null;
 
   if (selection.type === "vacation") {
     const { member, vacation } = selection;
+    const effectiveStatus = workflow.statusOverrides[vacation.request_id] ?? vacation.status;
     eyebrow = "Период отпуска";
     title = member.full_name;
     body = (
       <>
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <StatusBadge status={vacation.status} />
+          <StatusBadge status={effectiveStatus} />
           <span className="text-[11px] leading-[14px] text-muted">
             {formatDateRange(vacation.start_date, vacation.end_date)}
           </span>
@@ -331,6 +356,20 @@ function SelectionPanel({
         ) : null}
         <ComplianceBlock member={member} />
         <div className="mt-4 flex flex-col gap-2">
+          <Button
+            disabled={!onRequestChange}
+            onClick={() =>
+              onRequestChange?.({
+                kind: "vacation",
+                group: selection.group,
+                member,
+                vacation,
+              })
+            }
+          >
+            <MessageSquare aria-hidden size={15} strokeWidth={1.6} />
+            Запросить изменение
+          </Button>
           <Button
             variant="secondary"
             disabled={!onMessageEmployee}
@@ -360,6 +399,7 @@ function SelectionPanel({
             Вернуть на доработку
           </Button>
         </div>
+        <RequestMessageFeed requestIds={[vacation.request_id]} />
       </>
     );
   } else if (selection.type === "collision") {
@@ -408,10 +448,35 @@ function SelectionPanel({
               <span className="min-w-0 truncate font-semibold text-ink">
                 {participant.full_name}
               </span>
-              <StatusBadge status={participant.request_status} />
+              <StatusBadge
+                status={
+                  workflow.statusOverrides[participant.request_id] ??
+                  participant.request_status
+                }
+              />
             </li>
           ))}
         </ul>
+        {collision.participants.length > 0 ? (
+          <div className="mt-4">
+            <Button
+              disabled={!onRequestChange}
+              onClick={() =>
+                onRequestChange?.({
+                  kind: "collision",
+                  group: selection.group,
+                  collision,
+                })
+              }
+            >
+              <MessageSquare aria-hidden size={15} strokeWidth={1.6} />
+              Запросить изменение
+            </Button>
+          </div>
+        ) : null}
+        <RequestMessageFeed
+          requestIds={collision.participants.map((participant) => participant.request_id)}
+        />
       </>
     );
   } else if (selection.type === "date") {
@@ -538,11 +603,13 @@ function SelectionPanel({
 /** Диаграмма Ганта по контрольным группам за выбранный год (C5 / R2, режим «Диаграмма»). */
 export function VacationGantt({
   year,
+  onRequestChange,
   onMessageEmployee,
   onReturnForRevision,
   onCheckFill,
 }: VacationGanttProps) {
   const navigate = useNavigate();
+  const workflow = useMockWorkflow();
   const groupsQuery = useAllControlGroupsQuery({ status: "active" });
   const calendarQuery = useCalendarQuery({ year });
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -1381,15 +1448,22 @@ export function VacationGantt({
                           selection.vacation.request_id === vacation.request_id &&
                           selection.member.employee_id === member.employee_id &&
                           selection.group.control_group_id === group.control_group_id;
+                        const effectiveStatus =
+                          workflow.statusOverrides[vacation.request_id] ?? vacation.status;
+                        const effectiveStatusLabel = getStatusLabel(effectiveStatus);
                         return (
                           <button
                             key={vacation.request_id}
                             type="button"
-                            title={getVacationBarTitle(member, vacation)}
+                            title={getVacationBarTitle(
+                              member,
+                              vacation,
+                              effectiveStatusLabel,
+                            )}
                             aria-label={`${member.full_name}: ${formatDateRange(
                               vacation.start_date,
                               vacation.end_date,
-                            )} — ${GANTT_STATUS_LABELS[vacation.status]}`}
+                            )} — ${effectiveStatusLabel}`}
                             aria-pressed={selected}
                             onClick={(event) => {
                               event.stopPropagation();
@@ -1407,7 +1481,8 @@ export function VacationGantt({
                             }}
                             className={cn(
                               "absolute top-1/2 z-10 h-6 -translate-y-1/2 rounded-[6px] border border-white/50 shadow-sm transition hover:brightness-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
-                              vacation.status === "pending" &&
+                              (effectiveStatus === "pending" ||
+                                effectiveStatus === "revision") &&
                                 "opacity-65 [background-image:repeating-linear-gradient(135deg,transparent_0,transparent_4px,rgba(255,255,255,0.4)_4px,rgba(255,255,255,0.4)_8px)]",
                               selected && "ring-2 ring-ink ring-offset-1",
                             )}
@@ -1429,6 +1504,7 @@ export function VacationGantt({
             selection={selection}
             groups={filteredGroups}
             onClose={() => setSelection(null)}
+            onRequestChange={onRequestChange}
             onMessageEmployee={onMessageEmployee}
             onReturnForRevision={onReturnForRevision}
           />

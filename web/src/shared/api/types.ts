@@ -256,6 +256,23 @@ export type CollisionNotificationResponse = {
   updated_at: string;
 };
 
+export type CollisionNotificationDispatchRequest = {
+  control_group_id: number;
+  role_id?: number | null;
+  date_from?: string | null;
+  date_to?: string | null;
+  recipient_employee_ids?: number[] | null;
+  sender_employee_id?: number | null;
+  message?: string | null;
+};
+
+export type CollisionNotificationDispatchResponse = {
+  created: number;
+  updated: number;
+  skipped: number;
+  items: CollisionNotificationResponse[];
+};
+
 export type CollisionNotificationListResponse = {
   items: CollisionNotificationResponse[];
   total: number;

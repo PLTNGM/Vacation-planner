@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@/app/providers/ToastProvider";
 import { YearProvider } from "@/app/providers/YearProvider";
 
+import { resetMockWorkflowStore } from "@/features/manager-workflow";
+
 import { VacationGraphicsPage } from "./VacationGraphicsPage";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -158,6 +160,7 @@ describe("VacationGraphicsPage", () => {
   const fetchMock = vi.fn<typeof fetch>();
 
   beforeEach(() => {
+    resetMockWorkflowStore();
     vi.stubGlobal("fetch", fetchMock);
     fetchMock.mockImplementation((input) => {
       const url = new URL(String(input), "http://localhost");
@@ -255,13 +258,97 @@ describe("VacationGraphicsPage", () => {
     const returnButton = within(detailsPanel).getByRole("button", {
       name: "Вернуть на доработку",
     });
+    const requestChangeButton = within(detailsPanel).getByRole("button", {
+      name: "Запросить изменение",
+    });
     expect(messageButton).toBeEnabled();
     expect(returnButton).toBeEnabled();
+    expect(requestChangeButton).toBeEnabled();
 
     await userEvent.click(messageButton);
-    expect(await screen.findByText("Сообщение сотруднику")).toBeInTheDocument();
+    const modal = await screen.findByRole("dialog", { name: "Запросить изменение" });
+    expect(
+      within(modal).getAllByText("6 июля 2026 — 19 июля 2026").length,
+    ).toBeGreaterThan(0);
+    await userEvent.click(within(modal).getByRole("button", { name: "Отмена" }));
+
     await userEvent.click(returnButton);
     expect(await screen.findByText("Возврат на доработку")).toBeInTheDocument();
+  });
+
+  it("отправляет запрос изменения через API уведомлений и обновляет демо-статус периода", async () => {
+    fetchMock.mockImplementation((input, init) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/v1/notifications/collisions" && init?.method === "POST") {
+        return Promise.resolve(
+          jsonResponse({
+            created: 1,
+            updated: 0,
+            skipped: 0,
+            items: [],
+          }),
+        );
+      }
+      if (url.pathname === "/api/v1/control-groups") {
+        return Promise.resolve(
+          jsonResponse({ items: groups, total: groups.length, limit: 200, offset: 0 }),
+        );
+      }
+      if (url.pathname === "/api/v1/calendar") {
+        return Promise.resolve(jsonResponse({ years: [], days: [] }));
+      }
+      if (url.pathname === "/api/v1/control-groups/10/gantt") {
+        return Promise.resolve(jsonResponse(ganttGroup10));
+      }
+      if (url.pathname === "/api/v1/control-groups/11/gantt") {
+        return Promise.resolve(jsonResponse(ganttGroup11));
+      }
+      throw new Error(`Unexpected request: ${url.pathname}${url.search}`);
+    });
+
+    renderPage();
+
+    const ganttRegion = await screen.findByRole("region", { name: "Диаграмма Ганта" });
+    await waitFor(() => {
+      expect(within(ganttRegion).getByText("Соколов Дмитрий")).toBeInTheDocument();
+    });
+
+    await userEvent.click(
+      within(ganttRegion).getByRole("button", {
+        name: /Соколов Дмитрий: 6 июля 2026 — 19 июля 2026/,
+      }),
+    );
+    const detailsPanel = screen.getByRole("complementary", { name: "Детали диаграммы" });
+    await userEvent.click(
+      within(detailsPanel).getByRole("button", { name: "Запросить изменение" }),
+    );
+
+    const modal = await screen.findByRole("dialog", { name: "Запросить изменение" });
+    await userEvent.click(within(modal).getByRole("button", { name: "Отправить" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Запросить изменение" })).not.toBeInTheDocument();
+    });
+
+    const postCall = fetchMock.mock.calls.find(
+      ([input, init]) =>
+        new URL(String(input), "http://localhost").pathname === "/api/v1/notifications/collisions" &&
+        init?.method === "POST",
+    );
+    expect(postCall).toBeDefined();
+    const payload = JSON.parse(String(postCall?.[1]?.body)) as Record<string, unknown>;
+    expect(payload).toMatchObject({
+      control_group_id: 10,
+      role_id: 2,
+      date_from: "2026-07-06",
+      date_to: "2026-07-19",
+      recipient_employee_ids: [2],
+    });
+    expect(String(payload.message)).toContain("Просим изменить период отпуска");
+
+    expect(await screen.findByText("Запрос на изменение отправлен")).toBeInTheDocument();
+    expect(await screen.findByText("На доработке")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Сообщения по заявке" })).toBeInTheDocument();
   });
 
   it("показывает пустое состояние «Нет данных за год» и ведёт на проверку заполнения", async () => {

@@ -373,9 +373,10 @@ export function getCollisionBarClass(severity: CollisionSeverity): string {
 export function getVacationBarTitle(
   member: GanttMemberResponse,
   vacation: GanttVacationBarResponse,
+  statusLabel?: string,
 ): string {
   return `${member.full_name}: ${formatDateRange(vacation.start_date, vacation.end_date)} · ${
-    GANTT_STATUS_LABELS[vacation.status]
+    statusLabel ?? GANTT_STATUS_LABELS[vacation.status]
   } · ${vacation.calendar_days} календ. дн., ${vacation.vacation_days} отпускных, ${
     vacation.working_days
   } раб.`;

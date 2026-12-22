@@ -1,12 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import type {
+  CollisionNotificationDispatchRequest,
   CollisionNotificationListResponse,
   NotificationListQueryParams,
   NotificationReadAllRequest,
 } from "@/shared/api/types";
 
 import {
+  dispatchCollisionNotifications,
   fetchNotifications,
   markAllNotificationsRead,
   markNotificationRead,
@@ -47,6 +49,19 @@ export function useMarkAllNotificationsReadMutation() {
 
   return useMutation({
     mutationFn: (payload: NotificationReadAllRequest) => markAllNotificationsRead(payload),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: notificationKeys.all });
+    },
+  });
+}
+
+/** Мутация отправки уведомлений участникам коллизий (R3). */
+export function useDispatchCollisionNotificationsMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (payload: CollisionNotificationDispatchRequest) =>
+      dispatchCollisionNotifications(payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: notificationKeys.all });
     },
