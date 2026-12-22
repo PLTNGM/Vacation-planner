@@ -1,0 +1,25 @@
+export {
+  CANCEL_APPROVAL_NOTIFICATION_STUB,
+  composeRevisionComment,
+  createReturnTargetFromPeriod,
+  createRevisionPeriod,
+  formatRevisionPeriod,
+  getRevisionReason,
+  REVISION_FORM_LIMITS,
+  REVISION_NOTIFICATION_STUB,
+  REVISION_REASONS,
+  validateReturnForRevision,
+  type ReturnForRevisionMode,
+  type ReturnForRevisionPayload,
+  type ReturnForRevisionResult,
+  type ReturnForRevisionTarget,
+  type ReturnForRevisionValidation,
+  type RevisionPeriod,
+  type RevisionReason,
+  type RevisionReasonCode,
+  type RevisionRequestStatus,
+} from "./model/revision";
+export {
+  ReturnForRevisionModal,
+  type ReturnForRevisionModalProps,
+} from "./ui/ReturnForRevisionModal";

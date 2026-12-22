@@ -7,7 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@/app/providers/ToastProvider";
 import { YearProvider } from "@/app/providers/YearProvider";
 
-import { resetMockWorkflowStore } from "@/features/manager-workflow";
+import {
+  getMockWorkflowSnapshot,
+  resetMockWorkflowStore,
+} from "@/features/manager-workflow";
 
 import { VacationGraphicsPage } from "./VacationGraphicsPage";
 
@@ -273,7 +276,97 @@ describe("VacationGraphicsPage", () => {
     await userEvent.click(within(modal).getByRole("button", { name: "Отмена" }));
 
     await userEvent.click(returnButton);
-    expect(await screen.findByText("Возврат на доработку")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("dialog", { name: "Вернуть заявку на доработку" }),
+    ).toBeInTheDocument();
+  });
+
+  it("возвращает период на доработку через reject API с причиной и периодами (R5)", async () => {
+    const rejectBodies: Record<string, unknown>[] = [];
+    fetchMock.mockImplementation((input, init) => {
+      const url = new URL(String(input), "http://localhost");
+      if (
+        url.pathname === "/api/v1/vacation-requests/103/reject" &&
+        init?.method === "POST"
+      ) {
+        rejectBodies.push(JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>);
+        return Promise.resolve(
+          jsonResponse({
+            ...ganttGroup10.members[1].vacations[0],
+            id: 103,
+            employee_id: 2,
+            employee_full_name: "Соколов Дмитрий",
+            status: "rejected",
+          }),
+        );
+      }
+      if (url.pathname === "/api/v1/control-groups") {
+        return Promise.resolve(
+          jsonResponse({ items: groups, total: groups.length, limit: 200, offset: 0 }),
+        );
+      }
+      if (url.pathname === "/api/v1/calendar") {
+        return Promise.resolve(jsonResponse({ years: [], days: [] }));
+      }
+      if (url.pathname === "/api/v1/control-groups/10/gantt") {
+        return Promise.resolve(jsonResponse(ganttGroup10));
+      }
+      if (url.pathname === "/api/v1/control-groups/11/gantt") {
+        return Promise.resolve(jsonResponse(ganttGroup11));
+      }
+      throw new Error(`Unexpected request: ${url.pathname}${url.search}`);
+    });
+
+    renderPage();
+
+    const ganttRegion = await screen.findByRole("region", { name: "Диаграмма Ганта" });
+    await waitFor(() => {
+      expect(within(ganttRegion).getByText("Соколов Дмитрий")).toBeInTheDocument();
+    });
+
+    await userEvent.click(
+      within(ganttRegion).getByRole("button", {
+        name: /Соколов Дмитрий: 6 июля 2026 — 19 июля 2026/,
+      }),
+    );
+    const detailsPanel = screen.getByRole("complementary", { name: "Детали диаграммы" });
+    await userEvent.click(
+      within(detailsPanel).getByRole("button", { name: "Вернуть на доработку" }),
+    );
+
+    const modal = await screen.findByRole("dialog", { name: "Вернуть заявку на доработку" });
+    expect(
+      within(modal).getByText(/Уведомление сотруднику «Заявка возвращена на доработку»/),
+    ).toBeInTheDocument();
+
+    // Без причины отправить нельзя
+    await userEvent.click(within(modal).getByRole("button", { name: "Отправить" }));
+    expect(
+      within(modal).getByText("Укажите причину возврата заявки."),
+    ).toBeInTheDocument();
+    expect(rejectBodies).toHaveLength(0);
+
+    await userEvent.click(within(modal).getByLabelText(/Коллизия взаимозаменяемости/));
+    await userEvent.type(
+      within(modal).getByLabelText(/Комментарий/),
+      "Выберите другие даты или согласуйте замену",
+    );
+    await userEvent.click(within(modal).getByRole("button", { name: "Отправить" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Вернуть заявку на доработку" })).not.toBeInTheDocument();
+    });
+
+    expect(rejectBodies).toHaveLength(1);
+    expect(String(rejectBodies[0].comment)).toContain("Причина возврата: Коллизия взаимозаменяемости");
+    expect(String(rejectBodies[0].comment)).toContain("Периоды к изменению: 6 июля 2026 — 19 июля 2026");
+    expect(String(rejectBodies[0].comment)).toContain("Выберите другие даты");
+
+    expect(await screen.findByText("Заявка возвращена на доработку")).toBeInTheDocument();
+    const snapshot = getMockWorkflowSnapshot();
+    expect(snapshot.statusOverrides[103]).toBe("revision");
+    expect(snapshot.messagesByRequest[103]?.some((message) => message.kind === "revision")).toBe(true);
+    expect(snapshot.auditEvents.some((event) => event.type === "returned" && event.requestId === 103)).toBe(true);
   });
 
   it("отправляет запрос изменения через API уведомлений и обновляет демо-статус периода", async () => {

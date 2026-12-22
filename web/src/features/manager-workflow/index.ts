@@ -2,6 +2,7 @@ export {
   getMockWorkflowSnapshot,
   MOCK_AUDIT_CONTRACT_NOTE,
   MOCK_WORKFLOW_CONTRACT_NOTE,
+  recordApprovalCancellation,
   recordApprovalDecision,
   recordChangeRequest,
   recordEmployeeReply,

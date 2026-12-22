@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AllPagesResult } from "@/shared/api/pagination";
 import type {
   VacationRequestApproveRequest,
+  VacationRequestCancelRequest,
   VacationRequestDecisionRequest,
   VacationRequestListParams,
   VacationRequestListResponse,
@@ -11,6 +12,7 @@ import type {
 
 import {
   approveVacationRequest,
+  cancelVacationRequest,
   getVacationRequest,
   listAllVacationRequests,
   listVacationRequests,
@@ -76,6 +78,11 @@ export type RejectVacationRequestVariables = {
   payload?: VacationRequestDecisionRequest;
 };
 
+export type CancelVacationRequestVariables = {
+  requestId: number;
+  payload?: VacationRequestCancelRequest;
+};
+
 function invalidateRequestDecisionCaches(queryClient: ReturnType<typeof useQueryClient>): Promise<void> {
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: vacationRequestKeys.all }),
@@ -104,6 +111,19 @@ export function useRejectVacationRequestMutation() {
   return useMutation({
     mutationFn: ({ requestId, payload = {} }: RejectVacationRequestVariables) =>
       rejectVacationRequest(requestId, payload),
+    onSuccess: async () => {
+      await invalidateRequestDecisionCaches(queryClient);
+    },
+  });
+}
+
+/** Мутация отмены согласования заявки на отпуск (R5, права администратора). */
+export function useCancelVacationRequestMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ requestId, payload = {} }: CancelVacationRequestVariables) =>
+      cancelVacationRequest(requestId, payload),
     onSuccess: async () => {
       await invalidateRequestDecisionCaches(queryClient);
     },

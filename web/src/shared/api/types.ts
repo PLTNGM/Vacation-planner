@@ -596,6 +596,11 @@ export type VacationRequestApproveRequest = VacationRequestDecisionRequest & {
   force?: boolean;
 };
 
+export type VacationRequestCancelRequest = {
+  comment?: string | null;
+  actor_employee_id?: number | null;
+};
+
 export type ComplianceRuleCode =
   | "tk_125_min_14_days"
   | "annual_quota_distribution"

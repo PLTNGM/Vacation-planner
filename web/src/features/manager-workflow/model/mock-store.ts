@@ -29,6 +29,7 @@ export type AuditEventType =
   | "comment"
   | "period_changed"
   | "returned"
+  | "approval_cancelled"
   | "approved"
   | "rejected"
   | "approved_with_reason"
@@ -60,7 +61,7 @@ export type RecordChangeRequestInput = {
 };
 
 export type RecordReturnForRevisionInput = {
-  groupId: number;
+  groupId: number | null;
   requestId: number;
   reasonLabel: string;
   comment: string | null;
@@ -198,6 +199,59 @@ export function recordReturnForRevision(input: RecordReturnForRevisionInput): vo
     type: "status_changed",
     title: "Статус изменён на «На доработке»",
     description: "Демо-переход статуса до появления backend-статуса revision.",
+    authorName,
+    createdAt,
+  });
+
+  emit({ ...state, statusOverrides, messagesByRequest, auditEvents });
+}
+
+export function recordApprovalCancellation(input: {
+  requestId: number;
+  groupId: number | null;
+  employeeName: string;
+  periodLabel: string;
+  comment: string;
+  authorName?: string;
+}): void {
+  const createdAt = new Date().toISOString();
+  const authorName = input.authorName ?? "Администратор";
+  const statusOverrides = { ...state.statusOverrides, [input.requestId]: "revision" as const };
+  const messagesByRequest = { ...state.messagesByRequest };
+  const auditEvents = [...state.auditEvents];
+  const comment = input.comment.trim();
+
+  const message: RequestMessage = {
+    id: nextId("message"),
+    requestId: input.requestId,
+    authorName,
+    authorRole: "manager",
+    text: `Согласование отменено (${input.periodLabel}). Обоснование: ${comment}`,
+    kind: "revision",
+    createdAt,
+  };
+  messagesByRequest[input.requestId] = [
+    ...(messagesByRequest[input.requestId] ?? []),
+    message,
+  ];
+  auditEvents.push({
+    id: nextId("audit"),
+    requestId: input.requestId,
+    groupId: input.groupId,
+    type: "approval_cancelled",
+    title: "Согласование отменено",
+    description: `Сотрудник: ${input.employeeName}. Период: ${input.periodLabel}. Обоснование: ${comment}`,
+    authorName,
+    createdAt,
+  });
+  auditEvents.push({
+    id: nextId("audit"),
+    requestId: input.requestId,
+    groupId: input.groupId,
+    type: "status_changed",
+    title: "Статус изменён на «На доработке»",
+    description:
+      "Демо-переход статуса после отмены согласования до появления backend-статуса revision.",
     authorName,
     createdAt,
   });

@@ -4,12 +4,18 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  AuthContext,
+  type AuthContextValue,
+  type AuthUser,
+} from "@/app/providers/auth-context";
 import { ToastProvider } from "@/app/providers/ToastProvider";
 import { YearProvider } from "@/app/providers/YearProvider";
 import {
   getMockWorkflowSnapshot,
   resetMockWorkflowStore,
 } from "@/features/manager-workflow";
+import type { SystemRole } from "@/shared/config/permissions";
 
 import { ApprovalsPage } from "./ApprovalsPage";
 
@@ -234,23 +240,39 @@ function LocationProbe() {
   return <div data-testid="pathname">{location.pathname}</div>;
 }
 
-function renderPage() {
+function renderPage(options?: { systemRole?: SystemRole }) {
   const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
+  const user: AuthUser = {
+    id: 1,
+    employeeId: 100,
+    name: options?.systemRole === "admin" ? "Администратор" : "Руководитель",
+    email: "manager@vacation.local",
+    systemRole: options?.systemRole ?? "manager",
+  };
+  const authValue: AuthContextValue = {
+    user,
+    isLoading: false,
+    signIn: vi.fn(async () => user),
+    registerByInvite: vi.fn(async () => user),
+    signOut: vi.fn(async () => undefined),
+  };
 
   return render(
     <MemoryRouter initialEntries={["/admin/approvals"]}>
       <QueryClientProvider client={client}>
-        <YearProvider defaultYear={2026} enabled={false}>
-          <ToastProvider>
-            <LocationProbe />
-            <Routes>
-              <Route path="/admin/approvals" element={<ApprovalsPage />} />
-              <Route path="/admin/graphics" element={<div>Графики отпусков</div>} />
-            </Routes>
-          </ToastProvider>
-        </YearProvider>
+        <AuthContext.Provider value={authValue}>
+          <YearProvider defaultYear={2026} enabled={false}>
+            <ToastProvider>
+              <LocationProbe />
+              <Routes>
+                <Route path="/admin/approvals" element={<ApprovalsPage />} />
+                <Route path="/admin/graphics" element={<div>Графики отпусков</div>} />
+              </Routes>
+            </ToastProvider>
+          </YearProvider>
+        </AuthContext.Provider>
       </QueryClientProvider>
     </MemoryRouter>,
   );
@@ -298,6 +320,20 @@ function mockApi(options?: { onApprove?: ApproveHandler }) {
       if (custom) return Promise.resolve(custom);
       const source = requests.find((item) => item.id === requestId);
       return Promise.resolve(jsonResponse({ ...source, status: "approved" }));
+    }
+
+    const rejectMatch = /^\/api\/v1\/vacation-requests\/(\d+)\/reject$/.exec(url.pathname);
+    if (rejectMatch && method === "POST") {
+      const requestId = Number(rejectMatch[1]);
+      const source = requests.find((item) => item.id === requestId);
+      return Promise.resolve(jsonResponse({ ...source, status: "rejected" }));
+    }
+
+    const cancelMatch = /^\/api\/v1\/vacation-requests\/(\d+)\/cancel$/.exec(url.pathname);
+    if (cancelMatch && method === "POST") {
+      const requestId = Number(cancelMatch[1]);
+      const source = requests.find((item) => item.id === requestId);
+      return Promise.resolve(jsonResponse({ ...source, status: "cancelled" }));
     }
 
     throw new Error(`Unexpected request: ${method} ${url.pathname}${url.search}`);
@@ -499,5 +535,160 @@ describe("ApprovalsPage (R4)", () => {
         init?.method === "POST",
     );
     expect(postCalls).toHaveLength(3);
+  });
+
+  it("возвращает заявку на доработку, фиксирует причину и показывает статус «На доработке» (R5)", async () => {
+    const fetchMock = mockApi();
+    renderPage();
+
+    const list = await screen.findByRole("list", { name: "Список заявок на согласование" });
+    await waitFor(() => {
+      expect(within(list).getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Вернуть на доработку" }));
+    const modal = await screen.findByRole("dialog", { name: "Вернуть заявку на доработку" });
+    expect(
+      within(modal).getByText(/Уведомление сотруднику «Заявка возвращена на доработку»/),
+    ).toBeInTheDocument();
+
+    // Без причины возврат невозможен
+    await userEvent.click(within(modal).getByRole("button", { name: "Отправить" }));
+    expect(within(modal).getByText("Укажите причину возврата заявки.")).toBeInTheDocument();
+
+    await userEvent.click(within(modal).getByLabelText(/Коллизия взаимозаменяемости/));
+    await userEvent.type(
+      within(modal).getByLabelText(/Комментарий/),
+      "На эти даты не остаётся аналитиков",
+    );
+    await userEvent.click(within(modal).getByRole("button", { name: "Отправить" }));
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "Вернуть заявку на доработку" }),
+      ).not.toBeInTheDocument();
+    });
+
+    const rejectCall = fetchMock.mock.calls.find(
+      ([input, init]) =>
+        /\/api\/v1\/vacation-requests\/101\/reject$/.test(
+          new URL(String(input), "http://localhost").pathname,
+        ) && init?.method === "POST",
+    );
+    expect(rejectCall).toBeDefined();
+    const payload = JSON.parse(String(rejectCall?.[1]?.body ?? "{}")) as Record<string, unknown>;
+    expect(String(payload.comment)).toContain("Причина возврата: Коллизия взаимозаменяемости");
+    expect(String(payload.comment)).toContain("Периоды к изменению: 1 июня 2026 — 14 июня 2026");
+    expect(String(payload.comment)).toContain("На эти даты не остаётся аналитиков");
+
+    expect(await screen.findByText("Заявка возвращена на доработку")).toBeInTheDocument();
+
+    // В фильтре «На проверке» заявки больше нет
+    await waitFor(() => {
+      expect(within(list).queryByText("Кузнецова Анна Ивановна")).not.toBeInTheDocument();
+    });
+
+    // В фильтре «На доработке» отображается демо-статус, причина и лента сообщений
+    await userEvent.selectOptions(screen.getByLabelText("Статус"), "revision");
+    await waitFor(() => {
+      expect(within(list).getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
+    });
+    expect(screen.getAllByText("На доработке").length).toBeGreaterThan(0);
+    expect(
+      screen.getByText(/Возврат на доработку \(1 июня 2026 — 14 июня 2026\)/),
+    ).toBeInTheDocument();
+
+    const snapshot = getMockWorkflowSnapshot();
+    expect(snapshot.statusOverrides[101]).toBe("revision");
+    expect(snapshot.messagesByRequest[101]?.some((message) => message.kind === "revision")).toBe(
+      true,
+    );
+    expect(
+      snapshot.auditEvents.some(
+        (event) => event.requestId === 101 && event.type === "returned",
+      ),
+    ).toBe(true);
+  });
+
+  it("показывает отмену согласования только администратору и вызывает cancel API (R5)", async () => {
+    const fetchMock = mockApi();
+    const managerView = renderPage();
+    const managerList = await screen.findByRole("list", {
+      name: "Список заявок на согласование",
+    });
+    await waitFor(() => {
+      expect(within(managerList).getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
+    });
+
+    await userEvent.selectOptions(screen.getByLabelText("Статус"), "all");
+    await waitFor(() => {
+      expect(within(managerList).getByText("Морозова Елена")).toBeInTheDocument();
+    });
+    await userEvent.click(within(managerList).getByRole("button", { name: /Морозова Елена/ }));
+    expect(await screen.findByText("Заявка согласована")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Отменить согласование" }),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText(/доступна только администратору/)).toBeInTheDocument();
+    managerView.unmount();
+
+    const adminView = renderPage({ systemRole: "admin" });
+    const adminList = await screen.findByRole("list", {
+      name: "Список заявок на согласование",
+    });
+    await waitFor(() => {
+      expect(within(adminList).getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
+    });
+    await userEvent.selectOptions(screen.getByLabelText("Статус"), "all");
+    await waitFor(() => {
+      expect(within(adminList).getByText("Морозова Елена")).toBeInTheDocument();
+    });
+    await userEvent.click(within(adminList).getByRole("button", { name: /Морозова Елена/ }));
+    const cancelButton = await screen.findByRole("button", { name: "Отменить согласование" });
+    await userEvent.click(cancelButton);
+
+    const modal = await screen.findByRole("dialog", { name: "Отменить согласование" });
+    expect(within(modal).getByText(/доступно администратору/)).toBeInTheDocument();
+    await userEvent.click(
+      within(modal).getByRole("button", { name: "Отменить согласование" }),
+    );
+    expect(
+      within(modal).getByText("Укажите обоснование отмены согласования."),
+    ).toBeInTheDocument();
+
+    await userEvent.type(
+      within(modal).getByLabelText(/Обоснование отмены согласования/),
+      "Период согласован ошибочно",
+    );
+    await userEvent.click(
+      within(modal).getByRole("button", { name: "Отменить согласование" }),
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: "Отменить согласование" }),
+      ).not.toBeInTheDocument();
+    });
+
+    const cancelCall = fetchMock.mock.calls.find(
+      ([input, init]) =>
+        /\/api\/v1\/vacation-requests\/103\/cancel$/.test(
+          new URL(String(input), "http://localhost").pathname,
+        ) && init?.method === "POST",
+    );
+    expect(cancelCall).toBeDefined();
+    const payload = JSON.parse(String(cancelCall?.[1]?.body ?? "{}")) as Record<string, unknown>;
+    expect(String(payload.comment)).toContain("Отмена согласования");
+    expect(String(payload.comment)).toContain("Период согласован ошибочно");
+
+    expect(await screen.findByText("Согласование отменено")).toBeInTheDocument();
+    const snapshot = getMockWorkflowSnapshot();
+    expect(snapshot.statusOverrides[103]).toBe("revision");
+    expect(
+      snapshot.auditEvents.some(
+        (event) => event.requestId === 103 && event.type === "approval_cancelled",
+      ),
+    ).toBe(true);
+    adminView.unmount();
   });
 });

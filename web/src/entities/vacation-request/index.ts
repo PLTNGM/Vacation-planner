@@ -1,5 +1,6 @@
 export {
   approveVacationRequest,
+  cancelVacationRequest,
   getVacationRequest,
   listAllVacationRequests,
   listVacationRequests,
@@ -8,10 +9,12 @@ export {
 export {
   useAllVacationRequestsQuery,
   useApproveVacationRequestMutation,
+  useCancelVacationRequestMutation,
   useRejectVacationRequestMutation,
   useVacationRequestQuery,
   useVacationRequestsQuery,
   vacationRequestKeys,
   type ApproveVacationRequestVariables,
+  type CancelVacationRequestVariables,
   type RejectVacationRequestVariables,
 } from "./queries";

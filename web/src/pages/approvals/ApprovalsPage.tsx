@@ -1,7 +1,8 @@
 import { ClipboardCheck } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
+import { AuthContext } from "@/app/providers/auth-context";
 import { useSelectedYear } from "@/app/providers/useSelectedYear";
 import { useToast } from "@/app/providers/useToast";
 import {
@@ -14,9 +15,17 @@ import {
   formatApprovalPeriod,
   getApprovableItems,
   isForceableCollisionError,
+  type ApprovalRequestItem,
   type ApprovalRunReport,
   type ApprovalStatusFilter,
 } from "@/features/approval";
+import {
+  createReturnTargetFromPeriod,
+  ReturnForRevisionModal,
+  type ReturnForRevisionMode,
+  type ReturnForRevisionResult,
+  type ReturnForRevisionTarget,
+} from "@/features/return-for-revision";
 import { useAllControlGroupsQuery } from "@/entities/control-group";
 import { useAllEmployeesQuery } from "@/entities/employee";
 import { useControlGroupGanttQueries } from "@/entities/gantt";
@@ -51,6 +60,13 @@ export function ApprovalsPage() {
   const [report, setReport] = useState<ApprovalRunReport | null>(null);
   const [resultOpen, setResultOpen] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
+  const [revisionRequest, setRevisionRequest] = useState<{
+    mode: ReturnForRevisionMode;
+    target: ReturnForRevisionTarget;
+  } | null>(null);
+
+  const auth = useContext(AuthContext);
+  const canCancelApproved = auth?.user?.systemRole === "admin";
 
   const employeesQuery = useAllEmployeesQuery({ status: "active" });
   const groupsQuery = useAllControlGroupsQuery({ status: "active" });
@@ -155,6 +171,61 @@ export function ApprovalsPage() {
     if (targets.length > 0) {
       setConfirmIds(targets);
     }
+  };
+
+  const openReturnForRevision = (item: ApprovalRequestItem) => {
+    const { request } = item;
+    const employeeName = item.employee?.full_name ?? request.employee_full_name;
+    setRevisionRequest({
+      mode: "revision",
+      target: createReturnTargetFromPeriod({
+        requestId: request.id,
+        groupId: item.groups[0]?.id ?? null,
+        groupName: item.groups[0]?.name ?? null,
+        employeeId: request.employee_id,
+        employeeName,
+        startDate: request.start_date,
+        endDate: request.end_date,
+        status: item.effectiveStatus,
+        source: "approval",
+      }),
+    });
+  };
+
+  const openCancelApproval = (item: ApprovalRequestItem) => {
+    const { request } = item;
+    const employeeName = item.employee?.full_name ?? request.employee_full_name;
+    setRevisionRequest({
+      mode: "cancel-approval",
+      target: createReturnTargetFromPeriod({
+        requestId: request.id,
+        groupId: item.groups[0]?.id ?? null,
+        groupName: item.groups[0]?.name ?? null,
+        employeeId: request.employee_id,
+        employeeName,
+        startDate: request.start_date,
+        endDate: request.end_date,
+        status: item.effectiveStatus,
+        source: "approval",
+      }),
+    });
+  };
+
+  const handleRevisionSubmitted = (result: ReturnForRevisionResult) => {
+    setSelectedIds((current) => current.filter((id) => id !== result.requestId));
+    if (result.mode === "cancel-approval") {
+      notify({
+        title: "Согласование отменено",
+        description: `${result.employeeName}: заявка возвращена на доработку. ${result.notificationStub}`,
+        tone: "info",
+      });
+      return;
+    }
+    notify({
+      title: "Заявка возвращена на доработку",
+      description: `${result.employeeName}: ${result.periodLabel}. Причина: ${result.reasonLabel}. ${result.notificationStub}`,
+      tone: "success",
+    });
   };
 
   const handleConfirmApprove = async () => {
@@ -312,8 +383,11 @@ export function ApprovalsPage() {
           <ApprovalDetailCard
             item={activeItem}
             isApproving={isRunning}
+            canCancelApproved={canCancelApproved}
             onApprove={() => setConfirmIds([activeItem.request.id])}
             onOpenGantt={() => navigate("/admin/graphics")}
+            onReturnForRevision={() => openReturnForRevision(activeItem)}
+            onCancelApproval={() => openCancelApproval(activeItem)}
           />
         ) : (
           <Card title="Карточка заявки" className="min-h-0 min-w-0" bodyClassName="pt-3 pb-4">
@@ -352,6 +426,18 @@ export function ApprovalsPage() {
           }
         }}
       />
+
+      {revisionRequest ? (
+        <ReturnForRevisionModal
+          key={`${revisionRequest.mode}-${revisionRequest.target.requestId}`}
+          open
+          target={revisionRequest.target}
+          mode={revisionRequest.mode}
+          authorName={auth?.user?.name}
+          onClose={() => setRevisionRequest(null)}
+          onSubmitted={handleRevisionSubmitted}
+        />
+      ) : null}
     </div>
   );
 }

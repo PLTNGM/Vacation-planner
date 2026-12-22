@@ -21,14 +21,22 @@ export type ApprovalDetailCardProps = {
   item: ApprovalRequestItem;
   onApprove: () => void;
   onOpenGantt: () => void;
+  /** Точка входа R5: вернуть заявку на доработку. */
+  onReturnForRevision?: () => void;
+  /** Точка входа R5: отменить согласование (только администратор). */
+  onCancelApproval?: () => void;
+  canCancelApproved?: boolean;
   isApproving?: boolean;
 };
 
-/** Карточка заявки на отпуск в разделе «На согласовании» (R4). */
+/** Карточка заявки на отпуск в разделе «На согласовании» (R4, R5). */
 export function ApprovalDetailCard({
   item,
   onApprove,
   onOpenGantt,
+  onReturnForRevision,
+  onCancelApproval,
+  canCancelApproved = false,
   isApproving = false,
 }: ApprovalDetailCardProps) {
   const { request, employee, compliance, groups } = item;
@@ -215,10 +223,21 @@ export function ApprovalDetailCard({
         </div>
 
         {item.effectiveStatus === "pending" ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button onClick={onApprove} disabled={isApproving}>
-              Согласовать заявку
-            </Button>
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Button onClick={onApprove} disabled={isApproving}>
+                Согласовать заявку
+              </Button>
+              {onReturnForRevision ? (
+                <Button
+                  variant="secondary"
+                  onClick={onReturnForRevision}
+                  disabled={isApproving}
+                >
+                  Вернуть на доработку
+                </Button>
+              ) : null}
+            </div>
             {item.hasConfirmedCollision ? (
               <span className="text-[10.5px] leading-[13px] text-danger">
                 Есть подтверждённая коллизия — API может вернуть 409
@@ -226,15 +245,46 @@ export function ApprovalDetailCard({
             ) : null}
           </div>
         ) : item.effectiveStatus === "approved" ? (
-          <EmptyState
-            title="Заявка согласована"
-            description="Период включён в итоговый график. Отмена согласования требует прав администратора и будет доступна в сценарии R5."
-          />
+          <div className="flex flex-col gap-2">
+            <EmptyState
+              title="Заявка согласована"
+              description={
+                canCancelApproved
+                  ? "Период включён в итоговый график. Согласование можно отменить только отдельным действием с обоснованием."
+                  : "Период включён в итоговый график. Отмена согласования доступна только администратору через действие «Отменить согласование» с обоснованием."
+              }
+            />
+            {canCancelApproved && onCancelApproval ? (
+              <div>
+                <Button
+                  variant="secondary"
+                  className="border-danger-border text-danger hover:bg-danger-soft"
+                  onClick={onCancelApproval}
+                  disabled={isApproving}
+                >
+                  Отменить согласование
+                </Button>
+              </div>
+            ) : null}
+          </div>
         ) : item.effectiveStatus === "revision" ? (
-          <p className="rounded-[8px] border border-line-soft bg-surface-soft px-3 py-2 text-[11px] leading-[15px] text-muted">
-            Заявка возвращена на доработку. Демо-статус «На доработке» хранится в памяти вкладки до
-            появления backend-статуса revision.
-          </p>
+          <div className="flex flex-col gap-2">
+            <p className="rounded-[8px] border border-line-soft bg-surface-soft px-3 py-2 text-[11px] leading-[15px] text-muted">
+              Заявка возвращена на доработку. Демо-статус «На доработке» хранится в памяти вкладки
+              до появления backend-статуса revision.
+            </p>
+            {onReturnForRevision ? (
+              <div>
+                <Button
+                  variant="secondary"
+                  onClick={onReturnForRevision}
+                  disabled={isApproving}
+                >
+                  Вернуть на доработку
+                </Button>
+              </div>
+            ) : null}
+          </div>
         ) : null}
 
         <RequestMessageFeed requestIds={[request.id]} />

@@ -4,6 +4,7 @@ import { fetchAllPages, type AllPagesResult } from "@/shared/api/pagination";
 import { withQueryString } from "@/shared/api/query-params";
 import type {
   VacationRequestApproveRequest,
+  VacationRequestCancelRequest,
   VacationRequestDecisionRequest,
   VacationRequestListParams,
   VacationRequestListResponse,
@@ -56,4 +57,12 @@ export function rejectVacationRequest(
   payload: VacationRequestDecisionRequest = {},
 ): Promise<VacationRequestResponse> {
   return api.post<VacationRequestResponse>(endpoints.vacationRequests.reject(requestId), payload);
+}
+
+/** Отменяет согласование заявки на отпуск (R5, отдельное действие администратора). */
+export function cancelVacationRequest(
+  requestId: number,
+  payload: VacationRequestCancelRequest = {},
+): Promise<VacationRequestResponse> {
+  return api.post<VacationRequestResponse>(endpoints.vacationRequests.cancel(requestId), payload);
 }

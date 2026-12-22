@@ -1,12 +1,21 @@
-import { useMemo, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
+import { AuthContext } from "@/app/providers/auth-context";
 import { useSelectedYear } from "@/app/providers/useSelectedYear";
 import { useToast } from "@/app/providers/useToast";
 import {
   RequestChangeModal,
+  useMockWorkflow,
   type ChangeRequestTarget,
 } from "@/features/manager-workflow";
+import {
+  createReturnTargetFromPeriod,
+  ReturnForRevisionModal,
+  type ReturnForRevisionMode,
+  type ReturnForRevisionResult,
+  type ReturnForRevisionTarget,
+} from "@/features/return-for-revision";
 import {
   VacationGantt,
   type GanttRequestChangeContext,
@@ -72,7 +81,13 @@ export function VacationGraphicsPage() {
   const navigate = useNavigate();
   const { notify } = useToast();
   const { selectedYear } = useSelectedYear();
+  const workflow = useMockWorkflow();
+  const auth = useContext(AuthContext);
   const [changeTarget, setChangeTarget] = useState<ChangeRequestTarget | null>(null);
+  const [revisionRequest, setRevisionRequest] = useState<{
+    mode: ReturnForRevisionMode;
+    target: ReturnForRevisionTarget;
+  } | null>(null);
 
   const targetKey = useMemo(
     () => (changeTarget ? getTargetKey(changeTarget) : ""),
@@ -88,10 +103,58 @@ export function VacationGraphicsPage() {
   };
 
   const handleReturnForRevision = (context: GanttVacationActionContext) => {
+    const { group, member, vacation } = context;
+    const effectiveStatus = workflow.statusOverrides[vacation.request_id] ?? vacation.status;
+    const target = createReturnTargetFromPeriod({
+      requestId: vacation.request_id,
+      groupId: group.control_group_id,
+      groupName: group.control_group_name,
+      employeeId: member.employee_id,
+      employeeName: member.full_name,
+      startDate: vacation.start_date,
+      endDate: vacation.end_date,
+      status: effectiveStatus,
+      source: "gantt",
+    });
+
+    if (effectiveStatus === "approved") {
+      if (auth?.user?.systemRole !== "admin") {
+        notify({
+          title: "Требуются права администратора",
+          description: `Согласованную заявку ${member.full_name} можно вернуть только через «Отменить согласование» с обоснованием. Обратитесь к администратору.`,
+          tone: "info",
+        });
+        return;
+      }
+      setRevisionRequest({ mode: "cancel-approval", target });
+      return;
+    }
+
+    if (effectiveStatus === "rejected" || effectiveStatus === "cancelled") {
+      notify({
+        title: "Возврат недоступен",
+        description: `Заявка ${member.full_name} уже отклонена или отозвана — возврат на доработку невозможен.`,
+        tone: "info",
+      });
+      return;
+    }
+
+    setRevisionRequest({ mode: "revision", target });
+  };
+
+  const handleRevisionSubmitted = (result: ReturnForRevisionResult) => {
+    if (result.mode === "cancel-approval") {
+      notify({
+        title: "Согласование отменено",
+        description: `${result.employeeName}: заявка возвращена на доработку. ${result.notificationStub}`,
+        tone: "info",
+      });
+      return;
+    }
     notify({
-      title: "Возврат на доработку",
-      description: `${context.member.full_name}: форма возврата заявки будет доступна в сценарии R5.`,
-      tone: "info",
+      title: "Заявка возвращена на доработку",
+      description: `${result.employeeName}: ${result.periodLabel}. Причина: ${result.reasonLabel}. ${result.notificationStub}`,
+      tone: "success",
     });
   };
 
@@ -129,6 +192,18 @@ export function VacationGraphicsPage() {
               tone: "success",
             });
           }}
+        />
+      ) : null}
+
+      {revisionRequest ? (
+        <ReturnForRevisionModal
+          key={`${revisionRequest.mode}-${revisionRequest.target.requestId}`}
+          open
+          target={revisionRequest.target}
+          mode={revisionRequest.mode}
+          authorName={auth?.user?.name}
+          onClose={() => setRevisionRequest(null)}
+          onSubmitted={handleRevisionSubmitted}
         />
       ) : null}
     </div>
