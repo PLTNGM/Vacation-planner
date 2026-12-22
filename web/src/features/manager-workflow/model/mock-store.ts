@@ -29,6 +29,7 @@ export type AuditEventType =
   | "comment"
   | "period_changed"
   | "returned"
+  | "resubmitted"
   | "approval_cancelled"
   | "approved"
   | "rejected"
@@ -46,9 +47,26 @@ export type AuditEvent = {
   createdAt: string;
 };
 
+export type RevisionPeriodNotice = {
+  id: string;
+  label: string;
+  startDate: string;
+  endDate: string;
+};
+
+/** Структурированное замечание руководителя для баннера C4. */
+export type RevisionNotice = {
+  reasonLabel: string;
+  comment: string | null;
+  periods: RevisionPeriodNotice[];
+  authorName: string;
+  createdAt: string;
+};
+
 export type MockWorkflowState = {
   statusOverrides: Record<number, MockRequestStatus>;
   messagesByRequest: Record<number, RequestMessage[]>;
+  revisionByRequest: Record<number, RevisionNotice>;
   auditEvents: AuditEvent[];
 };
 
@@ -66,12 +84,23 @@ export type RecordReturnForRevisionInput = {
   reasonLabel: string;
   comment: string | null;
   periodLabel: string;
+  periods?: RevisionPeriodNotice[];
+  authorName?: string;
+};
+
+export type RecordEmployeeResubmissionInput = {
+  requestId: number;
+  groupId: number | null;
+  employeeName: string;
+  periodLabel: string;
+  comment?: string | null;
   authorName?: string;
 };
 
 const EMPTY_STATE: MockWorkflowState = {
   statusOverrides: {},
   messagesByRequest: {},
+  revisionByRequest: {},
   auditEvents: [],
 };
 
@@ -118,10 +147,18 @@ export function recordChangeRequest(input: RecordChangeRequestInput): void {
   const requestIds = Array.from(new Set(input.requestIds));
   const statusOverrides = { ...state.statusOverrides };
   const messagesByRequest = { ...state.messagesByRequest };
+  const revisionByRequest = { ...state.revisionByRequest };
   const auditEvents = [...state.auditEvents];
 
   for (const requestId of requestIds) {
     statusOverrides[requestId] = "revision";
+    revisionByRequest[requestId] = {
+      reasonLabel: "Запрошено изменение периода",
+      comment: text,
+      periods: [],
+      authorName,
+      createdAt,
+    };
     const message: RequestMessage = {
       id: nextId("message"),
       requestId,
@@ -156,7 +193,7 @@ export function recordChangeRequest(input: RecordChangeRequestInput): void {
     });
   }
 
-  emit({ ...state, statusOverrides, messagesByRequest, auditEvents });
+  emit({ ...state, statusOverrides, messagesByRequest, revisionByRequest, auditEvents });
 }
 
 export function recordReturnForRevision(input: RecordReturnForRevisionInput): void {
@@ -164,10 +201,19 @@ export function recordReturnForRevision(input: RecordReturnForRevisionInput): vo
   const authorName = input.authorName ?? "Руководитель";
   const statusOverrides = { ...state.statusOverrides, [input.requestId]: "revision" as const };
   const messagesByRequest = { ...state.messagesByRequest };
+  const revisionByRequest = { ...state.revisionByRequest };
   const auditEvents = [...state.auditEvents];
   const text = input.comment?.trim()
     ? `${input.reasonLabel}: ${input.comment.trim()}`
     : input.reasonLabel;
+
+  revisionByRequest[input.requestId] = {
+    reasonLabel: input.reasonLabel,
+    comment: input.comment?.trim() || null,
+    periods: input.periods ?? [],
+    authorName,
+    createdAt,
+  };
 
   const message: RequestMessage = {
     id: nextId("message"),
@@ -203,7 +249,90 @@ export function recordReturnForRevision(input: RecordReturnForRevisionInput): vo
     createdAt,
   });
 
-  emit({ ...state, statusOverrides, messagesByRequest, auditEvents });
+  emit({ ...state, statusOverrides, messagesByRequest, revisionByRequest, auditEvents });
+}
+
+export function recordEmployeeSubmission(input: RecordEmployeeResubmissionInput): void {
+  const createdAt = new Date().toISOString();
+  const authorName = input.authorName ?? input.employeeName;
+  const statusOverrides = { ...state.statusOverrides, [input.requestId]: "pending" as const };
+  const auditEvents = [...state.auditEvents];
+  const comment = input.comment?.trim() || null;
+  auditEvents.push({
+    id: nextId("audit"),
+    requestId: input.requestId,
+    groupId: input.groupId,
+    type: "submitted",
+    title: "Заявка отправлена на проверку",
+    description: `Сотрудник: ${input.employeeName}. Периоды: ${input.periodLabel}.${
+      comment ? ` Комментарий: ${comment}` : ""
+    }`,
+    authorName,
+    createdAt,
+  });
+  auditEvents.push({
+    id: nextId("audit"),
+    requestId: input.requestId,
+    groupId: input.groupId,
+    type: "status_changed",
+    title: "Статус изменён на «На проверке»",
+    description: "Демо-переход статуса после отправки заявки сотрудником.",
+    authorName,
+    createdAt,
+  });
+  emit({ ...state, statusOverrides, auditEvents });
+}
+
+export function recordEmployeeResubmission(input: RecordEmployeeResubmissionInput): void {
+  const createdAt = new Date().toISOString();
+  const authorName = input.authorName ?? input.employeeName;
+  const statusOverrides = { ...state.statusOverrides, [input.requestId]: "pending" as const };
+  const revisionByRequest = { ...state.revisionByRequest };
+  delete revisionByRequest[input.requestId];
+  const messagesByRequest = { ...state.messagesByRequest };
+  const auditEvents = [...state.auditEvents];
+  const comment = input.comment?.trim() || null;
+
+  if (comment) {
+    const message: RequestMessage = {
+      id: nextId("message"),
+      requestId: input.requestId,
+      authorName,
+      authorRole: "employee",
+      text: comment,
+      kind: "comment",
+      createdAt,
+    };
+    messagesByRequest[input.requestId] = [
+      ...(messagesByRequest[input.requestId] ?? []),
+      message,
+    ];
+  }
+
+  auditEvents.push({
+    id: nextId("audit"),
+    requestId: input.requestId,
+    groupId: input.groupId,
+    type: "resubmitted",
+    title: "Заявка повторно отправлена на проверку",
+    description: `Сотрудник: ${input.employeeName}. Периоды: ${input.periodLabel}.${
+      comment ? ` Комментарий: ${comment}` : ""
+    }`,
+    authorName,
+    createdAt,
+  });
+  auditEvents.push({
+    id: nextId("audit"),
+    requestId: input.requestId,
+    groupId: input.groupId,
+    type: "status_changed",
+    title: "Статус изменён на «На проверке»",
+    description: "Демо-переход статуса после повторной отправки сотрудником.",
+    authorName,
+    createdAt,
+  });
+
+  emit({ ...state, statusOverrides, messagesByRequest, revisionByRequest, auditEvents });
 }
 
 export function recordApprovalCancellation(input: {
@@ -220,6 +349,16 @@ export function recordApprovalCancellation(input: {
   const messagesByRequest = { ...state.messagesByRequest };
   const auditEvents = [...state.auditEvents];
   const comment = input.comment.trim();
+  const revisionByRequest = {
+    ...state.revisionByRequest,
+    [input.requestId]: {
+      reasonLabel: "Согласование отменено",
+      comment,
+      periods: [],
+      authorName,
+      createdAt,
+    },
+  };
 
   const message: RequestMessage = {
     id: nextId("message"),
@@ -256,7 +395,7 @@ export function recordApprovalCancellation(input: {
     createdAt,
   });
 
-  emit({ ...state, statusOverrides, messagesByRequest, auditEvents });
+  emit({ ...state, statusOverrides, messagesByRequest, revisionByRequest, auditEvents });
 }
 
 export function recordApprovalDecision(input: {

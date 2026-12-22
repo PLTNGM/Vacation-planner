@@ -31,6 +31,7 @@ import type {
   ControlGroupGanttResponse,
   GanttMemberResponse,
   GanttVacationBarResponse,
+  GanttVacationStatus,
   VacationRequestStatus,
 } from "@/shared/api/types";
 import { cn } from "@/shared/lib/cn";
@@ -56,6 +57,7 @@ import {
   getTodayPosition,
   getVacationBarTitle,
   getVisibleRange,
+  MONTHS_NOMINATIVE,
   shiftAnchorMonth,
   WEEKDAYS_SHORT,
   weekdayIndex,
@@ -119,6 +121,18 @@ type VacationGanttProps = {
   onReturnForRevision?: (context: GanttVacationActionContext) => void;
   /** Переход из пустого состояния «Нет данных за год». */
   onCheckFill?: () => void;
+  /** C5: режим только просмотра без действий руководителя и переписки. */
+  readOnly?: boolean;
+  /** C5: скрыть коллизии и связанные с ними элементы. */
+  hideCollisions?: boolean;
+  /** C5: выделить строку текущего сотрудника. */
+  highlightEmployeeId?: number | null;
+  /** C5: ограничить список контрольных групп доступными сотруднику. */
+  allowedGroupIds?: readonly number[];
+  /** C5: дополнительные периоды сотрудника (все статусы) поверх данных Ганта. */
+  extraVacationsByEmployee?: Readonly<Record<number, readonly GanttVacationBarResponse[]>>;
+  title?: string;
+  subtitle?: string;
 };
 
 type GanttFlatRow =
@@ -142,11 +156,11 @@ const COLLISIONS_ROW_HEIGHT = 32;
 const MEMBER_ROW_HEIGHT = 44;
 const EMPTY_ROW_HEIGHT = 40;
 
-function getStatusLabel(status: VacationRequestStatus | "revision"): string {
-  return status === "revision" ? "На доработке" : GANTT_STATUS_LABELS[status];
+function getStatusLabel(status: GanttVacationStatus): string {
+  return GANTT_STATUS_LABELS[status];
 }
 
-function StatusBadge({ status }: { status: VacationRequestStatus | "revision" }) {
+function StatusBadge({ status }: { status: GanttVacationStatus }) {
   return (
     <span
       className={cn(
@@ -155,7 +169,7 @@ function StatusBadge({ status }: { status: VacationRequestStatus | "revision" })
           ? "bg-ink text-onDark"
           : status === "pending"
             ? "bg-accent-soft text-ink"
-            : status === "revision"
+            : status === "revision" || status === "draft"
               ? "bg-[#FFF3D6] text-[#8A6D00]"
               : "bg-surface-muted text-muted",
       )}
@@ -314,6 +328,7 @@ function SelectionPanel({
   onRequestChange,
   onMessageEmployee,
   onReturnForRevision,
+  readOnly = false,
 }: {
   selection: Exclude<GanttSelection, null>;
   groups: readonly ControlGroupGanttResponse[];
@@ -321,6 +336,7 @@ function SelectionPanel({
   onRequestChange?: (context: GanttRequestChangeContext) => void;
   onMessageEmployee?: (context: GanttVacationActionContext) => void;
   onReturnForRevision?: (context: GanttVacationActionContext) => void;
+  readOnly?: boolean;
 }) {
   const workflow = useMockWorkflow();
   let eyebrow = "";
@@ -354,52 +370,56 @@ function SelectionPanel({
             Неподтверждённые годы календаря: {vacation.unverified_years.join(", ")}
           </p>
         ) : null}
-        <ComplianceBlock member={member} />
-        <div className="mt-4 flex flex-col gap-2">
-          <Button
-            disabled={!onRequestChange}
-            onClick={() =>
-              onRequestChange?.({
-                kind: "vacation",
-                group: selection.group,
-                member,
-                vacation,
-              })
-            }
-          >
-            <MessageSquare aria-hidden size={15} strokeWidth={1.6} />
-            Запросить изменение
-          </Button>
-          <Button
-            variant="secondary"
-            disabled={!onMessageEmployee}
-            onClick={() =>
-              onMessageEmployee?.({
-                group: selection.group,
-                member,
-                vacation,
-              })
-            }
-          >
-            <MessageSquare aria-hidden size={15} strokeWidth={1.6} />
-            Написать сотруднику
-          </Button>
-          <Button
-            variant="secondary"
-            disabled={!onReturnForRevision}
-            onClick={() =>
-              onReturnForRevision?.({
-                group: selection.group,
-                member,
-                vacation,
-              })
-            }
-          >
-            <Undo2 aria-hidden size={15} strokeWidth={1.6} />
-            Вернуть на доработку
-          </Button>
-        </div>
-        <RequestMessageFeed requestIds={[vacation.request_id]} />
+        {!readOnly ? <ComplianceBlock member={member} /> : null}
+        {!readOnly ? (
+          <>
+            <div className="mt-4 flex flex-col gap-2">
+              <Button
+                disabled={!onRequestChange}
+                onClick={() =>
+                  onRequestChange?.({
+                    kind: "vacation",
+                    group: selection.group,
+                    member,
+                    vacation,
+                  })
+                }
+              >
+                <MessageSquare aria-hidden size={15} strokeWidth={1.6} />
+                Запросить изменение
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={!onMessageEmployee}
+                onClick={() =>
+                  onMessageEmployee?.({
+                    group: selection.group,
+                    member,
+                    vacation,
+                  })
+                }
+              >
+                <MessageSquare aria-hidden size={15} strokeWidth={1.6} />
+                Написать сотруднику
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={!onReturnForRevision}
+                onClick={() =>
+                  onReturnForRevision?.({
+                    group: selection.group,
+                    member,
+                    vacation,
+                  })
+                }
+              >
+                <Undo2 aria-hidden size={15} strokeWidth={1.6} />
+                Вернуть на доработку
+              </Button>
+            </div>
+            <RequestMessageFeed requestIds={[vacation.request_id]} />
+          </>
+        ) : null}
       </>
     );
   } else if (selection.type === "collision") {
@@ -457,7 +477,7 @@ function SelectionPanel({
             </li>
           ))}
         </ul>
-        {collision.participants.length > 0 ? (
+        {!readOnly && collision.participants.length > 0 ? (
           <div className="mt-4">
             <Button
               disabled={!onRequestChange}
@@ -474,9 +494,11 @@ function SelectionPanel({
             </Button>
           </div>
         ) : null}
-        <RequestMessageFeed
-          requestIds={collision.participants.map((participant) => participant.request_id)}
-        />
+        {!readOnly ? (
+          <RequestMessageFeed
+            requestIds={collision.participants.map((participant) => participant.request_id)}
+          />
+        ) : null}
       </>
     );
   } else if (selection.type === "date") {
@@ -607,6 +629,13 @@ export function VacationGantt({
   onMessageEmployee,
   onReturnForRevision,
   onCheckFill,
+  readOnly = false,
+  hideCollisions = false,
+  highlightEmployeeId = null,
+  allowedGroupIds,
+  extraVacationsByEmployee,
+  title = "Диаграмма Ганта",
+  subtitle,
 }: VacationGanttProps) {
   const navigate = useNavigate();
   const workflow = useMockWorkflow();
@@ -614,7 +643,13 @@ export function VacationGantt({
   const calendarQuery = useCalendarQuery({ year });
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  const groups = useMemo(() => groupsQuery.data?.items ?? [], [groupsQuery.data?.items]);
+  const groups = useMemo(
+    () =>
+      (groupsQuery.data?.items ?? []).filter(
+        (group) => !allowedGroupIds || allowedGroupIds.includes(group.id),
+      ),
+    [groupsQuery.data?.items, allowedGroupIds],
+  );
   const holidays = useMemo(() => calendarQuery.data?.days ?? [], [calendarQuery.data?.days]);
 
   const [selectedGroupIds, setSelectedGroupIds] = useState<number[] | null>(null);
@@ -717,23 +752,51 @@ export function VacationGantt({
   const normalizedEmployeeQuery = employeeQuery.trim().toLowerCase();
   const hasGanttData = ganttGroups.some(
     (group) =>
-      group.collisions.length > 0 ||
-      group.members.some((member) => member.vacations.length > 0),
+      (!hideCollisions && group.collisions.length > 0) ||
+      group.members.some(
+        (member) =>
+          member.vacations.length > 0 ||
+          (extraVacationsByEmployee?.[member.employee_id]?.length ?? 0) > 0,
+      ),
   );
 
   const filteredGroups = useMemo(
     () =>
       ganttGroups
         .map((group) => {
-          const members = normalizedEmployeeQuery
-            ? group.members.filter((member) =>
+          const members = group.members
+            .map((member) => {
+              const extra = extraVacationsByEmployee?.[member.employee_id] ?? [];
+              if (extra.length === 0) return member;
+              const existingIds = new Set(
+                member.vacations.map((vacation) => vacation.request_id),
+              );
+              return {
+                ...member,
+                vacations: [
+                  ...member.vacations,
+                  ...extra.filter((vacation) => !existingIds.has(vacation.request_id)),
+                ],
+              };
+            })
+            .filter(
+              (member) =>
+                !normalizedEmployeeQuery ||
                 member.full_name.toLowerCase().includes(normalizedEmployeeQuery),
-              )
-            : group.members;
-          return { ...group, members };
+            );
+          return {
+            ...group,
+            members,
+            collisions: hideCollisions ? [] : group.collisions,
+          };
         })
         .filter((group) => !normalizedEmployeeQuery || group.members.length > 0),
-    [ganttGroups, normalizedEmployeeQuery],
+    [
+      ganttGroups,
+      normalizedEmployeeQuery,
+      extraVacationsByEmployee,
+      hideCollisions,
+    ],
   );
 
   const flatRows = useMemo<GanttFlatRow[]>(() => {
@@ -745,7 +808,7 @@ export function VacationGantt({
         height: GROUP_ROW_HEIGHT,
         group,
       });
-      if (group.collisions.length > 0) {
+      if (!hideCollisions && group.collisions.length > 0) {
         rows.push({
           key: `collisions-${group.control_group_id}`,
           type: "collisions",
@@ -773,7 +836,7 @@ export function VacationGantt({
       }
     }
     return rows;
-  }, [filteredGroups]);
+  }, [filteredGroups, hideCollisions]);
 
   const rowEntries = useMemo(() => {
     let top = 0;
@@ -875,9 +938,9 @@ export function VacationGantt({
     >
       <header className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-line-soft px-6 pt-4 pb-3">
         <div className="min-w-0">
-          <h2 className="text-[18px] leading-[22px] font-bold text-ink">Диаграмма Ганта</h2>
+          <h2 className="text-[18px] leading-[22px] font-bold text-ink">{title}</h2>
           <p className="mt-1 text-[11.5px] leading-[14px] text-muted">
-            Отпуска сотрудников по контрольным группам за {year} год
+            {subtitle ?? `Отпуска сотрудников по контрольным группам за ${year} год`}
           </p>
         </div>
 
@@ -962,6 +1025,31 @@ export function VacationGantt({
             })}
           </div>
 
+          <div className="relative">
+            <select
+              aria-label="Месяц"
+              value={anchorMonth}
+              onChange={(event) => {
+                const nextMonth = Number(event.target.value);
+                setAnchorMonth(nextMonth);
+                setScale("month");
+              }}
+              className="h-9 appearance-none rounded-control border border-line bg-surface pr-8 pl-3 text-[11.5px] font-medium text-ink-soft focus:border-accent focus:outline-none"
+            >
+              {Array.from({ length: 12 }, (_, month) => (
+                <option key={month} value={month}>
+                  {MONTHS_NOMINATIVE[month]}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              aria-hidden
+              size={14}
+              strokeWidth={1.8}
+              className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-muted"
+            />
+          </div>
+
           <div className="flex items-center gap-1">
             <button
               type="button"
@@ -1008,21 +1096,25 @@ export function VacationGantt({
           />
           На согласовании
         </span>
-        <span className="flex items-center gap-1.5 font-semibold text-ink-soft">
-          Коллизии:
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span aria-hidden className="h-2.5 w-2.5 rounded-[3px] bg-[#D92D20]" />
-          подтверждённая
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span aria-hidden className="h-2.5 w-2.5 rounded-[3px] bg-accent" />
-          потенциальная
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span aria-hidden className="h-2.5 w-2.5 rounded-[3px] bg-[#8A8478]" />
-          нет дублёра
-        </span>
+        {!hideCollisions ? (
+          <>
+            <span className="flex items-center gap-1.5 font-semibold text-ink-soft">
+              Коллизии:
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span aria-hidden className="h-2.5 w-2.5 rounded-[3px] bg-[#D92D20]" />
+              подтверждённая
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span aria-hidden className="h-2.5 w-2.5 rounded-[3px] bg-accent" />
+              потенциальная
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span aria-hidden className="h-2.5 w-2.5 rounded-[3px] bg-[#8A8478]" />
+              нет дублёра
+            </span>
+          </>
+        ) : null}
         <span className="flex items-center gap-1.5">
           <span aria-hidden className="h-2.5 w-2.5 rounded-full bg-accent" />
           праздник
@@ -1358,18 +1450,24 @@ export function VacationGantt({
                   selection?.type === "member" &&
                   selection.member.employee_id === member.employee_id &&
                   selection.group.control_group_id === group.control_group_id;
+                const isCurrentEmployee = highlightEmployeeId === member.employee_id;
                 return (
                   <div
                     key={row.key}
-                    className="flex h-11 border-b border-line-soft bg-surface"
+                    className={cn(
+                      "flex h-11 border-b border-line-soft bg-surface",
+                      isCurrentEmployee && "bg-accent-soft/40",
+                    )}
                   >
                     <button
                       type="button"
                       onClick={() => setSelection({ type: "member", group, member })}
                       aria-pressed={selectedMember}
+                      data-current-employee={isCurrentEmployee ? "true" : undefined}
                       className={cn(
                         "sticky left-0 z-10 flex shrink-0 items-center gap-2.5 border-r border-line px-6 text-left transition-colors hover:bg-surface-soft",
                         selectedMember && "bg-surface-soft",
+                        isCurrentEmployee && "bg-accent-soft/60",
                       )}
                       style={{ width: LEFT_COLUMN_WIDTH }}
                     >
@@ -1381,6 +1479,11 @@ export function VacationGantt({
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-[12px] leading-[15px] font-semibold text-ink">
                           {member.full_name}
+                          {isCurrentEmployee ? (
+                            <span className="ml-1.5 rounded-[6px] bg-accent px-1 py-0.5 text-[9px] leading-[10px] font-bold text-ink">
+                              Вы
+                            </span>
+                          ) : null}
                         </span>
                         <span className="block truncate text-[10px] leading-[12px] text-muted">
                           {member.roles.map((role) => role.name).join(", ") || "Без роли"}
@@ -1507,6 +1610,7 @@ export function VacationGantt({
             onRequestChange={onRequestChange}
             onMessageEmployee={onMessageEmployee}
             onReturnForRevision={onReturnForRevision}
+            readOnly={readOnly}
           />
         ) : null}
       </div>

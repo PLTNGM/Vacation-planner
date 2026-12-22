@@ -26,6 +26,12 @@ export const endpoints = {
     approve: (id: number | string) => `/vacation-requests/${id}/approve`,
     reject: (id: number | string) => `/vacation-requests/${id}/reject`,
     cancel: (id: number | string) => `/vacation-requests/${id}/cancel`,
+    /** Контракты сценариев сотрудника (#99, ожидают backend-реализации). */
+    submit: (id: number | string) => `/vacation-requests/${id}/submit`,
+    withdraw: (id: number | string) => `/vacation-requests/${id}/withdraw`,
+    messages: (id: number | string) => `/vacation-requests/${id}/messages`,
+    history: (id: number | string) => `/vacation-requests/${id}/history`,
+    previewCollisions: "/vacation-requests/preview-collisions",
   },
   notifications: {
     list: "/notifications",

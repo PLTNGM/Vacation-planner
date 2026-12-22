@@ -17,6 +17,8 @@ import { GroupsPage } from "@/pages/groups/GroupsPage";
 import { VacationGraphicsPage } from "@/pages/graphics";
 import { HistoryPage } from "@/pages/history";
 import { LoginPage } from "@/pages/login/LoginPage";
+import { MySchedulePage } from "@/pages/my-schedule";
+import { MyVacationsPage } from "@/pages/my-vacations";
 import { NotFoundPage } from "@/pages/not-found/NotFoundPage";
 import { NotificationsPage } from "@/pages/notifications";
 import { RegisterPage } from "@/pages/register/RegisterPage";
@@ -41,6 +43,42 @@ export const routes: RouteObject[] = [
       </RequireAuth>
     ),
     children: [{ index: true, element: <RoleDashboardPage /> }],
+  },
+  {
+    path: "/my-vacations",
+    element: (
+      <RequireAuth>
+        <AppShell />
+      </RequireAuth>
+    ),
+    children: [
+      {
+        index: true,
+        element: (
+          <RequireRole role="employee" exact>
+            <MyVacationsPage />
+          </RequireRole>
+        ),
+      },
+    ],
+  },
+  {
+    path: "/my-schedule",
+    element: (
+      <RequireAuth>
+        <AppShell />
+      </RequireAuth>
+    ),
+    children: [
+      {
+        index: true,
+        element: (
+          <RequireRole role="employee" exact>
+            <MySchedulePage />
+          </RequireRole>
+        ),
+      },
+    ],
   },
   {
     path: "/notifications",

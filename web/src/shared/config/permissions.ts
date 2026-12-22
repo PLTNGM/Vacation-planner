@@ -36,6 +36,14 @@ export function hasRole(actual: Role | null | undefined, required: Role): boolea
   return actual ? roleLevel[actual] >= roleLevel[required] : false;
 }
 
+/** Точное совпадение системной роли со списком допустимых (без иерархии). */
+export function hasExactRole(
+  actual: Role | null | undefined,
+  allowed: readonly Role[],
+): boolean {
+  return actual != null && allowed.includes(actual);
+}
+
 /** Домашний маршрут рабочего пространства для системной роли. */
 export function getHomeRouteForRole(role: SystemRole): string {
   return roleHomeRoutes[role];

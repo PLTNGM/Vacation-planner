@@ -6,6 +6,8 @@ export {
   recordApprovalDecision,
   recordChangeRequest,
   recordEmployeeReply,
+  recordEmployeeResubmission,
+  recordEmployeeSubmission,
   recordReturnForRevision,
   resetMockWorkflowStore,
   subscribeMockWorkflow,
@@ -14,6 +16,8 @@ export {
   type MockRequestStatus,
   type MockWorkflowState,
   type RequestMessage,
+  type RevisionNotice,
+  type RevisionPeriodNotice,
 } from "./model/mock-store";
 export { formatWorkflowTime } from "./model/format-workflow-time";
 export { useMockWorkflow } from "./model/use-mock-workflow";

@@ -16,6 +16,7 @@ export type HistoryEventType =
   | "message"
   | "period_changed"
   | "returned"
+  | "resubmitted"
   | "approved"
   | "approved_with_reason"
   | "rejected"
@@ -70,6 +71,7 @@ export const HISTORY_EVENT_TYPE_LABELS: Record<HistoryEventType, string> = {
   message: "Сообщение руководителя",
   period_changed: "Изменение периода",
   returned: "Возврат на доработку",
+  resubmitted: "Повторная отправка заявки",
   approved: "Согласование",
   approved_with_reason: "Согласование с обоснованием",
   rejected: "Отказ",

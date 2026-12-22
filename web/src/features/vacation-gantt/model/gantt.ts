@@ -6,7 +6,7 @@ import type {
   ControlGroupGanttResponse,
   GanttMemberResponse,
   GanttVacationBarResponse,
-  VacationRequestStatus,
+  GanttVacationStatus,
 } from "@/shared/api/types";
 import { addDays, daysInclusive, formatDateRu, toCalendarDate } from "@/shared/lib/date";
 
@@ -19,9 +19,11 @@ export const GANTT_SCALE_LABELS: Record<GanttScale, string> = {
   month: "Месяц",
 };
 
-export const GANTT_STATUS_LABELS: Record<VacationRequestStatus, string> = {
+export const GANTT_STATUS_LABELS: Record<GanttVacationStatus, string> = {
   approved: "Согласовано",
   pending: "На согласовании",
+  revision: "На доработке",
+  draft: "Черновик",
   rejected: "Отклонено",
   cancelled: "Отменено",
 };
@@ -296,7 +298,7 @@ export function canShiftPeriod(
 export type AbsenceEmployee = {
   fullName: string;
   groupName: string;
-  status: VacationRequestStatus;
+  status: GanttVacationStatus;
   startDate: string;
   endDate: string;
 };
