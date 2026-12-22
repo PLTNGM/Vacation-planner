@@ -1,5 +1,5 @@
 import os
-from collections.abc import AsyncIterator, Awaitable
+from collections.abc import AsyncIterator, Awaitable, Sequence
 from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import Protocol
@@ -15,7 +15,7 @@ from sqlalchemy.pool import NullPool
 from alembic import command
 from src.db import get_db
 from src.main import app
-from src.models.account import Account, ResponsibilityScope, SystemRole
+from src.models.account import Account, AccountScopeGroup, ResponsibilityScope, SystemRole
 from src.models.employee import Employee
 from src.services.security import create_access_token, hash_password
 
@@ -45,6 +45,9 @@ class AuthClientFactory(Protocol):
         employee_id: int | None = None,
         create_employee: bool = False,
         is_active: bool = True,
+        responsibility_scope: ResponsibilityScope | None = None,
+        scope_department_id: int | None = None,
+        scope_group_ids: Sequence[int] | None = None,
     ) -> Awaitable[tuple[AsyncClient, Account]]: ...
 
 
@@ -103,9 +106,18 @@ async def auth_client_factory(
             employee_id: int | None = None,
             create_employee: bool = False,
             is_active: bool = True,
+            responsibility_scope: ResponsibilityScope | None = None,
+            scope_department_id: int | None = None,
+            scope_group_ids: Sequence[int] | None = None,
         ) -> tuple[AsyncClient, Account]:
             resolved_employee_id = employee_id
             resolved_email = email.strip().lower() if email is not None else None
+            resolved_scope = (
+                responsibility_scope
+                if responsibility_scope is not None
+                else (ResponsibilityScope.NONE if system_role == SystemRole.EMPLOYEE else ResponsibilityScope.ALL)
+            )
+            unique_group_ids = list(dict.fromkeys(scope_group_ids or ()))
 
             async with db_session_factory() as session:
                 if create_employee and resolved_employee_id is None:
@@ -132,13 +144,28 @@ async def auth_client_factory(
                     password_hash=hash_password(password),
                     system_role=system_role,
                     is_active=is_active,
-                    responsibility_scope=(
-                        ResponsibilityScope.NONE if system_role == SystemRole.EMPLOYEE else ResponsibilityScope.ALL
-                    ),
+                    responsibility_scope=resolved_scope,
+                    scope_department_id=scope_department_id,
+                    scope_groups=[AccountScopeGroup(control_group_id=group_id) for group_id in unique_group_ids],
                 )
                 session.add(account)
                 await session.commit()
-                await session.refresh(account)
+                await session.refresh(
+                    account,
+                    attribute_names=[
+                        "id",
+                        "employee_id",
+                        "email",
+                        "system_role",
+                        "is_active",
+                        "responsibility_scope",
+                        "scope_department_id",
+                        "scope_groups",
+                        "last_login_at",
+                        "created_at",
+                        "updated_at",
+                    ],
+                )
 
             token, _ = create_access_token(account.id, account.system_role)
             async_client = await stack.enter_async_context(

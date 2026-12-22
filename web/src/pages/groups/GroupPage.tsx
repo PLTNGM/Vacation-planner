@@ -97,7 +97,7 @@ function GroupDetailView({ groupId }: { groupId: number }) {
     return members.filter(
       (member) =>
         member.full_name.toLowerCase().includes(normalizedQuery) ||
-        member.email.toLowerCase().includes(normalizedQuery),
+        (member.email ?? "").toLowerCase().includes(normalizedQuery),
     );
   }, [members, normalizedQuery]);
 

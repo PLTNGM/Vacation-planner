@@ -484,12 +484,19 @@ async def list_summary_collisions(
     range_start: date,
     range_end: date,
     control_group_id: int | None = None,
+    allowed_control_group_ids: Sequence[int] | None = None,
     employee_id: int | None = None,
     kind: CollisionKind | None = None,
     severity: CollisionSeverity | None = None,
 ) -> list[CollisionIntervalResponse]:
-    """Возвращает сводный список коллизий и предупреждений по всем активным контрольным группам."""
-    group_ids = (control_group_id,) if control_group_id is not None else None
+    """Возвращает сводный список коллизий и предупреждений по доступным активным контрольным группам."""
+    group_ids: Sequence[int] | None
+    if allowed_control_group_ids is not None:
+        group_ids = allowed_control_group_ids
+    elif control_group_id is not None:
+        group_ids = (control_group_id,)
+    else:
+        group_ids = None
     intervals = await calculate_collisions(
         db,
         control_group_ids=group_ids,

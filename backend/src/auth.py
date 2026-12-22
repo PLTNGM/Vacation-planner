@@ -5,7 +5,7 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import joinedload, selectinload
 
 from src.db import get_db
 from src.models.account import Account, SystemRole
@@ -37,7 +37,9 @@ async def get_current_account(
     if account_id is None:
         raise _unauthorized("Недействительный или истёкший токен доступа")
 
-    stmt = select(Account).options(joinedload(Account.employee)).where(Account.id == account_id)
+    stmt = (
+        select(Account).options(joinedload(Account.employee), selectinload(Account.scope_groups)).where(Account.id == account_id)
+    )
     account = (await db.execute(stmt)).scalar_one_or_none()
     if account is None or not account.is_active:
         raise _unauthorized("Учётная запись неактивна или не найдена")

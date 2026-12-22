@@ -10,6 +10,7 @@ import type {
   EmployeeListResponse,
   EmployeeResponse,
   EmployeeUpdate,
+  ResponsibleManagersResponse,
 } from "@/shared/api/types";
 
 /** Загружает пагинированный список сотрудников с фильтрацией. */
@@ -61,4 +62,14 @@ export function updateEmployee(
 /** Мягко архивирует сотрудника (`is_active = false`). */
 export function archiveEmployee(employeeId: number): Promise<void> {
   return api.delete<void>(endpoints.employees.detail(employeeId));
+}
+
+/** Возвращает динамически вычисленных ответственных руководителей сотрудника. */
+export function getResponsibleManagers(
+  employeeId: number,
+  signal?: AbortSignal,
+): Promise<ResponsibleManagersResponse> {
+  return api.get<ResponsibleManagersResponse>(endpoints.employees.responsibleManagers(employeeId), {
+    signal,
+  });
 }

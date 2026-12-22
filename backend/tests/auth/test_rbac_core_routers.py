@@ -206,10 +206,12 @@ async def test_employees_rbac(
         assert resp.status_code == 401
         assert resp.headers.get("www-authenticate") == "Bearer"
 
-    # employee и manager могут читать (200), но не изменять (403)
+    # employee видит себя/коллег и получает 403 на постороннего; manager(all) читает всех; мутации -> 403
+    assert (await employee_client.get("/api/v1/employees")).status_code == 200
+    assert (await employee_client.get(f"/api/v1/employees/{emp_id}")).status_code == 403
+    assert (await manager_client.get("/api/v1/employees")).status_code == 200
+    assert (await manager_client.get(f"/api/v1/employees/{emp_id}")).status_code == 200
     for role_client in (employee_client, manager_client):
-        assert (await role_client.get("/api/v1/employees")).status_code == 200
-        assert (await role_client.get(f"/api/v1/employees/{emp_id}")).status_code == 200
         assert (await role_client.post("/api/v1/employees", json=new_emp_payload)).status_code == 403
         assert (await role_client.patch(f"/api/v1/employees/{emp_id}", json={"first_name": "Сергей"})).status_code == 403
         assert (await role_client.delete(f"/api/v1/employees/{emp_id}")).status_code == 403
@@ -258,11 +260,14 @@ async def test_control_groups_rbac(
         assert resp.status_code == 401
         assert resp.headers.get("www-authenticate") == "Bearer"
 
-    # employee и manager могут читать список, карточку и gantt (200), но не изменять группу или состав (403)
+    # employee читает список (только свои группы) и получает 403 на чужую группу/gantt; manager(all) читает всё; мутации -> 403
+    assert (await employee_client.get("/api/v1/control-groups")).status_code == 200
+    assert (await employee_client.get(f"/api/v1/control-groups/{group_id}")).status_code == 403
+    assert (await employee_client.get(f"/api/v1/control-groups/{group_id}/gantt", params={"year": 2026})).status_code == 403
+    assert (await manager_client.get("/api/v1/control-groups")).status_code == 200
+    assert (await manager_client.get(f"/api/v1/control-groups/{group_id}")).status_code == 200
+    assert (await manager_client.get(f"/api/v1/control-groups/{group_id}/gantt", params={"year": 2026})).status_code == 200
     for role_client in (employee_client, manager_client):
-        assert (await role_client.get("/api/v1/control-groups")).status_code == 200
-        assert (await role_client.get(f"/api/v1/control-groups/{group_id}")).status_code == 200
-        assert (await role_client.get(f"/api/v1/control-groups/{group_id}/gantt", params={"year": 2026})).status_code == 200
         assert (await role_client.post("/api/v1/control-groups", json={"name": "Команда Бета"})).status_code == 403
         assert (await role_client.patch(f"/api/v1/control-groups/{group_id}", json={"name": "Команда Альфа+"})).status_code == 403
         assert (await role_client.delete(f"/api/v1/control-groups/{group_id}")).status_code == 403

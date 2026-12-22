@@ -33,7 +33,8 @@ class GanttMemberResponse(BaseModel):
     primary_color: str
     roles: list[RoleBriefResponse]
     vacations: list[GanttVacationBarResponse]
-    compliance: EmployeeComplianceResponse
+    compliance: EmployeeComplianceResponse | None = None
+    is_read_only: bool = False
 
 
 class ControlGroupGanttResponse(BaseModel):

@@ -35,6 +35,8 @@ def build_employee_filter_conditions(
     q: str | None,
     *,
     department: str | None = None,
+    hr_search_employee_id: int | None = None,
+    restrict_hr_search: bool = False,
 ) -> list[ColumnElement[bool]]:
     """Формирует SQL-условия фильтрации сотрудников по статусу активности, подразделению и строке поиска q."""
     conditions: list[ColumnElement[bool]] = []
@@ -52,18 +54,31 @@ def build_employee_filter_conditions(
         if normalized_q:
             pattern = f"%{escape_like_pattern(normalized_q)}%"
             full_name_expr = func.concat_ws(" ", Employee.last_name, Employee.first_name, Employee.middle_name)
-            conditions.append(
-                or_(
-                    Employee.last_name.ilike(pattern, escape="\\"),
-                    Employee.first_name.ilike(pattern, escape="\\"),
-                    Employee.middle_name.ilike(pattern, escape="\\"),
-                    Employee.email.ilike(pattern, escape="\\"),
-                    Employee.tab_number.ilike(pattern, escape="\\"),
-                    Employee.department.ilike(pattern, escape="\\"),
-                    Employee.position.ilike(pattern, escape="\\"),
-                    full_name_expr.ilike(pattern, escape="\\"),
+            search_clauses: list[ColumnElement[bool]] = [
+                Employee.last_name.ilike(pattern, escape="\\"),
+                Employee.first_name.ilike(pattern, escape="\\"),
+                Employee.middle_name.ilike(pattern, escape="\\"),
+                Employee.department.ilike(pattern, escape="\\"),
+                Employee.position.ilike(pattern, escape="\\"),
+                full_name_expr.ilike(pattern, escape="\\"),
+            ]
+            if restrict_hr_search:
+                if hr_search_employee_id is not None:
+                    search_clauses.append(
+                        (Employee.id == hr_search_employee_id)
+                        & or_(
+                            Employee.email.ilike(pattern, escape="\\"),
+                            Employee.tab_number.ilike(pattern, escape="\\"),
+                        )
+                    )
+            else:
+                search_clauses.extend(
+                    (
+                        Employee.email.ilike(pattern, escape="\\"),
+                        Employee.tab_number.ilike(pattern, escape="\\"),
+                    )
                 )
-            )
+            conditions.append(or_(*search_clauses))
     return conditions
 
 

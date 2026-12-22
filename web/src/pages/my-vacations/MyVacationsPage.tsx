@@ -9,6 +9,7 @@ import {
   useAllCampaignsQuery,
 } from "@/entities/campaign";
 import { useCalendarQuery } from "@/entities/calendar";
+import { useResponsibleManagersQuery } from "@/entities/employee";
 import { useVacationBalanceQuery } from "@/entities/vacation-balance";
 import {
   useAllVacationRequestsQuery,
@@ -32,7 +33,7 @@ import {
 } from "@/features/employee-vacations";
 import { formatWorkflowTime, useMockWorkflow } from "@/features/manager-workflow";
 import { isApiError } from "@/shared/api/errors";
-import type { CampaignResponse } from "@/shared/api/types";
+import type { CampaignResponse, ResponsibleManagersResponse } from "@/shared/api/types";
 import { formatDateRu } from "@/shared/lib/date";
 import { formatNumber } from "@/shared/lib/format";
 import {
@@ -44,7 +45,16 @@ import {
   StatusChip,
 } from "@/shared/ui";
 
-function getManagerName(campaign: CampaignResponse | null): string | null {
+function getManagerName(
+  campaign: CampaignResponse | null,
+  responsibleManagers: ResponsibleManagersResponse | undefined,
+): string | null {
+  const resolvedNames = (responsibleManagers?.items ?? [])
+    .map((item) => item.display_name.trim())
+    .filter((name) => name.length > 0);
+  if (resolvedNames.length > 0) {
+    return resolvedNames.join(", ");
+  }
   if (!campaign) return null;
   const withManager = campaign as CampaignResponse & {
     manager_name?: string | null;
@@ -188,6 +198,9 @@ export function MyVacationsPage() {
   const balanceQuery = useVacationBalanceQuery(employeeId ?? undefined, {
     enabled: employeeId !== null,
   });
+  const responsibleManagersQuery = useResponsibleManagersQuery(employeeId ?? undefined, {
+    enabled: employeeId !== null,
+  });
   const requestsQuery = useAllVacationRequestsQuery(
     {
       employee_id: employeeId ?? undefined,
@@ -242,7 +255,7 @@ export function MyVacationsPage() {
     calendarQuery.data?.years.some((year) => year.year === selectedYear),
   );
 
-  const managerName = getManagerName(yearCampaign);
+  const managerName = getManagerName(yearCampaign, responsibleManagersQuery.data);
 
   const historyEvents = useMemo(() => {
     if (!activeRequest) return [];

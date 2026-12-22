@@ -1,7 +1,9 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, StrictInt, field_validator
 
+from src.models.account import ResponsibilityScope, SystemRole
 from src.schemas.common import normalize_optional_text
 from src.schemas.role import RoleBriefResponse
 
@@ -79,6 +81,25 @@ class EmployeeResponse(BaseModel):
     updated_at: datetime
 
 
+class EmployeePublicResponse(BaseModel):
+    """Усечённый профиль коллеги для роли employee (без email, табельного номера и годовой нормы)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    last_name: str
+    first_name: str
+    middle_name: str | None
+    full_name: str
+    department_id: int | None = None
+    department: str | None
+    position_id: int | None = None
+    position: str | None
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
 class EmployeeGroupAssignmentResponse(BaseModel):
     """Схема контрольной группы и ролей сотрудника в ней."""
 
@@ -94,10 +115,34 @@ class EmployeeDetailResponse(EmployeeResponse):
     control_groups: list[EmployeeGroupAssignmentResponse] = Field(default_factory=list)
 
 
+class EmployeePublicDetailResponse(EmployeePublicResponse):
+    """Усечённая детальная карточка коллеги для роли employee с общими контрольными группами."""
+
+    control_groups: list[EmployeeGroupAssignmentResponse] = Field(default_factory=list)
+
+
 class EmployeeListResponse(BaseModel):
     """Пагинированный список сотрудников."""
 
-    items: list[EmployeeResponse]
+    items: list[EmployeeResponse | EmployeePublicResponse]
     total: int
     limit: int
     offset: int
+
+
+class ResponsibleManagerItem(BaseModel):
+    """Ответственный руководитель (или резервный администратор), покрывающий контур сотрудника."""
+
+    account_id: int
+    employee_id: int | None
+    display_name: str
+    system_role: SystemRole
+    responsibility_scope: ResponsibilityScope
+
+
+class ResponsibleManagersResponse(BaseModel):
+    """Динамически вычисленный список ответственных руководителей сотрудника."""
+
+    employee_id: int
+    scope_tier: Literal["groups", "department", "all", "admin_fallback"]
+    items: list[ResponsibleManagerItem]

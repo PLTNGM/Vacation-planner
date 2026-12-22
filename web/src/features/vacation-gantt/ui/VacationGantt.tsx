@@ -292,6 +292,7 @@ function monthKeyAtRatio(
 }
 
 function ComplianceBlock({ member }: { member: GanttMemberResponse }) {
+  if (!member.compliance) return null;
   const violations = member.compliance.checks.filter(
     (check) => check.status === "violation",
   );
@@ -371,7 +372,7 @@ function SelectionPanel({
           </p>
         ) : null}
         {!readOnly ? <ComplianceBlock member={member} /> : null}
-        {!readOnly ? (
+        {!readOnly && !member.is_read_only ? (
           <>
             <div className="mt-4 flex flex-col gap-2">
               <Button
@@ -581,14 +582,18 @@ function SelectionPanel({
           ) : null}
         </div>
         <div className="mt-4 space-y-2.5 rounded-[10px] border border-line-soft bg-surface-soft px-3.5 py-3">
-          <DetailRow
-            label="Годовой отпуск"
-            value={`${member.compliance.annual_vacation_days} дн.`}
-          />
-          <DetailRow
-            label="Запланировано в году"
-            value={`${member.compliance.planned_vacation_days_in_year} дн.`}
-          />
+          {member.compliance ? (
+            <>
+              <DetailRow
+                label="Годовой отпуск"
+                value={`${member.compliance.annual_vacation_days} дн.`}
+              />
+              <DetailRow
+                label="Запланировано в году"
+                value={`${member.compliance.planned_vacation_days_in_year} дн.`}
+              />
+            </>
+          ) : null}
           <DetailRow label="Периодов в году" value={String(member.vacations.length)} />
         </div>
         <ComplianceBlock member={member} />
@@ -1157,7 +1162,11 @@ export function VacationGantt({
             <div className="p-6">
               <EmptyState
                 title="Нет активных контрольных групп"
-                description="Создайте контрольную группу и добавьте сотрудников, чтобы увидеть график отпусков."
+                description={
+                  readOnly
+                    ? "Обратитесь к администратору, чтобы вас добавили в контрольную группу."
+                    : "Нет назначенных контрольных групп. Обратитесь к администратору или создайте контрольную группу."
+                }
               />
             </div>
           ) : visibleGroupIds.length === 0 ? (
@@ -1490,7 +1499,7 @@ export function VacationGantt({
                           {member.is_active ? "" : " · архив"}
                         </span>
                       </span>
-                      {member.compliance.has_violations ? (
+                      {member.compliance?.has_violations ? (
                         <AlertTriangle
                           aria-label={`Есть нарушения: ${member.full_name}`}
                           size={14}
