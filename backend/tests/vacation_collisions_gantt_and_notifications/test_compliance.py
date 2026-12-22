@@ -151,7 +151,7 @@ async def test_compliance_cross_year_allocation_and_tk_125_start_year(client: As
     # 2026-12-21..2027-01-12: 23 календарных дня, 8 праздников (01.01..01.08.2027) -> 15 списываемых дней:
     # 11 дней в 2026 (21..31 дек) и 4 дня в 2027 (9..12 янв).
     req = await create_vacation_request(client, emp["id"], "2026-12-21", "2027-01-12")
-    assert req["vacation_days"] == 15
+    assert req["total_vacation_days"] == 15
 
     resp_2026 = await client.get(f"/api/v1/employees/{emp['id']}/compliance", params={"year": 2026})
     assert resp_2026.status_code == 200

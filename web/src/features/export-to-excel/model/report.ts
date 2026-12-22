@@ -2,6 +2,7 @@ import type { ExportJournalEntryResponse } from "@/entities/report";
 import type {
   ControlGroupListItemResponse,
   EmployeeResponse,
+  VacationRequestPeriodResponse,
   VacationRequestResponse,
   VacationRequestStatus,
 } from "@/shared/api/types";
@@ -40,6 +41,7 @@ export const DEFAULT_REPORT_FILTERS: Omit<ReportFilters, "year"> = {
 
 export type ReportRow = {
   request: VacationRequestResponse;
+  period: VacationRequestPeriodResponse;
   employee: EmployeeResponse;
 };
 
@@ -70,9 +72,12 @@ export function statusesForFilter(
 
 export function reportStatusCodeLabel(status: string): string {
   const labels: Record<string, string> = {
-    approved: "Согласован",
+    draft: "Черновик",
     pending: "На согласовании",
+    revision: "На доработке",
+    approved: "Согласован",
     rejected: "Отклонён",
+    withdrawn: "Отозван",
     cancelled: "Отменён",
   };
   return labels[status] ?? status;
@@ -104,14 +109,16 @@ export function buildReportDataset(params: {
   const scopedRequests: ReportRow[] = [];
 
   for (const request of requests) {
-    if (request.start_date > yearEnd || request.end_date < yearStart) continue;
     const employee = employeeById.get(request.employee_id);
     if (!employee) continue;
     if (departmentFilter && normalize(employee.department) !== departmentFilter) continue;
     if (filters.controlGroupId != null) {
       if (!groupMemberIds || !groupMemberIds.has(employee.id)) continue;
     }
-    scopedRequests.push({ request, employee });
+    for (const period of request.periods) {
+      if (period.start_date > yearEnd || period.end_date < yearStart) continue;
+      scopedRequests.push({ request, period, employee });
+    }
   }
 
   const sortRows = (left: ReportRow, right: ReportRow): number => {
@@ -132,10 +139,11 @@ export function buildReportDataset(params: {
     );
     if (byMiddle !== 0) return byMiddle;
     if (left.employee.id !== right.employee.id) return left.employee.id - right.employee.id;
-    if (left.request.start_date !== right.request.start_date) {
-      return left.request.start_date < right.request.start_date ? -1 : 1;
+    if (left.period.start_date !== right.period.start_date) {
+      return left.period.start_date < right.period.start_date ? -1 : 1;
     }
-    return left.request.id - right.request.id;
+    if (left.request.id !== right.request.id) return left.request.id - right.request.id;
+    return left.period.id - right.period.id;
   };
 
   scopedRequests.sort(sortRows);
@@ -323,5 +331,5 @@ export function formatReportGeneratedAt(iso: string): string {
 }
 
 export function formatPendingDateRange(row: ReportRow): string {
-  return `${formatDateRu(row.request.start_date)} — ${formatDateRu(row.request.end_date)}`;
+  return `${formatDateRu(row.period.start_date)} — ${formatDateRu(row.period.end_date)}`;
 }

@@ -633,20 +633,41 @@ export type VacationBalanceAdjustmentCreate = {
   created_by_employee_id?: number | null;
 };
 
-export type VacationRequestStatus = "pending" | "approved" | "rejected" | "cancelled";
+export type VacationRequestStatus =
+  | "draft"
+  | "pending"
+  | "revision"
+  | "approved"
+  | "rejected"
+  | "withdrawn"
+  | "cancelled";
+
+export type VacationRequestPeriodResponse = {
+  id: number;
+  start_date: string;
+  end_date: string;
+  calendar_days: number;
+  vacation_days: number;
+  excluded_holidays: number;
+  unverified_years: number[];
+  needs_revision: boolean;
+  revision_note: string | null;
+  sort_order: number;
+};
 
 export type VacationRequestResponse = {
   id: number;
   employee_id: number;
   employee_full_name: string;
-  start_date: string;
-  end_date: string;
+  planning_year: number;
   status: VacationRequestStatus;
-  calendar_days: number;
-  vacation_days: number;
-  excluded_holidays: number;
+  periods: VacationRequestPeriodResponse[];
+  total_calendar_days: number;
+  total_vacation_days: number;
+  total_excluded_holidays: number;
   unverified_years: number[];
   comment: string | null;
+  submitted_at: string | null;
   reviewer_id: number | null;
   reviewer_full_name: string | null;
   reviewed_at: string | null;
@@ -664,6 +685,7 @@ export type VacationRequestListResponse = {
 
 export type VacationRequestListParams = {
   employee_id?: number;
+  planning_year?: number;
   status?: VacationRequestStatus;
   date_from?: string;
   date_to?: string;
@@ -686,35 +708,32 @@ export type VacationRequestCancelRequest = {
   actor_employee_id?: number | null;
 };
 
-/** Целевой статус заявки сотрудника в multi-period модели (контракт #99). */
-export type EmployeeVacationStatus =
-  | "draft"
-  | "pending"
-  | "revision"
-  | "approved"
-  | "rejected"
-  | "cancelled"
-  | "withdrawn";
+/** Канонический статус заявки сотрудника (алиас VacationRequestStatus). */
+export type EmployeeVacationStatus = VacationRequestStatus;
 
 export type VacationPeriodPayload = {
   start_date: string;
   end_date: string;
 };
 
+export type VacationPeriodPatchPayload = VacationPeriodPayload & {
+  id?: number;
+};
+
 export type VacationRequestSubmitRequest = {
   comment?: string | null;
 };
 
-/** Контракт создания черновика заявки с несколькими периодами (#99). */
+/** Контракт создания черновика заявки с несколькими периодами (#104). */
 export type VacationRequestDraftCreateRequest = {
   employee_id: number;
   periods: VacationPeriodPayload[];
   comment?: string | null;
 };
 
-/** Контракт обновления черновика/заявки на доработке (#99). */
+/** Контракт обновления черновика/заявки на доработке (#104). */
 export type VacationRequestDraftUpdateRequest = {
-  periods?: VacationPeriodPayload[];
+  periods?: VacationPeriodPatchPayload[];
   comment?: string | null;
 };
 
@@ -770,8 +789,9 @@ export type VacationCalculateResponse = {
   unverified_years: number[];
 };
 
-export type CollisionPreviewRequest = VacationPeriodPayload & {
+export type CollisionPreviewRequest = {
   employee_id: number;
+  periods: VacationPeriodPayload[];
   exclude_request_id?: number | null;
   target_status?: "pending" | "approved";
 };
@@ -818,6 +838,7 @@ export type CollisionParticipantResponse = {
   employee_id: number;
   full_name: string;
   request_id: number;
+  period_id?: number | null;
   request_status: VacationRequestStatus;
 };
 
@@ -836,10 +857,11 @@ export type CollisionIntervalResponse = {
   participants: CollisionParticipantResponse[];
 };
 
-export type GanttVacationStatus = VacationRequestStatus | "revision" | "draft";
+export type GanttVacationStatus = VacationRequestStatus;
 
 export type GanttVacationBarResponse = {
   request_id: number;
+  period_id?: number;
   start_date: string;
   end_date: string;
   display_start_date: string;

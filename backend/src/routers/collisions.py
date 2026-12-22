@@ -12,10 +12,10 @@ from src.models.calendar import MAX_YEAR, MIN_YEAR
 from src.models.control_group import ControlGroup
 from src.routers._helpers import get_entity_or_404
 from src.schemas.collisions import (
-    ActiveVacationStatus,
     CollisionIntervalResponse,
     CollisionKind,
     CollisionSeverity,
+    QueryActiveVacationStatus,
 )
 from src.schemas.errors import validation_error_item
 from src.services.collisions import get_group_collisions, list_summary_collisions, normalize_active_statuses
@@ -79,7 +79,7 @@ async def get_control_group_collisions_endpoint(
     year: Annotated[int | None, Query(ge=MIN_YEAR, le=MAX_YEAR)] = None,
     date_from: Annotated[date | None, Query()] = None,
     date_to: Annotated[date | None, Query()] = None,
-    statuses: Annotated[list[ActiveVacationStatus] | None, Query(alias="status")] = None,
+    statuses: Annotated[list[QueryActiveVacationStatus] | None, Query(alias="status")] = None,
     kind: Annotated[CollisionKind | None, Query()] = None,
     severity: Annotated[CollisionSeverity | None, Query()] = None,
 ) -> list[CollisionIntervalResponse]:

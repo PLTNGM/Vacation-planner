@@ -12,7 +12,6 @@ import {
 import { ToastProvider } from "@/app/providers/ToastProvider";
 import { YearProvider } from "@/app/providers/YearProvider";
 import {
-  getEmployeeStoreSnapshot,
   resetEmployeeStore,
 } from "@/features/employee-vacations";
 import {
@@ -46,7 +45,7 @@ const campaign = {
   intake_start_date: "2026-01-01",
   intake_end_date: "2026-12-31",
   approval_start_date: "2026-11-01",
-  approval_end_date: "2026-11-15",
+  approval_end_date: "2026-12-31",
   min_continuous_days: 14,
   max_periods: 3,
   responsible_account_id: 1,
@@ -109,14 +108,28 @@ function makeApiRequest(overrides?: Partial<VacationRequestResponse>): VacationR
     id: 501,
     employee_id: 10,
     employee_full_name: "Кузнецова Анна Ивановна",
-    start_date: "2026-06-01",
-    end_date: "2026-06-14",
+    planning_year: 2026,
     status: "pending",
-    calendar_days: 14,
-    vacation_days: 14,
-    excluded_holidays: 0,
+    periods: [
+      {
+        id: 5010,
+        start_date: "2026-06-01",
+        end_date: "2026-06-14",
+        calendar_days: 14,
+        vacation_days: 14,
+        excluded_holidays: 0,
+        unverified_years: [],
+        needs_revision: false,
+        revision_note: null,
+        sort_order: 0,
+      },
+    ],
+    total_calendar_days: 14,
+    total_vacation_days: 14,
+    total_excluded_holidays: 0,
     unverified_years: [],
     comment: null,
+    submitted_at: "2026-01-15T10:00:00Z",
     reviewer_id: null,
     reviewer_full_name: null,
     reviewed_at: null,
@@ -161,7 +174,9 @@ type MockOptions = {
 };
 
 function mockApi(options: MockOptions = {}) {
-  const requests = options.requests ?? [];
+  const requests: VacationRequestResponse[] = (options.requests ?? []).map((req) => ({ ...req }));
+  let nextId = 700;
+  let nextPeriodId = 7000;
   const fetchMock = vi.fn<typeof fetch>((input, init) => {
     const url = new URL(String(input), "http://localhost");
     const method = init?.method ?? "GET";
@@ -205,6 +220,105 @@ function mockApi(options: MockOptions = {}) {
         jsonResponse({ items: requests, total: requests.length, limit: 200, offset: 0 }),
       );
     }
+    if (url.pathname === "/api/v1/vacation-requests" && method === "POST") {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        employee_id: number;
+        periods: { start_date: string; end_date: string }[];
+        comment?: string | null;
+      };
+      const calc = calculationResponse(body.periods);
+      const id = nextId++;
+      const created: VacationRequestResponse = {
+        id,
+        employee_id: body.employee_id,
+        employee_full_name: "Кузнецова Анна Ивановна",
+        planning_year: Number(body.periods[0]?.start_date.slice(0, 4) ?? 2026),
+        status: "draft",
+        periods: calc.periods.map((period, index) => ({
+          id: nextPeriodId++,
+          start_date: period.start_date,
+          end_date: period.end_date,
+          calendar_days: period.calendar_days,
+          vacation_days: period.vacation_days,
+          excluded_holidays: period.excluded_holidays,
+          unverified_years: [],
+          needs_revision: false,
+          revision_note: null,
+          sort_order: index,
+        })),
+        total_calendar_days: calc.total.calendar_days,
+        total_vacation_days: calc.total.vacation_days,
+        total_excluded_holidays: calc.total.excluded_holidays,
+        unverified_years: [],
+        comment: body.comment ?? null,
+        submitted_at: null,
+        reviewer_id: null,
+        reviewer_full_name: null,
+        reviewed_at: null,
+        decision_comment: null,
+        created_at: "2026-01-15T10:00:00Z",
+        updated_at: "2026-01-15T10:00:00Z",
+      };
+      requests.push(created);
+      return Promise.resolve(jsonResponse(created, 201));
+    }
+    const patchMatch = /^\/api\/v1\/vacation-requests\/(\d+)$/.exec(url.pathname);
+    if (patchMatch && method === "PATCH") {
+      const requestId = Number(patchMatch[1]);
+      const target = requests.find((item) => item.id === requestId);
+      if (!target) {
+        return Promise.resolve(jsonResponse({ detail: "Not found" }, 404));
+      }
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        periods?: { id?: number; start_date: string; end_date: string }[];
+        comment?: string | null;
+      };
+      if (body.periods) {
+        const calc = calculationResponse(body.periods);
+        target.periods = calc.periods.map((period, index) => ({
+          id: body.periods?.[index]?.id ?? nextPeriodId++,
+          start_date: period.start_date,
+          end_date: period.end_date,
+          calendar_days: period.calendar_days,
+          vacation_days: period.vacation_days,
+          excluded_holidays: period.excluded_holidays,
+          unverified_years: [],
+          needs_revision: false,
+          revision_note: null,
+          sort_order: index,
+        }));
+        target.total_calendar_days = calc.total.calendar_days;
+        target.total_vacation_days = calc.total.vacation_days;
+        target.total_excluded_holidays = calc.total.excluded_holidays;
+      }
+      if ("comment" in body) {
+        target.comment = body.comment ?? null;
+      }
+      target.updated_at = "2026-01-15T11:00:00Z";
+      return Promise.resolve(jsonResponse(target));
+    }
+    if (patchMatch && method === "DELETE") {
+      const requestId = Number(patchMatch[1]);
+      const idx = requests.findIndex((item) => item.id === requestId);
+      if (idx >= 0) requests.splice(idx, 1);
+      return Promise.resolve(new Response(null, { status: 204 }));
+    }
+    const submitMatch = /^\/api\/v1\/vacation-requests\/(\d+)\/submit$/.exec(url.pathname);
+    if (submitMatch && method === "POST") {
+      const requestId = Number(submitMatch[1]);
+      const target = requests.find((item) => item.id === requestId);
+      if (!target) {
+        return Promise.resolve(jsonResponse({ detail: "Not found" }, 404));
+      }
+      const body = JSON.parse(String(init?.body ?? "{}")) as { comment?: string | null };
+      if ("comment" in body) {
+        target.comment = body.comment ?? null;
+      }
+      target.status = "pending";
+      target.submitted_at = "2026-01-15T12:00:00Z";
+      target.updated_at = "2026-01-15T12:00:00Z";
+      return Promise.resolve(jsonResponse(target));
+    }
     if (url.pathname === "/api/v1/calendar") {
       return Promise.resolve(
         jsonResponse({
@@ -240,10 +354,11 @@ function mockApi(options: MockOptions = {}) {
     }
     if (url.pathname === "/api/v1/vacation-requests/preview-collisions" && method === "POST") {
       const body = JSON.parse(String(init?.body ?? "{}")) as {
-        start_date: string;
-        end_date: string;
+        periods: { start_date: string; end_date: string }[];
       };
-      const hasCollision = body.start_date <= "2026-06-05" && body.end_date >= "2026-06-01";
+      const hasCollision = (body.periods ?? []).some(
+        (period) => period.start_date <= "2026-06-05" && period.end_date >= "2026-06-01",
+      );
       return Promise.resolve(
         jsonResponse({
           would_block_approve: hasCollision,
@@ -269,7 +384,15 @@ function mockApi(options: MockOptions = {}) {
         }),
       );
     }
-    if (/\/api\/v1\/vacation-requests\/\d+\/cancel$/.test(url.pathname) && method === "POST") {
+    const cancelMatch = /^\/api\/v1\/vacation-requests\/(\d+)\/cancel$/.exec(url.pathname);
+    if (cancelMatch && method === "POST") {
+      const requestId = Number(cancelMatch[1]);
+      const target = requests.find((item) => item.id === requestId);
+      if (target) {
+        target.status = "cancelled";
+        target.updated_at = "2026-01-15T13:00:00Z";
+        return Promise.resolve(jsonResponse(target));
+      }
       return Promise.resolve(jsonResponse({ ...requests[0], status: "cancelled" }));
     }
     throw new Error(`Unexpected request: ${method} ${url.pathname}${url.search}`);
@@ -309,12 +432,12 @@ describe("MyVacationsPage (C2–C4)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Добавить период" }));
     await userEvent.click(await screen.findByRole("button", { name: "Добавить период" }));
 
-    fillPeriod(1, "2026-06-01", "2026-06-14");
+    fillPeriod(1, "2026-06-01", "2026-06-15");
 
     const summary = await screen.findByRole("group", { name: "Итоговый расчёт" });
     await waitFor(() => {
+      expect(within(summary).getByText("15")).toBeInTheDocument();
       expect(within(summary).getByText("14")).toBeInTheDocument();
-      expect(within(summary).getByText("13")).toBeInTheDocument();
     });
     expect(
       screen.getByRole("button", { name: /12 июня 2026 — Праздник/ }),
@@ -323,14 +446,19 @@ describe("MyVacationsPage (C2–C4)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Добавить период" }));
     fillPeriod(2, "2026-07-01", "2026-07-07");
     await waitFor(() => {
+      expect(within(summary).getByText("22")).toBeInTheDocument();
       expect(within(summary).getByText("21")).toBeInTheDocument();
-      expect(within(summary).getByText("20")).toBeInTheDocument();
     });
 
     await userEvent.click(screen.getByRole("button", { name: "Сохранить черновик" }));
     expect(await screen.findByText("Черновик сохранён")).toBeInTheDocument();
-    expect(getEmployeeStoreSnapshot().requests).toHaveLength(1);
-    expect(getEmployeeStoreSnapshot().requests[0]?.periods).toHaveLength(2);
+    expect(
+      fetchMock.mock.calls.some(
+        ([input, init]) =>
+          new URL(String(input), "http://localhost").pathname === "/api/v1/vacation-requests" &&
+          init?.method === "POST",
+      ),
+    ).toBe(true);
     expect(screen.getAllByText("Черновик").length).toBeGreaterThan(0);
 
     const submitButton = screen.getByRole("button", { name: "Отправить руководителю" });
@@ -339,14 +467,21 @@ describe("MyVacationsPage (C2–C4)", () => {
 
     const modal = await screen.findByRole("dialog", { name: "Отправить руководителю" });
     expect(within(modal).getByText("Петрова Мария Сергеевна")).toBeInTheDocument();
-    expect(within(modal).getByText("1 июня 2026 — 14 июня 2026")).toBeInTheDocument();
+    expect(within(modal).getByText("1 июня 2026 — 15 июня 2026")).toBeInTheDocument();
     expect(within(modal).getByText("1 июля 2026 — 7 июля 2026")).toBeInTheDocument();
     await userEvent.click(
       within(modal).getByRole("button", { name: "Отправить руководителю" }),
     );
 
     expect(await screen.findByText("Заявка отправлена руководителю")).toBeInTheDocument();
-    expect(getEmployeeStoreSnapshot().requests[0]?.status).toBe("pending");
+    expect(
+      fetchMock.mock.calls.some(
+        ([input, init]) =>
+          /\/api\/v1\/vacation-requests\/700\/submit$/.test(
+            new URL(String(input), "http://localhost").pathname,
+          ) && init?.method === "POST",
+      ),
+    ).toBe(true);
     expect(await screen.findByRole("button", { name: "Отозвать" })).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Отозвать" }));
@@ -354,8 +489,15 @@ describe("MyVacationsPage (C2–C4)", () => {
     await userEvent.click(within(confirm).getByRole("button", { name: "Отозвать" }));
 
     expect(await screen.findByText("Заявка отозвана")).toBeInTheDocument();
-    expect(getEmployeeStoreSnapshot().requests[0]?.status).toBe("withdrawn");
-    expect(screen.getAllByText("Отозвана").length).toBeGreaterThan(0);
+    expect(
+      fetchMock.mock.calls.some(
+        ([input, init]) =>
+          /\/api\/v1\/vacation-requests\/700\/cancel$/.test(
+            new URL(String(input), "http://localhost").pathname,
+          ) && init?.method === "POST",
+      ),
+    ).toBe(true);
+    expect((await screen.findAllByText("Отменена")).length).toBeGreaterThan(0);
 
     const calculateCalls = fetchMock.mock.calls.filter(
       ([input]) => new URL(String(input), "http://localhost").pathname === "/api/v1/vacations/calculate",
@@ -370,19 +512,21 @@ describe("MyVacationsPage (C2–C4)", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Добавить период" }));
     await userEvent.click(await screen.findByRole("button", { name: "Добавить период" }));
-    fillPeriod(1, "2026-06-01", "2026-06-05");
+    fillPeriod(1, "2026-06-01", "2026-06-14");
+    await userEvent.click(screen.getByRole("button", { name: "Добавить период" }));
+    fillPeriod(2, "2026-07-01", "2026-07-05");
 
     await waitFor(() => {
       expect(
         screen.getAllByText(
-          "Нужна хотя бы одна непрерывная часть не менее 14 календарных дней.",
+          "Нужна хотя бы одна непрерывная часть не менее 14 списываемых дней.",
         ).length,
       ).toBeGreaterThan(0);
     });
     expect(screen.getByRole("button", { name: "Отправить руководителю" })).toBeDisabled();
 
     await userEvent.click(screen.getByRole("button", { name: "Добавить период" }));
-    fillPeriod(2, "2026-06-04", "2026-06-20");
+    fillPeriod(3, "2026-06-04", "2026-06-20");
     await waitFor(() => {
       expect(screen.getAllByText(/Периоды не должны пересекаться/).length).toBeGreaterThan(0);
     });
@@ -457,6 +601,24 @@ describe("MyVacationsPage (C2–C4)", () => {
     ).toBe(true);
     expect(screen.getAllByText("На проверке").length).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "Отозвать" })).toBeInTheDocument();
+  });
+
+  it("удаляет сохранённый черновик через DELETE API", async () => {
+    const fetchMock = mockApi({ requests: [makeApiRequest({ status: "draft", submitted_at: null })] });
+    renderPage();
+
+    const deleteButton = await screen.findByRole("button", { name: "Удалить черновик" });
+    await userEvent.click(deleteButton);
+
+    expect(await screen.findByText("Черновик удалён")).toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.some(
+        ([input, init]) =>
+          /\/api\/v1\/vacation-requests\/501$/.test(
+            new URL(String(input), "http://localhost").pathname,
+          ) && init?.method === "DELETE",
+      ),
+    ).toBe(true);
   });
 
   it("отзывает заявку из существующего API через cancel", async () => {

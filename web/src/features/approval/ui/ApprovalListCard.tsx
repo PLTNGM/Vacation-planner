@@ -12,7 +12,7 @@ import {
 } from "@/shared/ui";
 
 import {
-  formatApprovalPeriod,
+  formatRequestPeriodsSummary,
   type ApprovalRequestItem,
   type ApprovalStatusFilter,
 } from "../model/approval";
@@ -211,7 +211,7 @@ export function ApprovalListCard({
               >
                 <input
                   type="checkbox"
-                  aria-label={`Выбрать заявку: ${employeeName}, ${formatApprovalPeriod(request.start_date, request.end_date)}`}
+                  aria-label={`Выбрать заявку: ${employeeName}, ${formatRequestPeriodsSummary(request)}`}
                   className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[var(--color-ink)]"
                   checked={isSelectable && selectedSet.has(request.id)}
                   disabled={!isSelectable || isApproving}
@@ -232,8 +232,8 @@ export function ApprovalListCard({
                     </StatusChip>
                   </div>
                   <p className="mt-0.5 text-[11px] leading-[14px] text-muted">
-                    {formatApprovalPeriod(request.start_date, request.end_date)} ·{" "}
-                    {request.vacation_days} дн. отпуска
+                    {formatRequestPeriodsSummary(request)} ·{" "}
+                    {request.total_vacation_days} дн. отпуска
                   </p>
                   <p className="mt-0.5 truncate text-[10.5px] leading-[13px] text-faint">
                     {item.groups.length > 0

@@ -12,7 +12,7 @@ import {
   ApprovalResultModal,
   buildApprovalItems,
   filterApprovalItems,
-  formatApprovalPeriod,
+  formatRequestPeriodsSummary,
   getApprovableItems,
   isForceableCollisionError,
   type ApprovalRequestItem,
@@ -176,6 +176,7 @@ export function ApprovalsPage() {
   const openReturnForRevision = (item: ApprovalRequestItem) => {
     const { request } = item;
     const employeeName = item.employee?.full_name ?? request.employee_full_name;
+    const firstPeriod = request.periods[0];
     setRevisionRequest({
       mode: "revision",
       target: createReturnTargetFromPeriod({
@@ -184,8 +185,8 @@ export function ApprovalsPage() {
         groupName: item.groups[0]?.name ?? null,
         employeeId: request.employee_id,
         employeeName,
-        startDate: request.start_date,
-        endDate: request.end_date,
+        startDate: firstPeriod?.start_date ?? "",
+        endDate: firstPeriod?.end_date ?? "",
         status: item.effectiveStatus,
         source: "approval",
       }),
@@ -195,6 +196,7 @@ export function ApprovalsPage() {
   const openCancelApproval = (item: ApprovalRequestItem) => {
     const { request } = item;
     const employeeName = item.employee?.full_name ?? request.employee_full_name;
+    const firstPeriod = request.periods[0];
     setRevisionRequest({
       mode: "cancel-approval",
       target: createReturnTargetFromPeriod({
@@ -203,8 +205,8 @@ export function ApprovalsPage() {
         groupName: item.groups[0]?.name ?? null,
         employeeId: request.employee_id,
         employeeName,
-        startDate: request.start_date,
-        endDate: request.end_date,
+        startDate: firstPeriod?.start_date ?? "",
+        endDate: firstPeriod?.end_date ?? "",
         status: item.effectiveStatus,
         source: "approval",
       }),
@@ -237,7 +239,7 @@ export function ApprovalsPage() {
     for (const item of targets) {
       const { request } = item;
       const employeeName = item.employee?.full_name ?? request.employee_full_name;
-      const periodLabel = formatApprovalPeriod(request.start_date, request.end_date);
+      const periodLabel = formatRequestPeriodsSummary(request);
       try {
         await approveMutation.mutateAsync({ requestId: request.id });
         nextReport.approved.push({ requestId: request.id, employeeName, periodLabel });

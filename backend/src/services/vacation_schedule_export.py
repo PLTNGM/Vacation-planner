@@ -11,7 +11,7 @@ from src.models.employee import Employee
 from src.models.group_role_assignment import GroupRoleAssignment
 from src.models.role import Role
 from src.models.vacation_balance import BalanceEntryType, VacationBalanceEntry
-from src.models.vacation_request import VacationRequest, VacationRequestStatus
+from src.models.vacation_request import VacationRequest, VacationRequestPeriod, VacationRequestStatus
 from src.routers._helpers import get_entity_or_404
 from src.services.employees import (
     EMPLOYEE_ORDER_BY,
@@ -208,8 +208,8 @@ async def load_vacation_schedule_export_data(
 
     conditions: list[ColumnElement[bool]] = [
         VacationRequest.status.in_(normalized_statuses),
-        VacationRequest.start_date <= year_end,
-        VacationRequest.end_date >= year_start,
+        VacationRequestPeriod.start_date <= year_end,
+        VacationRequestPeriod.end_date >= year_start,
     ]
     if exclude_drafts:
         conditions.append(cast(VacationRequest.status, String) != "draft")
@@ -230,19 +230,21 @@ async def load_vacation_schedule_export_data(
         conditions.append(department_condition)
 
     stmt = (
-        select(VacationRequest, Employee)
+        select(VacationRequest, VacationRequestPeriod, Employee)
+        .join(VacationRequestPeriod, VacationRequestPeriod.request_id == VacationRequest.id)
         .join(Employee, Employee.id == VacationRequest.employee_id)
         .where(*conditions)
         .order_by(
             func.lower(Employee.department).asc().nulls_last(),
             *EMPLOYEE_ORDER_BY,
-            VacationRequest.start_date.asc(),
+            VacationRequestPeriod.start_date.asc(),
             VacationRequest.id.asc(),
+            VacationRequestPeriod.id.asc(),
         )
     )
     request_rows = (await db.execute(stmt)).all()
 
-    employee_ids = list(dict.fromkeys(employee.id for _, employee in request_rows))
+    employee_ids = list(dict.fromkeys(employee.id for _, _, employee in request_rows))
     groups_display_by_emp = await _load_active_groups_display_map(db, employee_ids)
     annual_accruals_by_emp = await _load_annual_accruals_map(db, employee_ids, year)
     balance_aggregates_by_emp = await get_balance_aggregates(db, employee_ids)
@@ -260,15 +262,15 @@ async def load_vacation_schedule_export_data(
             is_active=employee.is_active,
             annual_vacation_days=employee.annual_vacation_days,
             control_groups_display=groups_display_by_emp.get(employee.id, ""),
-            start_date=request.start_date,
-            end_date=request.end_date,
-            calendar_days=request.calendar_days,
-            vacation_days=request.vacation_days,
-            excluded_holidays=request.excluded_holidays,
+            start_date=period.start_date,
+            end_date=period.end_date,
+            calendar_days=period.calendar_days,
+            vacation_days=period.vacation_days,
+            excluded_holidays=period.excluded_holidays,
             status=request.status,
             comment=request.comment,
         )
-        for request, employee in request_rows
+        for request, period, employee in request_rows
     ]
 
     return VacationScheduleExportData(

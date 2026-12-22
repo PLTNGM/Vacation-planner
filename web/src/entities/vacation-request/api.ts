@@ -93,7 +93,12 @@ export function updateVacationDraft(
   );
 }
 
-/** Отправляет черновик или повторно отправляет заявку после доработки (контракт #99). */
+/** Удаляет черновик заявки (draft). */
+export function deleteVacationDraft(requestId: number): Promise<void> {
+  return api.delete<void>(endpoints.vacationRequests.detail(requestId));
+}
+
+/** Отправляет черновик или повторно отправляет заявку после доработки (контракт #104). */
 export function submitVacationRequest(
   requestId: number,
   payload: VacationRequestSubmitRequest = {},

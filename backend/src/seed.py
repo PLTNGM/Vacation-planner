@@ -27,15 +27,15 @@ from src.models.planning_campaign import (
 from src.models.position import Position
 from src.models.role import Role
 from src.models.vacation_balance import BalanceEntryType, VacationBalanceEntry
-from src.models.vacation_request import VacationRequest, VacationRequestStatus
+from src.models.vacation_request import VacationRequest, VacationRequestPeriod, VacationRequestStatus
 from src.services.security import hash_password
 
 TRUNCATE_ALL_SQL = (
     "TRUNCATE TABLE export_journal, planning_campaign_events, planning_campaigns, refresh_tokens, "
     "account_invite_scope_groups, account_invites, "
-    "collision_notifications, vacation_balance_entries, vacation_requests, group_role_assignments, "
-    "account_scope_groups, accounts, control_groups, employees, departments, positions, roles, "
-    "calendar_days, holidays, calendar_years RESTART IDENTITY CASCADE"
+    "collision_notifications, vacation_balance_entries, vacation_request_periods, vacation_requests, "
+    "group_role_assignments, account_scope_groups, accounts, control_groups, employees, departments, "
+    "positions, roles, calendar_days, holidays, calendar_years RESTART IDENTITY CASCADE"
 )
 
 _ARCHIVED_POSITION_NAMES: frozenset[str] = frozenset({"Разработчик (архив)"})
@@ -584,29 +584,45 @@ async def _seed_vacation_requests(
         emp_id = employees[item["emp"]].id
         existing = (
             await session.execute(
-                select(VacationRequest).where(
+                select(VacationRequest.id)
+                .join(VacationRequestPeriod, VacationRequestPeriod.request_id == VacationRequest.id)
+                .where(
                     VacationRequest.employee_id == emp_id,
-                    VacationRequest.start_date == item["start"],
-                    VacationRequest.end_date == item["end"],
+                    VacationRequestPeriod.start_date == item["start"],
+                    VacationRequestPeriod.end_date == item["end"],
                 )
             )
         ).scalar_one_or_none()
         if existing is not None:
             continue
 
+        start_date_val: date = item["start"]
         req = VacationRequest(
             employee_id=emp_id,
-            start_date=item["start"],
-            end_date=item["end"],
+            planning_year=start_date_val.year,
             status=item["status"],
-            calendar_days=item["calendar_days"],
-            vacation_days=item["vacation_days"],
-            excluded_holidays=0,
+            total_calendar_days=item["calendar_days"],
+            total_vacation_days=item["vacation_days"],
+            total_excluded_holidays=0,
             unverified_years=[],
             comment=item["comment"],
+            submitted_at=now - timedelta(days=3),
             reviewer_id=item["reviewer_id"],
             reviewed_at=now - timedelta(days=2) if item["reviewer_id"] is not None else None,
             decision_comment=item["decision_comment"],
+            periods=[
+                VacationRequestPeriod(
+                    start_date=item["start"],
+                    end_date=item["end"],
+                    calendar_days=item["calendar_days"],
+                    vacation_days=item["vacation_days"],
+                    excluded_holidays=0,
+                    unverified_years=[],
+                    needs_revision=False,
+                    revision_note=None,
+                    sort_order=0,
+                )
+            ],
         )
         session.add(req)
         await session.flush()

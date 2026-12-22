@@ -2,6 +2,7 @@ export {
   buildApprovalItems,
   filterApprovalItems,
   formatApprovalPeriod,
+  formatRequestPeriodsSummary,
   getApprovableItems,
   isForceableCollisionError,
   type ApprovalCollision,

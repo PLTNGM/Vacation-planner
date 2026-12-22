@@ -19,7 +19,7 @@ from src.models.planning_campaign import (
     PlanningCampaign,
     PlanningCampaignEvent,
 )
-from src.models.vacation_request import VacationRequest, VacationRequestStatus
+from src.models.vacation_request import VacationRequest, VacationRequestPeriod, VacationRequestStatus
 from src.routers._helpers import escape_like_pattern
 from src.schemas.calendar import CalendarYearMetaResponse
 from src.schemas.campaigns import (
@@ -129,8 +129,8 @@ async def fetch_campaign_progress_aggregates(
                     case(
                         (
                             and_(
-                                VacationRequest.start_date <= date(target_year, 12, 31),
-                                VacationRequest.end_date >= date(target_year, 1, 1),
+                                VacationRequestPeriod.start_date <= date(target_year, 12, 31),
+                                VacationRequestPeriod.end_date >= date(target_year, 1, 1),
                             ),
                             VacationRequest.employee_id,
                         ),
@@ -143,12 +143,15 @@ async def fetch_campaign_progress_aggregates(
         stmt = (
             select(*year_cases)
             .select_from(VacationRequest)
+            .join(VacationRequestPeriod, VacationRequestPeriod.request_id == VacationRequest.id)
             .join(Employee, Employee.id == VacationRequest.employee_id)
             .where(
                 Employee.is_active.is_(True),
-                VacationRequest.status.in_((VacationRequestStatus.PENDING, VacationRequestStatus.APPROVED)),
-                VacationRequest.start_date <= date(max_year, 12, 31),
-                VacationRequest.end_date >= date(min_year, 1, 1),
+                VacationRequest.status.in_(
+                    (VacationRequestStatus.PENDING, VacationRequestStatus.REVISION, VacationRequestStatus.APPROVED)
+                ),
+                VacationRequestPeriod.start_date <= date(max_year, 12, 31),
+                VacationRequestPeriod.end_date >= date(min_year, 1, 1),
             )
         )
         row = (await db.execute(stmt)).one()

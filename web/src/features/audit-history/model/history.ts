@@ -166,7 +166,10 @@ export function buildRequestHistoryEvents(input: {
 
   if (request) {
     const name = employeeName ?? request.employee_full_name;
-    const period = periodDescription(request.start_date, request.end_date);
+    const period = request.periods
+      .map((item) => periodDescription(item.start_date, item.end_date))
+      .filter(Boolean)
+      .join("; ");
 
     events.push({
       id: `api-request-${request.id}-created`,

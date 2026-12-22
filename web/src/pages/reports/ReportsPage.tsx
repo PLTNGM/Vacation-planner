@@ -236,9 +236,9 @@ export function ReportsPage() {
             <span>Статус</span>
           </div>
           <ul>
-            {dataset.pendingRows.map(({ request, employee }) => (
+            {dataset.pendingRows.map(({ request, period, employee }) => (
               <li
-                key={request.id}
+                key={`${request.id}-${period.id}`}
                 className="grid grid-cols-[minmax(0,1.4fr)_160px_130px] items-center gap-3 border-b border-line-soft py-2.5 text-[11.5px] leading-[15px] last:border-b-0"
               >
                 <span className="min-w-0">
@@ -250,7 +250,7 @@ export function ReportsPage() {
                     {employee.tab_number ?? "—"}
                   </span>
                 </span>
-                <span className="text-ink-soft">{formatPendingDateRange({ request, employee })}</span>
+                <span className="text-ink-soft">{formatPendingDateRange({ request, period, employee })}</span>
                 <span>
                   <span className="inline-flex h-6 items-center rounded-[12px] border border-accent-border bg-accent-soft px-2.5 text-[10px] font-medium text-ink">
                     На согласовании

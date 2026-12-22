@@ -27,7 +27,7 @@ from src.models.planning_campaign import (
 from src.models.position import Position
 from src.models.role import Role
 from src.models.vacation_balance import BalanceEntryType, VacationBalanceEntry
-from src.models.vacation_request import VacationRequest, VacationRequestStatus
+from src.models.vacation_request import VacationRequest, VacationRequestPeriod, VacationRequestStatus
 
 __all__ = [
     "Account",
@@ -60,5 +60,6 @@ __all__ = [
     "SystemRole",
     "VacationBalanceEntry",
     "VacationRequest",
+    "VacationRequestPeriod",
     "VacationRequestStatus",
 ]

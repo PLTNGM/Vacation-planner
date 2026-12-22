@@ -43,9 +43,12 @@ SUMMARY_DEPARTMENT_HEADERS: tuple[str, ...] = (
 )
 
 REQUEST_STATUS_LABELS: dict[VacationRequestStatus, str] = {
-    VacationRequestStatus.APPROVED: "Согласована",
+    VacationRequestStatus.DRAFT: "Черновик",
     VacationRequestStatus.PENDING: "На согласовании",
+    VacationRequestStatus.REVISION: "На доработке",
+    VacationRequestStatus.APPROVED: "Согласована",
     VacationRequestStatus.REJECTED: "Отклонена",
+    VacationRequestStatus.WITHDRAWN: "Отозвана",
     VacationRequestStatus.CANCELLED: "Отменена",
 }
 

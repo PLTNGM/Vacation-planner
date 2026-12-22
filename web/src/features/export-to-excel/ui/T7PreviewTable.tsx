@@ -121,9 +121,9 @@ export function T7PreviewTable({
           />
         ) : (
           <ul>
-            {pageRows.map(({ request, employee }) => (
+            {pageRows.map(({ request, period, employee }) => (
               <li
-                key={request.id}
+                key={`${request.id}-${period.id}`}
                 className="grid h-[46px] items-center border-b border-line-soft text-[11.5px] leading-[14px]"
                 style={T7_GRID_STYLE}
               >
@@ -140,13 +140,13 @@ export function T7PreviewTable({
                   {employee.position?.trim() || "—"}
                 </span>
                 <span className="truncate pr-2 font-medium text-ink">
-                  {formatReportDate(request.start_date)}
+                  {formatReportDate(period.start_date)}
                 </span>
                 <span className="truncate pr-2 font-medium text-ink">
-                  {formatReportDate(request.end_date)}
+                  {formatReportDate(period.end_date)}
                 </span>
                 <span className="text-center font-medium text-ink-soft">
-                  {request.calendar_days}
+                  {period.calendar_days}
                 </span>
                 <span
                   className={cn(
