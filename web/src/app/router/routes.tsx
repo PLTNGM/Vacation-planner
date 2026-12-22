@@ -13,6 +13,7 @@ import { EmployeesPage } from "@/pages/employees/EmployeesPage";
 import { ForbiddenPage } from "@/pages/forbidden/ForbiddenPage";
 import { GroupPage } from "@/pages/groups/GroupPage";
 import { GroupsPage } from "@/pages/groups/GroupsPage";
+import { VacationGraphicsPage } from "@/pages/graphics";
 import { LoginPage } from "@/pages/login/LoginPage";
 import { NotFoundPage } from "@/pages/not-found/NotFoundPage";
 import { RegisterPage } from "@/pages/register/RegisterPage";
@@ -76,6 +77,14 @@ export const routes: RouteObject[] = [
         element: (
           <RequireRole role="admin">
             <CampaignPreviewPage />
+          </RequireRole>
+        ),
+      },
+      {
+        path: "graphics",
+        element: (
+          <RequireRole role="manager">
+            <VacationGraphicsPage />
           </RequireRole>
         ),
       },

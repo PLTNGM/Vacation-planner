@@ -4,6 +4,7 @@ import {
   BookOpen,
   Calendar,
   ChartColumn,
+  ChartGantt,
   LayoutDashboard,
   Layers,
   Megaphone,
@@ -32,6 +33,7 @@ export type NavItem = {
  */
 export const adminNavigation: NavItem[] = [
   { to: "/dashboard", label: "Обзор", icon: LayoutDashboard, role: "employee", end: true },
+  { to: "/admin/graphics", label: "Графики отпусков", icon: ChartGantt, role: "manager" },
   { to: "/admin/dictionaries", label: "Справочники", icon: BookOpen, role: "manager" },
   { to: "/admin/campaigns", label: "Кампании", icon: Megaphone, role: "admin" },
   { to: "/admin/employees", label: "Сотрудники", icon: Users, role: "manager" },

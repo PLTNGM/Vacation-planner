@@ -279,6 +279,24 @@ describe("RBAC-маршрутизация и домашние редиректы
     });
   });
 
+  it("открывает «Графики отпусков» для manager и admin, но запрещает employee", async () => {
+    for (const role of ["manager", "admin"] as const) {
+      const view = renderRoutes("/admin/graphics", makeUser(role));
+      await waitFor(() => {
+        expect(screen.getByTestId("pathname")).toHaveTextContent("/admin/graphics");
+        expect(
+          screen.getByRole("heading", { name: "Графики отпусков" }),
+        ).toBeInTheDocument();
+      });
+      view.unmount();
+    }
+
+    renderRoutes("/admin/graphics", makeUser("employee"));
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Нет доступа" })).toBeInTheDocument();
+    });
+  });
+
   it("разрешает employee доступ к /admin/groups и /admin/calendar, но запрещает /admin/employees", async () => {
     const calendarView = renderRoutes("/admin/calendar", makeUser("employee"));
     await waitFor(() => {

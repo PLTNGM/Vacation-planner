@@ -1,2 +1,5 @@
 export * from "./model/gantt";
-export { VacationGantt } from "./ui/VacationGantt";
+export {
+  VacationGantt,
+  type GanttVacationActionContext,
+} from "./ui/VacationGantt";
