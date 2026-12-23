@@ -19,12 +19,14 @@ const target: ChangeRequestTarget = {
       fullName: "Кузнецова Анна Ивановна",
       requestId: 101,
       requestStatus: "approved",
+      periodId: 1011,
     },
     {
       employeeId: 2,
       fullName: "Соколов Дмитрий",
       requestId: 102,
       requestStatus: "pending",
+      periodId: 1021,
     },
   ],
 };
@@ -60,6 +62,16 @@ describe("RequestChangeModal", () => {
     vi.stubGlobal("fetch", fetchMock);
     fetchMock.mockImplementation((input) => {
       const url = new URL(String(input), "http://localhost");
+      if (/\/api\/v1\/vacation-requests\/\d+\/return$/.test(url.pathname)) {
+        const match = /\/vacation-requests\/(\d+)\/return$/.exec(url.pathname);
+        return Promise.resolve(
+          jsonResponse({
+            id: Number(match?.[1] ?? 101),
+            status: "revision",
+            periods: [],
+          }),
+        );
+      }
       if (/\/api\/v1\/vacation-requests\/\d+\/messages$/.test(url.pathname)) {
         return Promise.resolve(
           jsonResponse(
@@ -155,23 +167,35 @@ describe("RequestChangeModal", () => {
     });
     expect(String(payload.message)).toContain("Просим согласовать замену");
 
+    const returnCall = fetchMock.mock.calls.find(
+      ([input]) =>
+        new URL(String(input), "http://localhost").pathname ===
+        "/api/v1/vacation-requests/101/return",
+    );
+    expect(returnCall).toBeDefined();
+    expect(returnCall?.[1]?.method).toBe("POST");
+    const returnPayload = JSON.parse(String(returnCall?.[1]?.body)) as Record<string, unknown>;
+    expect(returnPayload).toMatchObject({
+      reason: "collision",
+      period_ids: [1011],
+    });
+    expect(String(returnPayload.comment)).toContain("Просим согласовать замену");
     const messageCall = fetchMock.mock.calls.find(
       ([input]) =>
         new URL(String(input), "http://localhost").pathname ===
         "/api/v1/vacation-requests/101/messages",
     );
-    expect(messageCall).toBeDefined();
-    expect(messageCall?.[1]?.method).toBe("POST");
+    expect(messageCall).toBeUndefined();
     expect(within(dialog).getByText(/\d+ \/ 800/)).toBeInTheDocument();
   });
 
-  it("отправляет сообщение по заявке без вызова dispatch коллизий при source='vacation'", async () => {
+  it("переводит pending-заявку в «На доработке» при source='vacation' без dispatch коллизий", async () => {
     const onSent = vi.fn();
     const onClose = vi.fn();
     const vacationTarget: ChangeRequestTarget = {
       ...target,
       source: "vacation",
-      recipients: [target.recipients[0]],
+      recipients: [target.recipients[1]],
     };
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -192,12 +216,62 @@ describe("RequestChangeModal", () => {
         new URL(String(input), "http://localhost").pathname === "/api/v1/notifications/collisions",
     );
     expect(notificationCall).toBeUndefined();
+    const returnCall = fetchMock.mock.calls.find(
+      ([input]) =>
+        new URL(String(input), "http://localhost").pathname ===
+        "/api/v1/vacation-requests/102/return",
+    );
+    expect(returnCall).toBeDefined();
+    const returnPayload = JSON.parse(String(returnCall?.[1]?.body)) as Record<string, unknown>;
+    expect(returnPayload).toMatchObject({ reason: "collision", period_ids: [1021] });
+  });
+
+  it("в режиме сообщения пишет в ленту заявки, не меняя статус", async () => {
+    const onSent = vi.fn();
+    const onClose = vi.fn();
+    const vacationTarget: ChangeRequestTarget = {
+      ...target,
+      source: "vacation",
+      recipients: [target.recipients[0]],
+    };
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <RequestChangeModal
+          open
+          mode="message"
+          target={vacationTarget}
+          onClose={onClose}
+          onSent={onSent}
+        />
+      </QueryClientProvider>,
+    );
+
+    const dialog = screen.getByRole("dialog", { name: "Написать сотруднику" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Отправить" }));
+
+    await waitFor(() => expect(onSent).toHaveBeenCalledTimes(1));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    const notificationCall = fetchMock.mock.calls.find(
+      ([input]) =>
+        new URL(String(input), "http://localhost").pathname === "/api/v1/notifications/collisions",
+    );
+    expect(notificationCall).toBeUndefined();
+    const returnCall = fetchMock.mock.calls.find(
+      ([input]) =>
+        new URL(String(input), "http://localhost").pathname ===
+        "/api/v1/vacation-requests/101/return",
+    );
+    expect(returnCall).toBeUndefined();
     const messageCall = fetchMock.mock.calls.find(
       ([input]) =>
         new URL(String(input), "http://localhost").pathname ===
         "/api/v1/vacation-requests/101/messages",
     );
     expect(messageCall).toBeDefined();
+    expect(messageCall?.[1]?.method).toBe("POST");
   });
 
   it("показывает ошибку API, если отправить сообщение не удалось", async () => {

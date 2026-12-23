@@ -1114,16 +1114,23 @@ async def return_vacation_request(
     author: Account,
     scope: AccessScope,
 ) -> VacationRequestResponse:
-    """Возвращает pending-заявку на доработку (pending -> revision) с сохранением резерва и 1 сообщением."""
+    """Возвращает pending- или approved-заявку на доработку (-> revision) с 1 сообщением.
+
+    Для pending резерв сохраняется; для approved согласование отменяется с возвратом списанных дней.
+    """
     employee_id, _ = await _get_scoped_request_employee_id_or_404(db, request_id, scope=scope)
     reviewer = await _validate_reviewer(db, reviewer_id=payload.reviewer_id, employee_id=employee_id)
     employee, request = await _lock_employee_and_load_request(db, request_id=request_id, employee_id=employee_id)
 
-    if request.status != VacationRequestStatus.PENDING:
+    if request.status not in (VacationRequestStatus.PENDING, VacationRequestStatus.APPROVED):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=(f"Вернуть на доработку можно только заявку в статусе 'pending' (текущий статус: '{request.status.value}')"),
+            detail=(
+                "Вернуть на доработку можно только заявку в статусе 'pending' или 'approved' "
+                f"(текущий статус: '{request.status.value}')"
+            ),
         )
+    was_approved = request.status == VacationRequestStatus.APPROVED
 
     period_by_id = {period.id: period for period in request.periods}
     for idx, period_id in enumerate(payload.period_ids):
@@ -1148,10 +1155,22 @@ async def return_vacation_request(
             period.needs_revision = False
             period.revision_note = None
 
+    previous_status = request.status
     request.status = VacationRequestStatus.REVISION
     request.reviewer_id = payload.reviewer_id
     request.reviewed_at = datetime.now(UTC)
     request.decision_comment = note_text
+
+    if was_approved:
+        record_request_balance_entry(
+            db,
+            employee_id=employee.id,
+            vacation_request_id=request.id,
+            entry_type=BalanceEntryType.VACATION_REFUND,
+            vacation_days=request.total_vacation_days,
+            comment=note_text[:500],
+            created_by_employee_id=payload.reviewer_id,
+        )
 
     # При возврате одного периода связываем сообщение с ним; при нескольких — period_id = NULL (без дублей в ленте).
     message = RequestMessage(
@@ -1164,19 +1183,23 @@ async def return_vacation_request(
         text=note_text,
     )
     db.add(message)
+    event_payload: dict[str, object] = {
+        "from_status": previous_status.value,
+        "to_status": VacationRequestStatus.REVISION.value,
+        "reason": payload.reason,
+        "period_ids": list(payload.period_ids),
+        "reviewer_id": payload.reviewer_id,
+    }
+    if was_approved:
+        event_payload["approval_cancelled"] = True
+        event_payload["refunded_vacation_days"] = request.total_vacation_days
     record_vacation_request_event(
         db,
         request_id=request.id,
         event_type=VacationRequestEventType.RETURNED,
         actor_account_id=author.id,
         comment=note_text,
-        payload={
-            "from_status": VacationRequestStatus.PENDING.value,
-            "to_status": VacationRequestStatus.REVISION.value,
-            "reason": payload.reason,
-            "period_ids": list(payload.period_ids),
-            "reviewer_id": payload.reviewer_id,
-        },
+        payload=event_payload,
         is_draft_event=False,
     )
     await db.flush()

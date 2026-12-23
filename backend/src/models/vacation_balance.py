@@ -63,10 +63,9 @@ class VacationBalanceEntry(Base):
             postgresql_where=text("entry_type = 'annual_accrual'"),
         ),
         Index(
-            "uq_vacation_balance_entries_request_type",
+            "ix_vacation_balance_entries_request_type",
             "vacation_request_id",
             "entry_type",
-            unique=True,
             postgresql_where=text("vacation_request_id IS NOT NULL"),
         ),
         Index(

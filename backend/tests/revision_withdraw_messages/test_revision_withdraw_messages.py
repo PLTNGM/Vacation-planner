@@ -538,3 +538,105 @@ async def test_messages_on_delete_set_null_limits_and_manager_own_draft(
     assert (await mgr_client.delete(f"/api/v1/vacation-requests/{mgr_draft_2['id']}")).status_code == 204
     assert (await mgr_client.post(f"/api/v1/vacation-requests/{mgr_draft['id']}/submit")).status_code == 200
     assert (await mgr_client.post(f"/api/v1/vacation-requests/{mgr_draft['id']}/withdraw")).status_code == 200
+
+
+async def test_return_approved_request_refunds_days_moves_to_revision_and_allows_reapprove(
+    client: AsyncClient,
+    auth_client_factory: AuthClientFactory,
+) -> None:
+    """Запрос изменения по approved-заявке возвращает её в revision с vacation_refund и позволяет согласовать повторно."""
+    emp_client, emp_acc = await auth_client_factory(system_role=SystemRole.EMPLOYEE, create_employee=True)
+    mgr_client, mgr_acc = await auth_client_factory(
+        system_role=SystemRole.MANAGER,
+        responsibility_scope=ResponsibilityScope.ALL,
+        create_employee=True,
+    )
+    assert emp_acc.employee_id is not None
+    assert mgr_acc.employee_id is not None
+    await accrue_year(client, emp_acc.employee_id, 2026)
+
+    req = await _create_multi_period_pending(
+        emp_client,
+        emp_acc.employee_id,
+        [{"start_date": "2026-06-01", "end_date": "2026-06-05"}],
+    )
+    req_id_raw = req["id"]
+    assert isinstance(req_id_raw, int)
+    req_id = req_id_raw
+    periods_raw = req["periods"]
+    assert isinstance(periods_raw, list)
+    first_period = periods_raw[0]
+    assert isinstance(first_period, dict)
+    period_id_raw = first_period["id"]
+    assert isinstance(period_id_raw, int)
+    period_id = period_id_raw
+
+    approved = await mgr_client.post(f"/api/v1/vacation-requests/{req_id}/approve")
+    assert approved.status_code == 200, approved.text
+    balance_approved = await get_vacation_balance(client, emp_acc.employee_id)
+    assert balance_approved["reserved_days"] == 0
+    assert balance_approved["used_days"] == 5
+    assert balance_approved["total_balance"] == 23
+
+    comment = "Просим изменить период отпуска из-за коллизии"
+    returned = await mgr_client.post(
+        f"/api/v1/vacation-requests/{req_id}/return",
+        json={"reason": "collision", "period_ids": [period_id], "comment": comment},
+    )
+    assert returned.status_code == 200, returned.text
+    returned_data = returned.json()
+    assert returned_data["status"] == "revision"
+    assert returned_data["reviewer_id"] == mgr_acc.employee_id
+    assert returned_data["decision_comment"] == comment
+    assert returned_data["periods"][0]["needs_revision"] is True
+    assert returned_data["periods"][0]["revision_note"] == comment
+
+    balance_revision = await get_vacation_balance(client, emp_acc.employee_id)
+    assert balance_revision["total_balance"] == 28
+    assert balance_revision["reserved_days"] == 5
+    assert balance_revision["available_balance"] == 23
+    assert balance_revision["used_days"] == 0
+
+    refunds = (
+        await client.get(
+            f"/api/v1/employees/{emp_acc.employee_id}/vacation-balance/entries",
+            params={"entry_type": "vacation_refund"},
+        )
+    ).json()["items"]
+    assert len(refunds) == 1
+    assert refunds[0]["vacation_request_id"] == req_id
+    assert refunds[0]["days_delta"] == 5
+    assert refunds[0]["created_by_employee_id"] == mgr_acc.employee_id
+
+    messages = (await emp_client.get(f"/api/v1/vacation-requests/{req_id}/messages")).json()
+    assert len(messages) == 1
+    assert messages[0]["kind"] == "revision"
+    assert messages[0]["reason"] == "collision"
+    assert messages[0]["period_id"] == period_id
+    assert messages[0]["text"] == comment
+
+    history = (await emp_client.get(f"/api/v1/vacation-requests/{req_id}/history")).json()
+    returned_event = next(item for item in history if item["event_type"] == "returned")
+    assert returned_event["payload"]["from_status"] == "approved"
+    assert returned_event["payload"]["to_status"] == "revision"
+    assert returned_event["payload"]["approval_cancelled"] is True
+    assert returned_event["payload"]["refunded_vacation_days"] == 5
+
+    feed = (await emp_client.get("/api/v1/notifications/feed")).json()["items"]
+    assert any(item["type"] == "request_returned" and item["text"] == comment for item in feed)
+
+    resubmitted = await emp_client.post(f"/api/v1/vacation-requests/{req_id}/submit")
+    assert resubmitted.status_code == 200, resubmitted.text
+    reapproved = await mgr_client.post(f"/api/v1/vacation-requests/{req_id}/approve")
+    assert reapproved.status_code == 200, reapproved.text
+    assert reapproved.json()["status"] == "approved"
+
+    entries = (await client.get(f"/api/v1/employees/{emp_acc.employee_id}/vacation-balance/entries")).json()["items"]
+    deduction_entries = [item for item in entries if item["entry_type"] == "vacation_deduction"]
+    refund_entries = [item for item in entries if item["entry_type"] == "vacation_refund"]
+    assert len(deduction_entries) == 2
+    assert len(refund_entries) == 1
+    balance_final = await get_vacation_balance(client, emp_acc.employee_id)
+    assert balance_final["reserved_days"] == 0
+    assert balance_final["used_days"] == 5
+    assert balance_final["available_balance"] == 23

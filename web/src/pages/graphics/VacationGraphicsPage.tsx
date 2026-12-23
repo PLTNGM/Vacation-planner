@@ -6,6 +6,7 @@ import { useSelectedYear } from "@/app/providers/useSelectedYear";
 import { useToast } from "@/app/providers/useToast";
 import {
   RequestChangeModal,
+  type ChangeRequestModalMode,
   type ChangeRequestTarget,
 } from "@/features/manager-workflow";
 import {
@@ -40,6 +41,7 @@ function buildChangeTarget(context: GanttRequestChangeContext): ChangeRequestTar
           fullName: participant.full_name,
           requestId: participant.request_id,
           requestStatus: participant.request_status,
+          periodId: participant.period_id ?? null,
         })),
     };
   }
@@ -59,10 +61,8 @@ function buildChangeTarget(context: GanttRequestChangeContext): ChangeRequestTar
         employeeId: member.employee_id,
         fullName: member.full_name,
         requestId: vacation.request_id,
-        requestStatus:
-          vacation.status === "draft" || vacation.status === "revision"
-            ? "pending"
-            : vacation.status,
+        requestStatus: vacation.status,
+        periodId: vacation.period_id ?? null,
       },
     ],
   };
@@ -74,7 +74,7 @@ function getTargetKey(target: ChangeRequestTarget): string {
     target.groupId,
     target.dateFrom,
     target.dateTo,
-    ...target.recipients.map((recipient) => recipient.employeeId),
+    ...target.recipients.map((recipient) => `${recipient.employeeId}:${recipient.periodId ?? ""}`),
   ].join("-");
 }
 
@@ -87,23 +87,29 @@ export function VacationGraphicsPage() {
   const { notify } = useToast();
   const { selectedYear } = useSelectedYear();
   const auth = useContext(AuthContext);
-  const [changeTarget, setChangeTarget] = useState<ChangeRequestTarget | null>(null);
+  const [changeTarget, setChangeTarget] = useState<{
+    mode: ChangeRequestModalMode;
+    target: ChangeRequestTarget;
+  } | null>(null);
   const [revisionRequest, setRevisionRequest] = useState<{
     mode: ReturnForRevisionMode;
     target: ReturnForRevisionTarget;
   } | null>(null);
 
   const targetKey = useMemo(
-    () => (changeTarget ? getTargetKey(changeTarget) : ""),
+    () => (changeTarget ? `${changeTarget.mode}-${getTargetKey(changeTarget.target)}` : ""),
     [changeTarget],
   );
 
-  const openChangeRequest = (context: GanttRequestChangeContext) => {
-    setChangeTarget(buildChangeTarget(context));
+  const openChangeRequest = (
+    context: GanttRequestChangeContext,
+    mode: ChangeRequestModalMode = "change",
+  ) => {
+    setChangeTarget({ mode, target: buildChangeTarget(context) });
   };
 
   const handleMessageEmployee = (context: GanttVacationActionContext) => {
-    openChangeRequest({ kind: "vacation", ...context });
+    openChangeRequest({ kind: "vacation", ...context }, "message");
   };
 
   const handleReturnForRevision = (context: GanttVacationActionContext) => {
@@ -201,12 +207,19 @@ export function VacationGraphicsPage() {
         <RequestChangeModal
           key={targetKey}
           open
-          target={changeTarget}
+          mode={changeTarget.mode}
+          target={changeTarget.target}
           onClose={() => setChangeTarget(null)}
           onSent={(response) => {
             notify({
-              title: "Запрос на изменение отправлен",
-              description: `Создано уведомлений: ${response.created}, обновлено: ${response.updated}, пропущено: ${response.skipped}.`,
+              title:
+                changeTarget.mode === "change"
+                  ? "Запрос на изменение отправлен"
+                  : "Сообщение сотруднику отправлено",
+              description:
+                changeTarget.mode === "change"
+                  ? `Заявка переведена в статус «На доработке». Создано уведомлений: ${response.created}, обновлено: ${response.updated}, пропущено: ${response.skipped}.`
+                  : `Сообщение сохранено в ленте заявки. Создано уведомлений: ${response.created}, обновлено: ${response.updated}, пропущено: ${response.skipped}.`,
               tone: "success",
             });
           }}

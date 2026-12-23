@@ -148,7 +148,7 @@ class VacationRequestApproveDecision(VacationRequestDecision):
 
 
 class VacationRequestReturn(VacationRequestDecision):
-    """Схема возврата pending-заявки на доработку (R5)."""
+    """Схема возврата pending- или approved-заявки на доработку (R3/R5)."""
 
     reason: RevisionReasonCode
     period_ids: list[StrictInt] = Field(min_length=1)

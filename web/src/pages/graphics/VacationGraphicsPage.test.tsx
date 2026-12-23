@@ -265,7 +265,7 @@ describe("VacationGraphicsPage", () => {
     expect(requestChangeButton).toBeEnabled();
 
     await userEvent.click(messageButton);
-    const modal = await screen.findByRole("dialog", { name: "Запросить изменение" });
+    const modal = await screen.findByRole("dialog", { name: "Написать сотруднику" });
     expect(
       within(modal).getAllByText("6 июля 2026 — 19 июля 2026").length,
     ).toBeGreaterThan(0);
@@ -363,8 +363,9 @@ describe("VacationGraphicsPage", () => {
     expect(await screen.findByText("Заявка возвращена на доработку")).toBeInTheDocument();
   });
 
-  it("отправляет запрос изменения через API уведомлений и сохраняет сообщение в request_messages", async () => {
+  it("переводит заявку в «На доработке» через return API и сохраняет сообщение в request_messages", async () => {
     const messages: Record<string, unknown>[] = [];
+    const returnBodies: Record<string, unknown>[] = [];
     fetchMock.mockImplementation((input, init) => {
       const url = new URL(String(input), "http://localhost");
       if (url.pathname === "/api/v1/notifications/collisions" && init?.method === "POST") {
@@ -378,24 +379,35 @@ describe("VacationGraphicsPage", () => {
         );
       }
       if (
-        url.pathname === "/api/v1/vacation-requests/103/messages" &&
+        url.pathname === "/api/v1/vacation-requests/103/return" &&
         init?.method === "POST"
       ) {
-        const body = JSON.parse(String(init.body ?? "{}")) as { text: string };
+        const body = JSON.parse(String(init.body ?? "{}")) as {
+          reason: string;
+          period_ids: number[];
+          comment: string;
+        };
+        returnBodies.push(body);
         const created = {
           id: 1,
           request_id: 103,
-          period_id: null,
+          period_id: 1031,
           author_account_id: 1,
           author_name: "Руководитель",
           author_role: "manager",
-          kind: "message",
-          reason: null,
-          text: body.text,
+          kind: "revision",
+          reason: body.reason,
+          text: body.comment,
           created_at: "2026-02-01T10:00:00Z",
         };
         messages.push(created);
-        return Promise.resolve(jsonResponse(created, 201));
+        return Promise.resolve(
+          jsonResponse({
+            id: 103,
+            status: "revision",
+            periods: [{ id: 1031, needs_revision: true, revision_note: body.comment }],
+          }),
+        );
       }
       if (url.pathname === "/api/v1/vacation-requests/103/messages") {
         return Promise.resolve(jsonResponse(messages));
@@ -453,10 +465,10 @@ describe("VacationGraphicsPage", () => {
         new URL(String(input), "http://localhost").pathname ===
           "/api/v1/vacation-requests/103/messages" && init?.method === "POST",
     );
-    expect(messageCall).toBeDefined();
-    const payload = JSON.parse(String(messageCall?.[1]?.body)) as Record<string, unknown>;
-    expect(payload).toMatchObject({ kind: "message" });
-    expect(String(payload.text)).toContain("Просим изменить период отпуска");
+    expect(messageCall).toBeUndefined();
+    expect(returnBodies).toHaveLength(1);
+    expect(returnBodies[0]).toMatchObject({ reason: "collision", period_ids: [1031] });
+    expect(String(returnBodies[0].comment)).toContain("Просим изменить период отпуска");
 
     expect(await screen.findByText("Запрос на изменение отправлен")).toBeInTheDocument();
     expect(await screen.findByRole("region", { name: "Сообщения по заявке" })).toBeInTheDocument();

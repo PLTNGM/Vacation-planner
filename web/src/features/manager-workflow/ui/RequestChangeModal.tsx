@@ -1,7 +1,10 @@
 import { useId, useMemo, useState } from "react";
 
 import { useDispatchCollisionNotificationsMutation } from "@/entities/notification";
-import { useCreateVacationRequestMessageMutation } from "@/entities/vacation-request";
+import {
+  useCreateVacationRequestMessageMutation,
+  useReturnVacationRequestMutation,
+} from "@/entities/vacation-request";
 import { isApiError } from "@/shared/api/errors";
 import type {
   CollisionNotificationDispatchResponse,
@@ -15,7 +18,10 @@ export type ChangeRequestRecipient = {
   fullName: string;
   requestId?: number | null;
   requestStatus?: VacationRequestStatus | null;
+  periodId?: number | null;
 };
+
+export type ChangeRequestModalMode = "change" | "message";
 
 export type ChangeRequestTarget = {
   groupId: number;
@@ -56,15 +62,20 @@ function buildTemplateText(template: TemplateId, target: ChangeRequestTarget): s
 type RequestChangeModalProps = {
   open: boolean;
   target: ChangeRequestTarget;
+  mode?: ChangeRequestModalMode;
   authorName?: string;
   onClose: () => void;
   onSent?: (response: CollisionNotificationDispatchResponse) => void;
 };
 
-/** R3 · модалка «Запросить изменение» с шаблонами, получателями, предпросмотром и отправкой. */
+/**
+ * R3 · модалка «Запросить изменение» (mode="change" переводит pending/approved заявки на доработку)
+ * или «Написать сотруднику» (mode="message" только добавляет сообщение в ленту заявки).
+ */
 export function RequestChangeModal({
   open,
   target,
+  mode = "change",
   onClose,
   onSent,
 }: RequestChangeModalProps) {
@@ -79,6 +90,7 @@ export function RequestChangeModal({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const dispatchMutation = useDispatchCollisionNotificationsMutation();
   const createMessageMutation = useCreateVacationRequestMessageMutation();
+  const returnMutation = useReturnVacationRequestMutation();
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
   const selectedRecipients = target.recipients.filter((recipient) =>
@@ -91,7 +103,8 @@ export function RequestChangeModal({
   const isTooLong = trimmedMessage.length > MAX_MESSAGE_LENGTH;
   const noRecipients = selectedRecipients.length === 0;
   const isValid = !isEmpty && !isTooLong && !noRecipients;
-  const isSubmitting = dispatchMutation.isPending || createMessageMutation.isPending;
+  const isSubmitting =
+    dispatchMutation.isPending || createMessageMutation.isPending || returnMutation.isPending;
 
   const toggleRecipient = (employeeId: number) => {
     setSelectedIds((current) =>
@@ -123,13 +136,38 @@ export function RequestChangeModal({
     if (!isValid) return;
     setSubmitError(null);
     try {
-      const requestIds = Array.from(
-        new Set(
-          selectedRecipients
-            .map((recipient) => recipient.requestId)
-            .filter((requestId): requestId is number => typeof requestId === "number"),
-        ),
-      );
+      const requestTargets = new Map<
+        number,
+        { status: VacationRequestStatus | null; periodIds: Set<number> }
+      >();
+      for (const recipient of selectedRecipients) {
+        if (typeof recipient.requestId !== "number") continue;
+        const current = requestTargets.get(recipient.requestId) ?? {
+          status: recipient.requestStatus ?? null,
+          periodIds: new Set<number>(),
+        };
+        if (current.status === null && recipient.requestStatus) {
+          current.status = recipient.requestStatus;
+        }
+        if (typeof recipient.periodId === "number") {
+          current.periodIds.add(recipient.periodId);
+        }
+        requestTargets.set(recipient.requestId, current);
+      }
+      const requestIds = Array.from(requestTargets.keys());
+      const returnedRequestIds: number[] = [];
+      const messageRequestIds: number[] = [];
+      for (const [requestId, info] of requestTargets) {
+        const canReturn =
+          mode === "change" &&
+          (info.status === "pending" || info.status === "approved") &&
+          info.periodIds.size > 0;
+        if (canReturn) {
+          returnedRequestIds.push(requestId);
+        } else {
+          messageRequestIds.push(requestId);
+        }
+      }
       const shouldDispatchCollisions = target.source === "collision" || requestIds.length === 0;
       const response: CollisionNotificationDispatchResponse = shouldDispatchCollisions
         ? await dispatchMutation.mutateAsync({
@@ -146,14 +184,24 @@ export function RequestChangeModal({
             skipped: 0,
             items: [],
           };
-      await Promise.all(
-        requestIds.map((requestId) =>
+      await Promise.all([
+        ...returnedRequestIds.map((requestId) =>
+          returnMutation.mutateAsync({
+            requestId,
+            payload: {
+              reason: "collision",
+              period_ids: Array.from(requestTargets.get(requestId)?.periodIds ?? []),
+              comment: trimmedMessage,
+            },
+          }),
+        ),
+        ...messageRequestIds.map((requestId) =>
           createMessageMutation.mutateAsync({
             requestId,
             payload: { text: trimmedMessage, kind: "message" },
           }),
         ),
-      );
+      ]);
       onSent?.(response);
       onClose();
     } catch (error) {
@@ -168,7 +216,7 @@ export function RequestChangeModal({
   return (
     <Modal
       open={open}
-      title="Запросить изменение"
+      title={mode === "change" ? "Запросить изменение" : "Написать сотруднику"}
       description={`Группа «${target.groupName}» · получатели подставлены автоматически`}
       onClose={() => {
         if (!isSubmitting) onClose();
@@ -344,8 +392,9 @@ export function RequestChangeModal({
         ) : null}
 
         <p className="rounded-[8px] border border-line-soft bg-surface-soft px-3 py-2 text-[10.5px] leading-[14px] text-muted">
-          После отправки уведомление о коллизии и сообщение в ленте заявки сохраняются на
-          сервере (request_messages).
+          {mode === "change"
+            ? "После отправки заявка сотрудника перейдёт в статус «На доработке», согласование будет отменено, а сообщение сохранится в ленте заявки (request_messages)."
+            : "После отправки сообщение сохранится в ленте заявки (request_messages), статус заявки не изменится."}
         </p>
       </div>
     </Modal>

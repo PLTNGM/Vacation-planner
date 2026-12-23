@@ -194,7 +194,7 @@ async def return_vacation_request_endpoint(
     current_account: Annotated[Account, Depends(require_role(SystemRole.MANAGER))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> VacationRequestResponse:
-    """Возвращает pending-заявку на доработку с сохранением резерва и созданием одного сообщения revision."""
+    """Возвращает pending- или approved-заявку на доработку с созданием одного сообщения revision."""
     effective_payload = resolve_actor_field(payload, current_account, "reviewer_id")
     scope = await resolve_access_scope(db, current_account)
     return await return_vacation_request(db, request_id, effective_payload, author=current_account, scope=scope)
