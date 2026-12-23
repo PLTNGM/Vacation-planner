@@ -226,6 +226,13 @@ describe("CalendarPage", () => {
     expect(screen.getByRole("button", { name: /Загрузить XML/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Все дни года" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Добавить исключение/ })).toBeInTheDocument();
+    expect(
+      screen.getByText("Выберите месяц, чтобы изменить дни-исключения"),
+    ).toBeInTheDocument();
+    const tableHeader = screen.getByText("Дата").parentElement;
+    expect(tableHeader?.className).toContain("grid-cols-[minmax(0,");
+    expect(tableHeader?.className).toContain("gap-x-4");
+    expect(tableHeader?.className).not.toContain("166px");
 
     // На карточке только первые 6 строк из 8
     expect(screen.getByText("09.05.2026")).toBeInTheDocument();
@@ -530,6 +537,12 @@ describe("CalendarPage", () => {
     expect(screen.queryByRole("region", { name: "Загрузка XML" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Добавить исключение/ })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Скачать XML/ })).toBeInTheDocument();
+    expect(
+      screen.getByText("Выберите месяц, чтобы посмотреть календарь"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("Выберите месяц, чтобы изменить дни-исключения"),
+    ).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: /^Январь 2026:/ }));
     await waitFor(() => {

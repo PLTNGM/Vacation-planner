@@ -97,7 +97,9 @@ export function CalendarCard({
           Календарь по месяцам
         </h3>
         <p className="mt-1 text-[10.5px] leading-[13px] text-faint">
-          Выберите месяц, чтобы изменить дни-исключения
+          {canEdit
+            ? "Выберите месяц, чтобы изменить дни-исключения"
+            : "Выберите месяц, чтобы посмотреть календарь"}
         </p>
 
         <div className="mt-3 grid grid-cols-4 gap-x-[14px] gap-y-3">

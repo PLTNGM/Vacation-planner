@@ -7,7 +7,7 @@ import { formatDateShort } from "@/shared/lib/date";
 import { DAY_TYPE_BADGE_CLASSES, DAY_TYPE_LABELS, DAY_TYPE_WIDTH_CLASSES } from "../model/calendarDays";
 
 const EXCEPTIONS_GRID_COLUMNS =
-  "grid-cols-[166px_190px_280px_170px_minmax(0,1fr)]";
+  "grid-cols-[minmax(0,1.05fr)_minmax(0,1.15fr)_minmax(0,2fr)_minmax(0,1.25fr)_minmax(0,1.35fr)] gap-x-4";
 
 const EXCEPTIONS_HEADERS = ["Дата", "Тип", "Праздник", "Источник", "Статус"] as const;
 
