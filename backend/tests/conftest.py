@@ -30,7 +30,7 @@ TRUNCATE_TABLES_SQL = (
     "account_scope_groups, accounts, collision_notifications, vacation_balance_entries, "
     "request_messages, vacation_request_events, vacation_request_periods, vacation_requests, "
     "control_group_events, group_role_assignments, control_groups, "
-    "employees, departments, positions, roles, calendar_days, holidays, calendar_years RESTART IDENTITY CASCADE"
+    "employees, departments, positions, roles, calendar_days, calendar_years RESTART IDENTITY CASCADE"
 )
 
 

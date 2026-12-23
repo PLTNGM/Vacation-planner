@@ -32,19 +32,7 @@
 | `country` | `VARCHAR(10)` | `NULL` | Атрибут `country` из XML (`ru`) |
 | `imported_at` | `TIMESTAMPTZ` | `NOT NULL`, `DEFAULT now()` | Момент последнего успешного импорта XML за год |
 
-### 2.2. Таблица `holidays` (единый справочник праздников)
-
-Глобальный справочник праздников, переиспользуемый между годами и в ручном CRUD.
-
-| Колонка | Тип PostgreSQL | Ограничения | Описание |
-| --- | --- | --- | --- |
-| `id` | `INTEGER` | `PRIMARY KEY GENERATED ALWAYS AS IDENTITY` | Суррогатный первичный ключ |
-| `title` | `VARCHAR(255)` | `NOT NULL`, `CHECK (btrim(title) <> '')` | Название праздника (нормализуется через `.strip()`) |
-
-**Индексы:**
-- `uq_holidays_lower_title`: `UNIQUE INDEX ON holidays (LOWER(title))` — регистронезависимая уникальность названий.
-
-### 2.3. Таблица `calendar_days` (разреженные дни-исключения)
+### 2.2. Таблица `calendar_days` (разреженные дни-исключения)
 
 Хранит только отклонения от базовой пятидневной недели (Пн–Пт рабочие, Сб–Вс выходные). Жёсткий `FOREIGN KEY` на `calendar_years(year)` намеренно **не ставится**, чтобы администратор мог вносить ручные правки на год до загрузки XML.
 
@@ -52,7 +40,7 @@
 | --- | --- | --- | --- |
 | `day_date` | `DATE` | `PRIMARY KEY` | Конкретная календарная дата (`YYYY-MM-DD`) |
 | `day_type` | `VARCHAR(20)` | `NOT NULL`, `CHECK (day_type IN ('holiday', 'day_off', 'shortened', 'working_day'))` | Тип дня-исключения |
-| `holiday_id` | `INTEGER` | `NULL`, `REFERENCES holidays(id) ON DELETE RESTRICT` | Ссылка на праздник (только при `day_type = 'holiday'`) |
+| `title` | `VARCHAR(255)` | `NULL` | Название праздника (обязательно и непусто только при `day_type = 'holiday'`, для остальных типов `NULL`) |
 | `transferred_from` | `DATE` | `NULL`, `CHECK (transferred_from IS NULL OR transferred_from <> day_date)` | Исходная дата переноса (из атрибута `f` в XML или вручную) |
 | `source` | `VARCHAR(20)` | `NOT NULL`, `CHECK (source IN ('xml_import', 'manual'))` | Происхождение записи |
 | `note` | `VARCHAR(255)` | `NULL` | Опциональный комментарий администратора |
@@ -60,12 +48,12 @@
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL`, `DEFAULT now()` | Время последнего обновления записи |
 
 **Табличные ограничения (`CHECK`) и индексы:**
-- `ck_calendar_days_holiday_consistency`:
+- `ck_calendar_days_holiday_title_consistency`:
   ```sql
-  (day_type = 'holiday' AND holiday_id IS NOT NULL)
-  OR (day_type <> 'holiday' AND holiday_id IS NULL)
+  (day_type = 'holiday' AND title IS NOT NULL AND btrim(title) <> '')
+  OR (day_type <> 'holiday' AND title IS NULL)
   ```
-- `ix_calendar_days_holiday_id`: `INDEX ON calendar_days (holiday_id)` — ускорение JOIN со справочником и проверки перед удалением праздника.
+- Отдельной таблицы/справочника праздников нет: праздник — это название (`title`) конкретного дня-исключения типа `holiday`. Это устраняет лишнюю сущность и дублирование; одинаковые названия в разных днях/годах допустимы.
 
 ---
 
@@ -85,7 +73,7 @@
    - если передан query/form-параметр `expected_year`, он должен совпадать с `year`;
    - если присутствует атрибут `country`, его значение должно быть `"ru"` (без учёта регистра или строго `"ru"` — нормализуем `lower() == "ru"`);
    - если присутствует атрибут `date`, он должен парситься в дату формата `YYYY.MM.DD` (или `YYYY-MM-DD`).
-2. Секция `<holidays>` (если присутствует):
+2. Секция `<holidays>` (если присутствует, для совместимости с форматом `xmlcalendar.ru`):
    - каждый `<holiday>` имеет непустые `id` и `title` (обрезается `strip()`);
    - `id` уникальны в рамках файла;
    - `title` уникальны в рамках файла (без учёта регистра).
@@ -96,7 +84,7 @@
    - если указан `h`: должен ссылаться на существующий `id` из `<holidays>` этого же файла и допускается только при `t="1"`;
    - если указан `f`: должен быть валидной датой `MM.DD` в указанном `year` и не совпадать с `d`;
    - маппинг в `day_type`:
-     - `t="1"` и задан `h` → `holiday` (`holiday_id` из справочника);
+     - `t="1"` и задан `h` → `holiday`, в `calendar_days.title` сохраняется `title` соответствующего `<holiday>` из секции `<holidays>`;
      - `t="1"` и нет `h` → `day_off`;
      - `t="2"` → `shortened`;
      - `t="3"` → `working_day`.
@@ -104,7 +92,7 @@
 ### 3.3. Транзакционная синхронизация при импорте
 Все операции выполняются в единой транзакции БД:
 1. Upsert строки в `calendar_years` по `year` (`xml_date`, `lang`, `country`, `imported_at = now()`).
-2. Upsert праздников из `<holidays>` в `holidays` (по `LOWER(title)`).
+2. Названия праздников из `<holidays>` не создают отдельных сущностей: при записи дня типа `holiday` `title` сохраняется напрямую в `calendar_days.title`.
 3. **Режим `overwrite_manual = false` (по умолчанию):**
    - удаляются записи `calendar_days` в диапазоне `[year-01-01, year-12-31]` с `source = 'xml_import'`, даты которых отсутствуют в новом XML (считаем `deleted`);
    - для дат из нового XML: отсутствующие вставляются (`created`, `source = 'xml_import'`), существующие с `source = 'xml_import'` обновляются (`updated`), существующие с `source = 'manual'` не изменяются (попадают в `skipped_manual` и `skipped_manual_dates`).
@@ -120,14 +108,13 @@
   - `day_type = "day_off"` запрещён для субботы и воскресенья (они выходные по умолчанию);
   - `day_type = "working_day"` запрещён для понедельника–пятницы (они рабочие по умолчанию);
   - `day_type = "holiday"` и `day_type = "shortened"` допустимы в любой день недели.
-- **Согласованность `holiday_id` (`422` при нарушении):**
-  - для `day_type = "holiday"` `holiday_id` обязателен и должен существовать в `holidays`;
-  - для остальных типов `holiday_id` должен быть `null`;
-  - при `PATCH` с изменением `day_type` с `holiday` на другой тип `holiday_id` автоматически сбрасывается в `null`, если в теле запроса не передан ненулевой `holiday_id` (если передан ненулевой — `422`).
+- **Согласованность `title` (`422` при нарушении):**
+  - для `day_type = "holiday"` `title` обязателен, непустой после `strip()` и не длиннее 255 символов;
+  - для остальных типов `title` должен быть `null`;
+  - при `PATCH` с изменением `day_type` с `holiday` на другой тип `title` автоматически сбрасывается в `null`, если в теле запроса не передан ненулевой `title` (если передан ненулевой — `422`).
 - **Перенос:** `transferred_from` не может совпадать с `day_date` (`422`).
 - **Источник записи:** `POST /days` и `PATCH /days/{day_date}` всегда устанавливают `source = "manual"`.
 - **Удаление дня:** `DELETE /days/{day_date}` выполняет физическое удаление строки (hard delete); дата возвращается к базовому правилу пятидневки.
-- **Удаление праздника:** `DELETE /holidays/{holiday_id}` возвращает `409 Conflict`, если на праздник ссылается хотя бы один день в `calendar_days`.
 - **Сброс года:** `DELETE /years/{year}` удаляет строку из `calendar_years` (если она есть) и все `calendar_days` в диапазоне `[year-01-01, year-12-31]`. Если за год нет ни метаданных, ни дней — возвращает `404 Not Found`.
 
 ---
@@ -147,23 +134,12 @@
 | `PATCH /api/v1/calendar/days/{day_date}` | Частично обновить день-исключение | Path: `day_date: date`; Body: `CalendarDayUpdate` | `200`, `404`, `422` |
 | `DELETE /api/v1/calendar/days/{day_date}` | Удалить день-исключение | Path: `day_date: date` | `204`, `404`, `422` |
 | `DELETE /api/v1/calendar/years/{year}` | Полностью очистить год (дни + метаданные) | Path: `year: int` (`1900..2100`) | `204`, `404`, `422` |
-| `GET /api/v1/calendar/holidays` | Список всех праздников справочника | — (отсортировано по `title`) | `200` |
-| `POST /api/v1/calendar/holidays` | Создать праздник в справочнике | Body: `HolidayCreate` | `201`, `409`, `422` |
-| `PATCH /api/v1/calendar/holidays/{holiday_id}` | Переименовать праздник | Path: `holiday_id: int`; Body: `HolidayUpdate` | `200`, `404`, `409`, `422` |
-| `DELETE /api/v1/calendar/holidays/{holiday_id}` | Удалить неиспользуемый праздник | Path: `holiday_id: int` | `204`, `404`, `409`, `422` |
 
 ### 5.2. Pydantic-схемы контракта
 
 ```text
 DayType = Literal["holiday", "day_off", "shortened", "working_day"]
 DaySource = Literal["xml_import", "manual"]
-
-HolidayCreate / HolidayUpdate:
-  title: str (min_length=1, max_length=255, stripped)
-
-HolidayResponse:
-  id: int
-  title: str
 
 CalendarYearMetaResponse:
   year: int
@@ -175,7 +151,7 @@ CalendarYearMetaResponse:
 CalendarDayResponse:
   day_date: date
   day_type: DayType
-  holiday: HolidayResponse | None
+  title: str | None
   transferred_from: date | None
   source: DaySource
   note: str | None
@@ -189,13 +165,13 @@ CalendarResponse (GET /api/v1/calendar):
 CalendarDayCreate (POST /api/v1/calendar/days):
   day_date: date
   day_type: DayType
-  holiday_id: int | None = None
+  title: str | None = None (обязателен и непуст для holiday, max_length=255)
   transferred_from: date | None = None
   note: str | None = None (max_length=255)
 
 CalendarDayUpdate (PATCH /api/v1/calendar/days/{day_date}):
   day_type: DayType | None = None
-  holiday_id: int | None = None
+  title: str | None = None (обязателен и непуст для holiday, max_length=255)
   transferred_from: date | None = None
   note: str | None = None (max_length=255)
 

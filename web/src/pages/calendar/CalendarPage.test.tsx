@@ -6,11 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthContext, type AuthUser } from "@/app/providers/auth-context";
 import { ToastProvider } from "@/app/providers/ToastProvider";
 import { YearProvider } from "@/app/providers/YearProvider";
-import type {
-  CalendarDayResponse,
-  CalendarHolidayBriefResponse,
-  CalendarResponse,
-} from "@/shared/api/types";
+import type { CalendarDayResponse, CalendarResponse } from "@/shared/api/types";
 
 import { CalendarPage } from "./CalendarPage";
 
@@ -32,21 +28,16 @@ function makeAdminUser(overrides?: Partial<AuthUser>): AuthUser {
   };
 }
 
-const holidays: CalendarHolidayBriefResponse[] = [
-  { id: 1, title: "Новый год" },
-  { id: 2, title: "День Победы" },
-];
-
 function makeDay(
   dayDate: string,
   dayType: CalendarDayResponse["day_type"],
-  holiday?: CalendarHolidayBriefResponse,
+  title?: string,
   note?: string,
 ): CalendarDayResponse {
   return {
     day_date: dayDate,
     day_type: dayType,
-    holiday: holiday ?? null,
+    title: title ?? null,
     transferred_from: null,
     source: "manual",
     note: note ?? null,
@@ -57,14 +48,14 @@ function makeDay(
 
 function makeCalendarDays(): CalendarDayResponse[] {
   return [
-    makeDay("2026-01-01", "holiday", holidays[0]),
+    makeDay("2026-01-01", "holiday", "Новый год"),
     makeDay("2026-01-02", "day_off", undefined, "Перенос выходного"),
-    makeDay("2026-02-23", "holiday", { id: 3, title: "День защитника Отечества" }),
-    makeDay("2026-03-08", "holiday", { id: 4, title: "Международный женский день" }),
-    makeDay("2026-05-01", "holiday", { id: 5, title: "Праздник Весны и Труда" }),
-    makeDay("2026-05-09", "holiday", holidays[1]),
-    makeDay("2026-06-12", "holiday", { id: 6, title: "День России" }),
-    makeDay("2026-11-04", "holiday", { id: 7, title: "День народного единства" }),
+    makeDay("2026-02-23", "holiday", "День защитника Отечества"),
+    makeDay("2026-03-08", "holiday", "Международный женский день"),
+    makeDay("2026-05-01", "holiday", "Праздник Весны и Труда"),
+    makeDay("2026-05-09", "holiday", "День Победы"),
+    makeDay("2026-06-12", "holiday", "День России"),
+    makeDay("2026-11-04", "holiday", "День народного единства"),
   ];
 }
 
@@ -123,13 +114,9 @@ function renderCalendarPage(user: AuthUser = makeAdminUser()) {
   );
 }
 
-function createFetchMock(options?: {
-  days?: CalendarDayResponse[];
-  holidays?: CalendarHolidayBriefResponse[];
-}) {
+function createFetchMock(options?: { days?: CalendarDayResponse[] }) {
   const state = {
     days: options?.days ? [...options.days] : makeCalendarDays(),
-    holidays: options?.holidays ? [...options.holidays] : [...holidays],
   };
   const requests: Array<{ method: string; url: string; body?: string }> = [];
 
@@ -150,20 +137,6 @@ function createFetchMock(options?: {
       return Promise.resolve(jsonResponse({ items: [], total: 0, limit: 200, offset: 0 }));
     }
 
-    if (url.includes("/calendar/holidays") && method === "GET") {
-      return Promise.resolve(jsonResponse(state.holidays));
-    }
-    if (url.includes("/calendar/holidays") && method === "POST") {
-      const body = JSON.parse(String(init?.body)) as { title: string };
-      if (state.holidays.some((item) => item.title === body.title)) {
-        return Promise.resolve(
-          jsonResponse({ detail: "Праздник с таким названием уже существует" }, 409),
-        );
-      }
-      const created = { id: 100, title: body.title };
-      state.holidays.push(created);
-      return Promise.resolve(jsonResponse(created, 201));
-    }
     if (url.includes("/calendar/import") && method === "POST") {
       return Promise.resolve(
         jsonResponse({
@@ -200,11 +173,13 @@ function createFetchMock(options?: {
       const body = JSON.parse(String(init?.body)) as {
         day_date: string;
         day_type: CalendarDayResponse["day_type"];
+        title?: string | null;
       };
-      const created: CalendarDayResponse = {
-        ...makeDay(body.day_date, body.day_type),
-        holiday: body.day_type === "holiday" ? holidays[0] : null,
-      };
+      const created: CalendarDayResponse = makeDay(
+        body.day_date,
+        body.day_type,
+        body.day_type === "holiday" ? (body.title ?? undefined) : undefined,
+      );
       state.days.push(created);
       return Promise.resolve(jsonResponse(created, 201));
     }
@@ -232,7 +207,7 @@ describe("CalendarPage", () => {
     vi.unstubAllGlobals();
   });
 
-  it("рендерит A6: заголовок, табы, сводку, таблицу первых 6 дней и сетку 12 месяцев", async () => {
+  it("рендерит A6: заголовок, сводку, таблицу первых 6 дней и сетку 12 месяцев", async () => {
     const { fetchMock } = createFetchMock();
     vi.stubGlobal("fetch", fetchMock);
 
@@ -246,11 +221,7 @@ describe("CalendarPage", () => {
       expect(screen.getByText("01.01.2026")).toBeInTheDocument();
     });
 
-    expect(screen.getByRole("tab", { name: "Календарь" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-    expect(screen.getByRole("tab", { name: "Праздники" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Праздники" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Скачать XML/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Загрузить XML/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Все дни года" })).toBeInTheDocument();
@@ -434,56 +405,6 @@ describe("CalendarPage", () => {
     expect(screen.getByText("Показать правки")).toBeInTheDocument();
   });
 
-  it("во вкладке «Праздники» показывает справочник и создаёт праздник", async () => {
-    const { fetchMock, requests } = createFetchMock();
-    vi.stubGlobal("fetch", fetchMock);
-
-    renderCalendarPage();
-
-    await waitFor(() => {
-      expect(screen.getByText("01.01.2026")).toBeInTheDocument();
-    });
-
-    await userEvent.click(screen.getByRole("tab", { name: "Праздники" }));
-
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { level: 1, name: "Праздники" })).toBeInTheDocument();
-    });
-    const directory = await screen.findByRole("region", { name: "Справочник праздников" });
-    await waitFor(() => {
-      expect(within(directory).getByText("Новый год")).toBeInTheDocument();
-    });
-    expect(directory.className).toContain("h-full");
-    expect(directory.className).toContain("min-h-0");
-    expect(screen.getByRole("region", { name: "Праздник «Новый год»" }).className).toContain(
-      "h-full",
-    );
-    expect(within(directory).getByText("День Победы")).toBeInTheDocument();
-    expect(within(directory).getByText("Все праздники")).toBeInTheDocument();
-    expect(within(directory).getByPlaceholderText("Поиск праздника")).toBeInTheDocument();
-    expect(screen.getByText(/Справочник · 2 праздника/)).toBeInTheDocument();
-
-    await userEvent.click(screen.getByRole("button", { name: "Добавить праздник" }));
-    await waitFor(() => {
-      expect(screen.getByRole("heading", { name: "Новый праздник" })).toBeInTheDocument();
-    });
-    await userEvent.type(screen.getByLabelText("Название"), "День России");
-    await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
-
-    await waitFor(() => {
-      expect(screen.getByText("Праздник добавлен")).toBeInTheDocument();
-    });
-    await waitFor(() => {
-      expect(within(directory).getByText("День России")).toBeInTheDocument();
-    });
-    expect(
-      requests.some(
-        (request) =>
-          request.method === "POST" && request.url.includes("/calendar/holidays"),
-      ),
-    ).toBe(true);
-  });
-
   it("по кнопке «Добавить исключение» открывает модалку 5799 с маской даты и четырьмя типами", async () => {
     const { fetchMock, requests } = createFetchMock();
     vi.stubGlobal("fetch", fetchMock);
@@ -502,18 +423,10 @@ describe("CalendarPage", () => {
       expect(within(dialog).getByRole("button", { name: label })).toBeInTheDocument();
     }
 
-    // Комбобокс праздника: поиск по вводу и всплывающий список без «Например…»
-    const holidayInput = within(dialog).getByRole("combobox", { name: "Праздник" });
-    expect(screen.queryByText(/Например/)).not.toBeInTheDocument();
-    await userEvent.click(holidayInput);
-    await userEvent.type(holidayInput, "побед");
-    const listbox = await within(dialog).findByRole("listbox", { name: "Праздники" });
-    expect(within(listbox).getByRole("option", { name: "День Победы" })).toBeInTheDocument();
-    expect(within(listbox).queryByRole("option", { name: "Новый год" })).not.toBeInTheDocument();
-    await userEvent.click(within(listbox).getByRole("option", { name: "День Победы" }));
-    await waitFor(() => {
-      expect(holidayInput).toHaveValue("День Победы");
-    });
+    // Название праздника вводится напрямую, без отдельного справочника
+    const holidayInput = within(dialog).getByRole("textbox", { name: "Праздник" });
+    await userEvent.type(holidayInput, "День Победы");
+    expect(holidayInput).toHaveValue("День Победы");
 
     // Маска даты: точки после дня и месяца, максимум 10 символов
     const dateInput = within(dialog).getByLabelText("Дата");
@@ -626,5 +539,24 @@ describe("CalendarPage", () => {
     expect(screen.queryByRole("button", { name: /Добавить исключение/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Сохранить" })).not.toBeInTheDocument();
     expect(screen.getByText(/Только просмотр/)).toBeInTheDocument();
+    const monthSection = screen.getByRole("region", {
+      name: "Календарь месяца Январь 2026",
+    });
+    expect(monthSection.className).not.toContain("max-w-[1010px]");
+  });
+
+  it("для не-администратора годовая карточка занимает всю доступную ширину", async () => {
+    const { fetchMock } = createFetchMock();
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderCalendarPage(makeAdminUser({ systemRole: "manager", name: "Руководитель" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("01.01.2026")).toBeInTheDocument();
+    });
+
+    const card = screen.getByRole("region", { name: "Производственный календарь 2026" });
+    expect(card.className).not.toContain("max-w-[1010px]");
+    expect(screen.queryByRole("tab", { name: "Праздники" })).not.toBeInTheDocument();
   });
 });

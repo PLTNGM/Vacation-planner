@@ -161,15 +161,10 @@ export type CalendarYearMetaResponse = {
   imported_at: string;
 };
 
-export type CalendarHolidayBriefResponse = {
-  id: number;
-  title: string;
-};
-
 export type CalendarDayResponse = {
   day_date: string;
   day_type: CalendarDayType;
-  holiday: CalendarHolidayBriefResponse | null;
+  title: string | null;
   transferred_from: string | null;
   source: CalendarDaySource;
   note: string | null;
@@ -198,14 +193,14 @@ export type CalendarQueryParams =
 export type CalendarDayCreate = {
   day_date: string;
   day_type: CalendarDayType;
-  holiday_id?: number | null;
+  title?: string | null;
   transferred_from?: string | null;
   note?: string | null;
 };
 
 export type CalendarDayUpdate = {
   day_type?: CalendarDayType | null;
-  holiday_id?: number | null;
+  title?: string | null;
   transferred_from?: string | null;
   note?: string | null;
 };
@@ -220,14 +215,6 @@ export type CalendarImportResponse = {
   deleted: number;
   skipped_manual: number;
   skipped_manual_dates: string[];
-};
-
-export type CalendarHolidayCreate = {
-  title: string;
-};
-
-export type CalendarHolidayUpdate = {
-  title: string;
 };
 
 export type CollisionNotificationSeverity = "potential" | "confirmed";

@@ -133,11 +133,10 @@ async def test_calculate_manual_exceptions_in_unverified_year_and_sorted_unverif
 </calendar>""".encode()
     await _import_xml(client, xml_2028, filename="2028.xml")
 
-    holiday = (await client.post("/api/v1/calendar/holidays", json={"title": "Корпоративный праздник"})).json()
     for day_date in ("2027-12-31", "2029-01-01"):
         day_res = await client.post(
             "/api/v1/calendar/days",
-            json={"day_date": day_date, "day_type": "holiday", "holiday_id": holiday["id"]},
+            json={"day_date": day_date, "day_type": "holiday", "title": "Корпоративный праздник"},
         )
         assert day_res.status_code == 201
 
@@ -223,11 +222,10 @@ async def test_calculate_openapi_tag_and_single_day_periods(client: AsyncClient)
     operation = openapi_res.json()["paths"]["/api/v1/vacations/calculate"]["post"]
     assert operation["tags"] == ["vacations"]
 
-    holiday = (await client.post("/api/v1/calendar/holidays", json={"title": "День народного единства"})).json()
     assert (
         await client.post(
             "/api/v1/calendar/days",
-            json={"day_date": "2027-11-04", "day_type": "holiday", "holiday_id": holiday["id"]},
+            json={"day_date": "2027-11-04", "day_type": "holiday", "title": "День народного единства"},
         )
     ).status_code == 201
 
@@ -400,11 +398,10 @@ async def test_calculate_preserves_unsorted_input_order_and_computes_accurate_to
 </calendar>""".encode()
     await _import_xml(client, xml_2027, filename="2027.xml")
 
-    holiday = (await client.post("/api/v1/calendar/holidays", json={"title": "Новый год"})).json()
     assert (
         await client.post(
             "/api/v1/calendar/days",
-            json={"day_date": "2028-01-01", "day_type": "holiday", "holiday_id": holiday["id"]},
+            json={"day_date": "2028-01-01", "day_type": "holiday", "title": "Новый год"},
         )
     ).status_code == 201
 
@@ -528,11 +525,10 @@ async def test_calculate_multi_year_period_marks_missing_intermediate_years_unve
     await _import_xml(client, xml_2026, filename="2026.xml")
     await _import_xml(client, xml_2028, filename="2028.xml")
 
-    holiday = (await client.post("/api/v1/calendar/holidays", json={"title": "Новый год 2027"})).json()
     assert (
         await client.post(
             "/api/v1/calendar/days",
-            json={"day_date": "2027-01-01", "day_type": "holiday", "holiday_id": holiday["id"]},
+            json={"day_date": "2027-01-01", "day_type": "holiday", "title": "Новый год 2027"},
         )
     ).status_code == 201
 

@@ -5,11 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from src.auth import SystemRole, get_current_account, require_role
 from src.db import get_db
-from src.models.calendar import CalendarDay, DaySource, DayType, Holiday
+from src.models.calendar import CalendarDay, DaySource, DayType
 from src.schemas.calendar import CalendarDayCreate, CalendarDayResponse, CalendarDayUpdate
 from src.schemas.errors import ValidationErrorItem, validation_error_item
 from src.services.notifications import reconcile_collision_notifications
@@ -17,27 +16,30 @@ from src.services.notifications import reconcile_collision_notifications
 router = APIRouter(prefix="/api/v1/calendar/days", tags=["calendar"])
 
 
-async def _validate_day_state(
-    db: AsyncSession,
+def _validate_day_state(
     *,
     day_date: date,
     day_type: DayType,
-    holiday_id: int | None,
+    title: str | None,
     transferred_from: date | None,
-) -> None:
-    """Проверяет доменные инварианты исключения календаря и существование holiday_id."""
+) -> str | None:
+    """Проверяет доменные инварианты исключения календаря и возвращает нормализованное название праздника."""
     errors: list[ValidationErrorItem] = []
     weekday = day_date.weekday()
+    normalized_title = title.strip() if title is not None else None
 
     if day_type is DayType.DAY_OFF and weekday >= 5:
         errors.append(validation_error_item(("body", "day_type"), "Тип day_off запрещён для субботы и воскресенья"))
     if day_type is DayType.WORKING_DAY and weekday < 5:
         errors.append(validation_error_item(("body", "day_type"), "Тип working_day запрещён для понедельника–пятницы"))
 
-    if day_type is DayType.HOLIDAY and holiday_id is None:
-        errors.append(validation_error_item(("body", "holiday_id"), "Для типа holiday необходимо указать holiday_id"))
-    if day_type is not DayType.HOLIDAY and holiday_id is not None:
-        errors.append(validation_error_item(("body", "holiday_id"), "Поле holiday_id допустимо только для типа holiday"))
+    if day_type is DayType.HOLIDAY:
+        if normalized_title is None or normalized_title == "":
+            errors.append(validation_error_item(("body", "title"), "Для типа holiday необходимо указать название праздника"))
+        elif len(normalized_title) > 255:
+            errors.append(validation_error_item(("body", "title"), "Название праздника не должно превышать 255 символов"))
+    elif title is not None:
+        errors.append(validation_error_item(("body", "title"), "Поле title допустимо только для типа holiday"))
 
     if transferred_from is not None and transferred_from == day_date:
         errors.append(
@@ -47,22 +49,16 @@ async def _validate_day_state(
             )
         )
 
-    if holiday_id is not None and day_type is DayType.HOLIDAY:
-        holiday = await db.get(Holiday, holiday_id)
-        if holiday is None:
-            errors.append(validation_error_item(("body", "holiday_id"), f"Праздник с id={holiday_id} не найден"))
-
     if errors:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=errors)
 
+    return normalized_title if day_type is DayType.HOLIDAY else None
+
 
 async def _get_day_or_404(db: AsyncSession, day_date: date) -> CalendarDay:
-    """Возвращает день-исключение с подгруженным праздником или выбрасывает 404 Not Found."""
+    """Возвращает день-исключение или выбрасывает 404 Not Found."""
     result = await db.execute(
-        select(CalendarDay)
-        .options(selectinload(CalendarDay.holiday))
-        .where(CalendarDay.day_date == day_date)
-        .execution_options(populate_existing=True)
+        select(CalendarDay).where(CalendarDay.day_date == day_date).execution_options(populate_existing=True)
     )
     day = result.scalar_one_or_none()
     if day is None:
@@ -98,17 +94,16 @@ async def create_calendar_day(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> CalendarDayResponse:
     """Создаёт день-исключение производственного календаря вручную."""
-    await _validate_day_state(
-        db,
+    title = _validate_day_state(
         day_date=payload.day_date,
         day_type=payload.day_type,
-        holiday_id=payload.holiday_id,
+        title=payload.title,
         transferred_from=payload.transferred_from,
     )
     day = CalendarDay(
         day_date=payload.day_date,
         day_type=payload.day_type,
-        holiday_id=payload.holiday_id,
+        title=title,
         transferred_from=payload.transferred_from,
         source=DaySource.MANUAL,
         note=payload.note,
@@ -152,26 +147,25 @@ async def update_calendar_day(
         )
 
     new_day_type = payload.day_type if payload.day_type is not None else day.day_type
-    if "holiday_id" in fields:
-        new_holiday_id = payload.holiday_id
+    if "title" in fields:
+        new_title = payload.title
     elif day.day_type is DayType.HOLIDAY and new_day_type is not DayType.HOLIDAY:
-        new_holiday_id = None
+        new_title = None
     else:
-        new_holiday_id = day.holiday_id
+        new_title = day.title
 
     new_transferred_from = payload.transferred_from if "transferred_from" in fields else day.transferred_from
     new_note = payload.note if "note" in fields else day.note
 
-    await _validate_day_state(
-        db,
+    title = _validate_day_state(
         day_date=day_date,
         day_type=new_day_type,
-        holiday_id=new_holiday_id,
+        title=new_title,
         transferred_from=new_transferred_from,
     )
 
     day.day_type = new_day_type
-    day.holiday_id = new_holiday_id
+    day.title = title
     day.transferred_from = new_transferred_from
     day.note = new_note
     day.source = DaySource.MANUAL

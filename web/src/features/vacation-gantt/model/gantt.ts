@@ -168,7 +168,7 @@ export function getTimelineSegments(
     const holidayMap = new Map(
       holidays
         .filter((day) => day.day_type === "holiday")
-        .map((day) => [day.day_date, day.holiday?.title ?? "Праздник"]),
+        .map((day) => [day.day_date, day.title ?? "Праздник"]),
     );
     return Array.from({ length: days }, (_, index) => {
       const day = index + 1;
@@ -252,7 +252,7 @@ export function getHolidayMarkers(
     )
     .map((day) => ({
       date: day.day_date,
-      title: day.holiday?.title ?? "Праздник",
+      title: day.title ?? "Праздник",
       leftPercent:
         ((daysInclusive(range.start, day.day_date) - 1) / range.totalDays) * 100,
     }));

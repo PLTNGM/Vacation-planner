@@ -8,11 +8,7 @@ import {
   useUpdateCalendarDayMutation,
 } from "@/entities/calendar";
 import { applyFormApiError, isApiError, pickFieldErrors } from "@/shared/api/errors";
-import type {
-  CalendarDayResponse,
-  CalendarDayType,
-  CalendarHolidayBriefResponse,
-} from "@/shared/api/types";
+import type { CalendarDayResponse, CalendarDayType } from "@/shared/api/types";
 import { cn } from "@/shared/lib/cn";
 import { formatDateShort } from "@/shared/lib/date";
 import { Button } from "@/shared/ui";
@@ -24,7 +20,6 @@ import {
   maskDateInput,
   parseDateInput,
 } from "../model/calendarDays";
-import { HolidayCombobox } from "./HolidayCombobox";
 
 const PANEL_TYPE_LABELS: Record<CalendarDayType, string> = {
   holiday: "Праздник",
@@ -33,7 +28,7 @@ const PANEL_TYPE_LABELS: Record<CalendarDayType, string> = {
   working_day: "Рабочий",
 };
 
-const FIELD_KEYS = ["day_type", "holiday_id", "transferred_from", "note"] as const;
+const FIELD_KEYS = ["day_type", "title", "transferred_from", "note"] as const;
 type ModalFieldKey = (typeof FIELD_KEYS)[number] | "day_date";
 type ModalFieldErrors = Partial<Record<ModalFieldKey, string>>;
 
@@ -41,7 +36,6 @@ type AddExceptionModalProps = {
   year: number;
   initialDate: string;
   days: readonly CalendarDayResponse[];
-  holidays: readonly CalendarHolidayBriefResponse[];
   onClose: () => void;
   onSaved: (date: string) => void;
 };
@@ -59,7 +53,6 @@ export function AddExceptionModal({
   year,
   initialDate,
   days,
-  holidays,
   onClose,
   onSaved,
 }: AddExceptionModalProps) {
@@ -74,9 +67,7 @@ export function AddExceptionModal({
   const [selectedType, setSelectedType] = useState<CalendarDayType>(
     initialExisting?.day_type ?? "holiday",
   );
-  const [holidayId, setHolidayId] = useState(
-    initialExisting?.holiday ? String(initialExisting.holiday.id) : "",
-  );
+  const [holidayTitle, setHolidayTitle] = useState(initialExisting?.title ?? "");
   const [transferredFrom, setTransferredFrom] = useState(
     initialExisting?.transferred_from
       ? formatDateShort(initialExisting.transferred_from)
@@ -110,12 +101,12 @@ export function AddExceptionModal({
   const chooseType = (type: CalendarDayType) => {
     setSelectedType(type);
     if (type !== "holiday") {
-      setHolidayId("");
+      setHolidayTitle("");
     }
     setFieldErrors((current) => ({
       ...current,
       day_type: undefined,
-      holiday_id: type === "holiday" ? current.holiday_id : undefined,
+      title: type === "holiday" ? current.title : undefined,
     }));
     setFormError(undefined);
   };
@@ -136,8 +127,10 @@ export function AddExceptionModal({
       }
     }
 
-    if (selectedType === "holiday" && !holidayId) {
-      errors.holiday_id = "Выберите праздник — он обязателен для типа «Праздник»";
+    if (selectedType === "holiday" && !holidayTitle.trim()) {
+      errors.title = "Укажите название праздника — оно обязательно для типа «Праздник»";
+    } else if (holidayTitle.trim().length > 255) {
+      errors.title = "Название праздника не должно превышать 255 символов";
     }
 
     if (transferredFrom.trim()) {
@@ -170,7 +163,7 @@ export function AddExceptionModal({
 
     const payload = {
       day_type: selectedType,
-      holiday_id: selectedType === "holiday" ? Number(holidayId) : null,
+      title: selectedType === "holiday" ? holidayTitle.trim() : null,
       transferred_from: parseDateInput(transferredFrom) || null,
       note: note.trim() ? note.trim() : null,
     };
@@ -317,29 +310,30 @@ export function AddExceptionModal({
                   обязателен для типа «Праздник»
                 </span>
               </div>
-              <HolidayCombobox
-                key={selectedType}
-                inputId="add-exception-holiday"
-                className="mt-[9px]"
-                value={holidayId}
-                holidays={holidays}
+              <input
+                id="add-exception-holiday"
+                type="text"
+                maxLength={255}
+                aria-label="Праздник"
+                value={holidayTitle}
                 disabled={isPending || selectedType !== "holiday"}
-                error={Boolean(fieldErrors.holiday_id)}
                 placeholder={
-                  selectedType !== "holiday"
-                    ? "Доступно для типа «Праздник»"
-                    : holidays.length === 0
-                      ? "Нет праздников в справочнике"
-                      : "Выберите праздник"
+                  selectedType === "holiday"
+                    ? "Например, День Победы"
+                    : "Доступно для типа «Праздник»"
                 }
-                onChange={(nextValue) => {
-                  setHolidayId(nextValue);
-                  clearError("holiday_id");
+                onChange={(event) => {
+                  setHolidayTitle(event.target.value);
+                  clearError("title");
                 }}
+                className={cn(
+                  "mt-[9px] h-12 w-full rounded-[12px] border bg-surface px-4 text-[13px] leading-[17px] font-medium text-ink placeholder:text-faint focus:border-accent focus:outline-none disabled:bg-surface-soft disabled:text-muted",
+                  fieldErrors.title ? "border-danger" : "border-line",
+                )}
               />
-              {fieldErrors.holiday_id ? (
+              {fieldErrors.title ? (
                 <p role="alert" className="mt-1.5 text-[11px] leading-[14px] text-danger">
-                  {fieldErrors.holiday_id}
+                  {fieldErrors.title}
                 </p>
               ) : null}
             </div>

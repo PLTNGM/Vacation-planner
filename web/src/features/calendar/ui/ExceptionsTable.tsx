@@ -46,7 +46,7 @@ export function ExceptionRow({ day, onSelect }: ExceptionRowProps) {
         <DayTypeBadge type={day.day_type} />
       </span>
       <span className="truncate pr-3 text-[12.5px] leading-[15px] text-ink-soft">
-        {day.holiday?.title ?? "—"}
+        {day.title ?? "—"}
       </span>
       <span>
         <span className="inline-flex h-5 w-[88px] items-center justify-center rounded-[10px] bg-surface-muted text-[10px] leading-[13px] font-medium text-muted">

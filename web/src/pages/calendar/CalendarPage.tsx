@@ -4,35 +4,30 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAuth } from "@/app/providers/useAuth";
 import { useSelectedYear } from "@/app/providers/useSelectedYear";
 import { useToast } from "@/app/providers/useToast";
-import { useCalendarQuery, useHolidaysQuery } from "@/entities/calendar";
+import { useCalendarQuery } from "@/entities/calendar";
 import {
   AddExceptionModal,
   buildCalendarXml,
   CalendarCard,
-  CalendarTabs,
   DayPanel,
   ExceptionsModal,
   formatDays,
   getDaysInYear,
   getDefaultDateForMonth,
   getMonthDays,
-  HolidaysTab,
   ImportCard,
   MONTHS_NOMINATIVE,
   MonthView,
   sortDaysByDate,
-  type CalendarTab,
-  type HolidayPanelMode,
 } from "@/features/calendar";
 import { isApiError } from "@/shared/api/errors";
 import type { CalendarDayResponse } from "@/shared/api/types";
 import { formatDateShort, parseCalendarDate, toCalendarDate } from "@/shared/lib/date";
-import { pluralize } from "@/shared/lib/format";
 import { Button, Skeleton } from "@/shared/ui";
 
 /**
  * A6–A7 · Производственный календарь (`/admin/calendar`).
- * Годовой вид (A6) с загрузкой XML, детальный вид месяца (A7) и вкладка «Праздники».
+ * Годовой вид (A6) с загрузкой XML и детальный вид месяца (A7).
  */
 export function CalendarPage() {
   const { user } = useAuth();
@@ -41,21 +36,15 @@ export function CalendarPage() {
   const canEdit = user?.systemRole === "admin";
 
   const calendarQuery = useCalendarQuery({ year });
-  const [tab, setTab] = useState<CalendarTab>("calendar");
   const [month, setMonth] = useState<number | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [allDaysOpen, setAllDaysOpen] = useState(false);
   const [panelResetKey, setPanelResetKey] = useState(0);
   const [addModal, setAddModal] = useState<{ date: string; key: number } | null>(null);
-  const [holidayMode, setHolidayMode] = useState<HolidayPanelMode>(null);
   const skipYearResetRef = useRef(false);
   const importSectionRef = useRef<HTMLDivElement | null>(null);
 
-  const isMonthView = tab === "calendar" && month !== null;
-  const holidaysQuery = useHolidaysQuery({
-    enabled: isMonthView || tab === "holidays" || addModal !== null,
-  });
-  const holidays = holidaysQuery.data ?? [];
+  const isMonthView = month !== null;
 
   const days = useMemo(
     () => sortDaysByDate(calendarQuery.data?.days ?? []),
@@ -76,7 +65,6 @@ export function CalendarPage() {
     setSelectedDate(null);
     setAllDaysOpen(false);
     setAddModal(null);
-    setHolidayMode(null);
   }, [year]);
 
   const goToMonth = (targetYear: number, targetMonth: number, date?: string) => {
@@ -127,15 +115,6 @@ export function CalendarPage() {
     const today = toCalendarDate(new Date());
     const parsed = parseCalendarDate(today);
     goToMonth(parsed.getUTCFullYear(), parsed.getUTCMonth(), today);
-  };
-
-  const handleTabChange = (nextTab: CalendarTab) => {
-    if (nextTab === tab) return;
-    setTab(nextTab);
-    setMonth(null);
-    setSelectedDate(null);
-    setAllDaysOpen(false);
-    setHolidayMode(null);
   };
 
   const handleOpenAddException = () => {
@@ -214,25 +193,7 @@ export function CalendarPage() {
   const totalDays = getDaysInYear(year);
 
   let subline: string;
-  if (tab === "holidays") {
-    if (holidaysQuery.isPending) {
-      subline = "Загрузка справочника праздников…";
-    } else if (holidaysQuery.isError) {
-      subline = "Справочник праздников · не удалось загрузить";
-    } else {
-      const usedIds = new Set(
-        days
-          .map((day) => day.holiday?.id)
-          .filter((id): id is number => typeof id === "number"),
-      );
-      const unusedCount = holidays.filter((holiday) => !usedIds.has(holiday.id)).length;
-      subline = `Справочник · ${holidays.length} ${pluralize(holidays.length, [
-        "праздник",
-        "праздника",
-        "праздников",
-      ])} · ${unusedCount} не используются`;
-    }
-  } else if (isMonthView && month !== null) {
+  if (isMonthView && month !== null) {
     subline = `Производственный календарь · месяц · ${formatDays(
       getMonthDays(year, month),
     )}`;
@@ -251,82 +212,57 @@ export function CalendarPage() {
   }
 
   const title =
-    tab === "holidays"
-      ? "Праздники"
-      : isMonthView && month !== null
-        ? `${MONTHS_NOMINATIVE[month]} ${year}`
-        : `Производственный календарь ${year}`;
+    isMonthView && month !== null
+      ? `${MONTHS_NOMINATIVE[month]} ${year}`
+      : `Производственный календарь ${year}`;
 
   let headerActions: ReactNode = null;
-  if (tab === "holidays") {
+  if (isMonthView) {
     if (canEdit) {
       headerActions = (
         <Button
           variant="secondary"
-          onClick={() => setHolidayMode({ kind: "create" })}
+          onClick={handleOpenAddException}
           className="h-11 w-[220px] shrink-0 px-4 text-[13px] font-semibold whitespace-nowrap"
         >
           <Plus aria-hidden size={16} strokeWidth={1.8} />
-          Добавить праздник
+          Добавить исключение
         </Button>
       );
     }
-  } else if (tab === "calendar") {
-    if (isMonthView) {
-      if (canEdit) {
-        headerActions = (
+  } else {
+    headerActions = (
+      <div className="flex items-center gap-3">
+        <Button
+          variant="secondary"
+          onClick={handleDownloadXml}
+          className="h-11 w-[160px] px-4 text-[13px] font-semibold"
+        >
+          <Download aria-hidden size={16} strokeWidth={1.6} />
+          Скачать XML
+        </Button>
+        {canEdit ? (
           <Button
-            variant="secondary"
-            onClick={handleOpenAddException}
-            className="h-11 w-[220px] shrink-0 px-4 text-[13px] font-semibold whitespace-nowrap"
+            onClick={scrollToImport}
+            className="h-11 w-[170px] px-4 text-[13px] font-bold"
           >
-            <Plus aria-hidden size={16} strokeWidth={1.8} />
-            Добавить исключение
+            Загрузить XML
           </Button>
-        );
-      }
-    } else {
-      headerActions = (
-        <div className="flex items-center gap-3">
-          <Button
-            variant="secondary"
-            onClick={handleDownloadXml}
-            className="h-11 w-[160px] px-4 text-[13px] font-semibold"
-          >
-            <Download aria-hidden size={16} strokeWidth={1.6} />
-            Скачать XML
-          </Button>
-          {canEdit ? (
-            <Button
-              onClick={scrollToImport}
-              className="h-11 w-[170px] px-4 text-[13px] font-bold"
-            >
-              Загрузить XML
-            </Button>
-          ) : null}
-        </div>
-      );
-    }
+        ) : null}
+      </div>
+    );
   }
 
   let content: ReactNode;
-  if (tab === "holidays") {
-    content = (
-      <HolidaysTab
-        year={year}
-        days={days}
-        canEdit={canEdit}
-        mode={holidayMode}
-        onModeChange={setHolidayMode}
-      />
-    );
-  } else if (isPending) {
-    content = (
-      <div className="mt-3 grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-5 xl:grid-cols-[minmax(0,1010px)_506px]">
-        <Skeleton className="h-full min-h-0 w-full max-w-[1010px] rounded-card" />
-        {canEdit ? (
-          <Skeleton className="h-full min-h-0 w-full max-w-[506px] rounded-card" />
-        ) : null}
+  if (isPending) {
+    content = canEdit ? (
+      <div className="mt-3 grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-5 xl:grid-cols-[minmax(0,1fr)_506px]">
+        <Skeleton className="h-full min-h-0 w-full rounded-card" />
+        <Skeleton className="h-full min-h-0 w-full rounded-card" />
+      </div>
+    ) : (
+      <div className="mt-3 grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-5">
+        <Skeleton className="h-full min-h-0 w-full rounded-card" />
       </div>
     );
   } else if (isError) {
@@ -334,7 +270,7 @@ export function CalendarPage() {
       ? calendarQuery.error.message
       : "Проверьте соединение и попробуйте ещё раз";
     content = (
-      <section className="mt-3 flex min-h-[360px] w-full max-w-[1010px] flex-col items-center justify-center gap-3 rounded-card border border-line bg-surface px-6 py-12 text-center">
+      <section className="mt-3 flex min-h-[360px] w-full flex-col items-center justify-center gap-3 rounded-card border border-line bg-surface px-6 py-12 text-center">
         <h2 className="text-[18px] leading-[22px] font-bold text-ink">
           Не удалось загрузить производственный календарь
         </h2>
@@ -352,7 +288,7 @@ export function CalendarPage() {
   } else if (isMonthView && month !== null) {
     const activeDate = selectedDate ?? getDefaultDateForMonth(year, month);
     content = (
-      <div className="mt-3 grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-5 xl:grid-cols-[minmax(0,1010px)_506px]">
+      <div className="mt-3 grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-5 xl:grid-cols-[minmax(0,1fr)_506px]">
         <MonthView
           year={year}
           month={month}
@@ -368,20 +304,13 @@ export function CalendarPage() {
           key={`${activeDate}-${panelResetKey}`}
           date={activeDate}
           days={days}
-          holidays={holidays}
           canEdit={canEdit}
         />
       </div>
     );
   } else {
-    content = (
-      <div
-        className={
-          canEdit
-            ? "mt-3 grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-5 xl:grid-cols-[minmax(0,1010px)_506px]"
-            : "mt-3 grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-5 xl:grid-cols-[minmax(0,1010px)]"
-        }
-      >
+    content = canEdit ? (
+      <div className="mt-3 grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-5 xl:grid-cols-[minmax(0,1fr)_506px]">
         <CalendarCard
           year={year}
           days={days}
@@ -390,11 +319,20 @@ export function CalendarPage() {
           onOpenAllDays={() => setAllDaysOpen(true)}
           onAddException={handleOpenAddException}
         />
-        {canEdit ? (
-          <div ref={importSectionRef} className="w-full max-w-[506px]">
-            <ImportCard key={year} year={year} meta={meta} days={days} />
-          </div>
-        ) : null}
+        <div ref={importSectionRef} className="w-full">
+          <ImportCard key={year} year={year} meta={meta} days={days} />
+        </div>
+      </div>
+    ) : (
+      <div className="mt-3 grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-5">
+        <CalendarCard
+          year={year}
+          days={days}
+          canEdit={canEdit}
+          onOpenMonth={handleOpenMonth}
+          onOpenAllDays={() => setAllDaysOpen(true)}
+          onAddException={handleOpenAddException}
+        />
       </div>
     );
   }
@@ -413,10 +351,6 @@ export function CalendarPage() {
             <div className="flex shrink-0 items-center gap-3 pt-2.5">{headerActions}</div>
           ) : null}
         </header>
-
-        <div className="mt-3 flex justify-start xl:-mt-9 xl:max-w-[1010px] xl:justify-end">
-          <CalendarTabs value={tab} onChange={handleTabChange} />
-        </div>
       </div>
 
       {content}
@@ -435,7 +369,6 @@ export function CalendarPage() {
           year={year}
           initialDate={addModal.date}
           days={days}
-          holidays={holidays}
           onClose={() => setAddModal(null)}
           onSaved={handleExceptionSaved}
         />

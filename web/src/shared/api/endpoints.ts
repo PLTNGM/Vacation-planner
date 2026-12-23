@@ -13,8 +13,6 @@ export const endpoints = {
     days: "/calendar/days",
     day: (date: string) => `/calendar/days/${date}`,
     import: "/calendar/import",
-    holidays: "/calendar/holidays",
-    holiday: (id: number | string) => `/calendar/holidays/${id}`,
     year: (year: number | string) => `/calendar/years/${year}`,
   },
   vacations: {

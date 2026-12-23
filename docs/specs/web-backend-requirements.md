@@ -7,18 +7,18 @@
 **Статус:** фронтенд подключён к реальным эндпоинтам.
 
 Используемые запросы:
-- `GET /api/v1/calendar?year=YYYY` — возвращает `200` и `{ years, days }` даже для пустого года. В `days` для типа `holiday` обязателен объект `holiday: { id, title }`; `source` — `manual` или `xml_import`; `day_type` — `holiday | day_off | shortened | working_day`.
-- `POST /api/v1/calendar/days` — создание исключения (`201`, `409` при дубле даты, `422` при нарушении правил).
-- `PATCH /api/v1/calendar/days/{day_date}` — обновление; источник всегда становится `manual`; при смене типа с `holiday` на другой `holiday_id` сбрасывается в `null`.
+- `GET /api/v1/calendar?year=YYYY` — возвращает `200` и `{ years, days }` даже для пустого года. В `days` для типа `holiday` обязательно непустое поле `title: string`; `source` — `manual` или `xml_import`; `day_type` — `holiday | day_off | shortened | working_day`.
+- `POST /api/v1/calendar/days` — создание исключения (`201`, `409` при дубле даты, `422` при нарушении правил); тело принимает `title` вместо `holiday_id`.
+- `PATCH /api/v1/calendar/days/{day_date}` — обновление; источник всегда становится `manual`; при смене типа с `holiday` на другой `title` сбрасывается в `null`.
 - `DELETE /api/v1/calendar/days/{day_date}` — `204`; `404`, если дня нет.
-- `GET/POST/PATCH/DELETE /api/v1/calendar/holidays` — справочник; `409` при дубле названия (без учёта регистра) и при удалении используемого праздника.
-- `POST /api/v1/calendar/import` — `multipart/form-data` с полем `file`, query-параметры `expected_year`, `overwrite_manual`; `413` при файле > 1 МБ; `422` со списком `detail: ValidationIssue[]`; в ответе обязательны `created`, `updated`, `deleted`, `skipped_manual`, `skipped_manual_dates`, `xml_date`, `imported_at`, `year`.
+- `POST /api/v1/calendar/import` — `multipart/form-data` с полем `file`, query-параметры `expected_year`, `overwrite_manual`; `413` при файле > 1 МБ; `422` со списком `detail: ValidationIssue[]`; в ответе обязательны `created`, `updated`, `deleted`, `skipped_manual`, `skipped_manual_dates`, `xml_date`, `imported_at`, `year`. Секция `<holidays>` вынесена на сервер как источник `title` и не создаёт отдельной сущности.
 - `DELETE /api/v1/calendar/years/{year}` — очистка ревизии года (`204`, `404`, `422`).
+- Отдельного API/таблицы справочника праздников нет.
 
 Правила валидации, которые фронтенд проверяет до запроса и ожидает от бэкенда:
 - `day_off` запрещён для субботы и воскресенья;
 - `working_day` запрещён для понедельника–пятницы;
-- для `holiday` обязателен `holiday_id`; для остальных типов `holiday_id` должен быть `null`;
+- для `holiday` обязательно непустое `title` (до 255 символов); для остальных типов `title` должен быть `null`;
 - `transferred_from` не может совпадать с `day_date`;
 - `note` не длиннее 255 символов.
 

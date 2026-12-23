@@ -393,10 +393,16 @@ export function buildCalendarXml(
   meta: CalendarYearMetaResponse | undefined,
   days: readonly CalendarDayResponse[],
 ): string {
-  const holidays = new Map<number, string>();
-  for (const day of days) {
-    if (day.holiday) {
-      holidays.set(day.holiday.id, day.holiday.title);
+  const sortedDays = sortDaysByDate(days);
+  const holidayIdsByTitle = new Map<string, number>();
+  const holidays: { id: number; title: string }[] = [];
+  for (const day of sortedDays) {
+    if (day.day_type !== "holiday" || !day.title) continue;
+    const key = day.title.toLowerCase();
+    if (!holidayIdsByTitle.has(key)) {
+      const id = holidays.length + 1;
+      holidayIdsByTitle.set(key, id);
+      holidays.push({ id, title: day.title });
     }
   }
 
@@ -411,19 +417,21 @@ export function buildCalendarXml(
 
   const lines: string[] = ['<?xml version="1.0" encoding="UTF-8"?>'];
 
-  if (holidays.size === 0) {
+  if (holidays.length === 0) {
     lines.push(`<calendar ${attributes}>`);
   } else {
     lines.push(`<calendar ${attributes}>`);
     lines.push("  <holidays>");
-    for (const [id, title] of holidays) {
-      lines.push(`    <holiday id="${id}" title="${escapeXml(title)}"/>`);
+    for (const holiday of holidays) {
+      lines.push(
+        `    <holiday id="${holiday.id}" title="${escapeXml(holiday.title)}"/>`,
+      );
     }
     lines.push("  </holidays>");
   }
 
   lines.push("  <days>");
-  for (const day of sortDaysByDate(days)) {
+  for (const day of sortedDays) {
     const typeCode =
       day.day_type === "holiday" || day.day_type === "day_off"
         ? "1"
@@ -431,8 +439,11 @@ export function buildCalendarXml(
           ? "2"
           : "3";
     const parts = [`d="${toMonthDay(day.day_date)}"`, `t="${typeCode}"`];
-    if (day.day_type === "holiday" && day.holiday) {
-      parts.push(`h="${day.holiday.id}"`);
+    if (day.day_type === "holiday" && day.title) {
+      const holidayId = holidayIdsByTitle.get(day.title.toLowerCase());
+      if (holidayId !== undefined) {
+        parts.push(`h="${holidayId}"`);
+      }
     }
     if (day.transferred_from) {
       parts.push(`f="${toMonthDay(day.transferred_from)}"`);

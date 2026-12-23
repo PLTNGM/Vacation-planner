@@ -5,7 +5,6 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Path, Query, UploadFile, status
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from src.auth import SystemRole, get_current_account, require_role
 from src.db import get_db
@@ -128,11 +127,7 @@ async def get_calendar(
     )
     years = [CalendarYearMetaResponse.model_validate(item) for item in year_result.scalars().all()]
 
-    days_stmt = (
-        select(CalendarDay)
-        .options(selectinload(CalendarDay.holiday))
-        .where(CalendarDay.day_date >= start_date, CalendarDay.day_date <= end_date)
-    )
+    days_stmt = select(CalendarDay).where(CalendarDay.day_date >= start_date, CalendarDay.day_date <= end_date)
     if day_type is not None:
         days_stmt = days_stmt.where(CalendarDay.day_type == day_type)
     if source is not None:

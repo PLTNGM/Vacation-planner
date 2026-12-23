@@ -13,7 +13,7 @@ from src.models.audit_event import (
     VacationRequestEvent,
     VacationRequestEventType,
 )
-from src.models.calendar import CalendarDay, CalendarYear, DaySource, DayType, Holiday
+from src.models.calendar import CalendarDay, CalendarYear, DaySource, DayType
 from src.models.collision_notification import (
     CollisionNotification,
     NotificationSeverity,
@@ -58,7 +58,6 @@ __all__ = [
     "Employee",
     "ExportJournal",
     "GroupRoleAssignment",
-    "Holiday",
     "NotificationSeverity",
     "NotificationStatus",
     "PlanningCampaign",

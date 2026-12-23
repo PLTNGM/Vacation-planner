@@ -1,26 +1,18 @@
 export {
   createCalendarDay,
-  createHoliday,
   deleteCalendarDay,
   deleteCalendarYear,
-  deleteHoliday,
   fetchCalendar,
-  fetchHolidays,
   importCalendar,
   updateCalendarDay,
-  updateHoliday,
   type ImportCalendarParams,
 } from "./api";
 export {
   calendarKeys,
   useCalendarQuery,
   useCreateCalendarDayMutation,
-  useCreateHolidayMutation,
   useDeleteCalendarDayMutation,
   useDeleteCalendarYearMutation,
-  useDeleteHolidayMutation,
-  useHolidaysQuery,
   useImportCalendarMutation,
   useUpdateCalendarDayMutation,
-  useUpdateHolidayMutation,
 } from "./queries";

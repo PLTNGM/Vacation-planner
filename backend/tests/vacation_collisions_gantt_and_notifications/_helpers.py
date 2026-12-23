@@ -160,11 +160,6 @@ async def add_calendar_day(
     """Добавляет исключение производственного календаря через публичный HTTP API."""
     payload: dict[str, object] = {"day_date": day_date, "day_type": day_type}
     if day_type == "holiday":
-        holiday_resp = await client.post(
-            "/api/v1/calendar/holidays",
-            json={"title": holiday_title or f"Праздник {day_date}"},
-        )
-        assert holiday_resp.status_code == 201, holiday_resp.text
-        payload["holiday_id"] = holiday_resp.json()["id"]
+        payload["title"] = holiday_title or f"Праздник {day_date}"
     day_resp = await client.post("/api/v1/calendar/days", json=payload)
     assert day_resp.status_code == 201, day_resp.text

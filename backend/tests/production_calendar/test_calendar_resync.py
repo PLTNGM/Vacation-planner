@@ -41,16 +41,12 @@ async def test_reimport_default_preserves_manual_edits_and_reports_skipped_dates
     assert manual_only_res.status_code == 201
 
     # 3. Создаём ручной праздник на дату, которая появится в новом XML (конфликт)
-    holiday_res = await client.post("/api/v1/calendar/holidays", json={"title": "Корпоративный праздник"})
-    assert holiday_res.status_code == 201
-    corp_holiday_id = holiday_res.json()["id"]
-
     manual_conflict_res = await client.post(
         "/api/v1/calendar/days",
         json={
             "day_date": "2027-04-30",
             "day_type": "holiday",
-            "holiday_id": corp_holiday_id,
+            "title": "Корпоративный праздник",
             "note": "Ручной праздник",
         },
     )
@@ -112,7 +108,7 @@ async def test_reimport_default_preserves_manual_edits_and_reports_skipped_dates
 
     assert days_by_date["2027-04-30"]["source"] == "manual"
     assert days_by_date["2027-04-30"]["day_type"] == "holiday"
-    assert days_by_date["2027-04-30"]["holiday"]["title"] == "Корпоративный праздник"
+    assert days_by_date["2027-04-30"]["title"] == "Корпоративный праздник"
     assert days_by_date["2027-04-30"]["note"] == "Ручной праздник"
 
     assert days_by_date["2027-05-08"]["source"] == "manual"
@@ -152,16 +148,12 @@ async def test_reimport_with_overwrite_manual_true_resets_and_deletes_manual_day
     assert patch_res.status_code == 200
 
     # Ручной праздник на дату, которая в v2 станет обычным сокращённым днём (04.30)
-    holiday_res = await client.post("/api/v1/calendar/holidays", json={"title": "Временный праздник"})
-    assert holiday_res.status_code == 201
-    holiday_id = holiday_res.json()["id"]
-
     manual_conflict = await client.post(
         "/api/v1/calendar/days",
         json={
             "day_date": "2027-04-30",
             "day_type": "holiday",
-            "holiday_id": holiday_id,
+            "title": "Временный праздник",
             "note": "Удалится при overwrite_manual=true",
         },
     )
@@ -177,7 +169,7 @@ async def test_reimport_with_overwrite_manual_true_resets_and_deletes_manual_day
     # Переимпорт v2 с overwrite_manual=true:
     # - 02.20 (xml_import) отсутствует в v2 -> deleted (+1)
     # - 03.01 (manual) отсутствует в v2 -> deleted (+1)
-    # - 04.30 (manual holiday) в v2 как t="2" -> updated (+1), holiday_id и note сброшены
+    # - 04.30 (manual holiday) в v2 как t="2" -> updated (+1), title и note сброшены
     # - 05.08 (manual working_day) в v2 как t="2" -> updated (+1), note сброшен
     # - 05.09 (xml_import) -> updated (+1)
     # - 06.11 новый в v2 -> created (+1)
@@ -218,13 +210,16 @@ async def test_reimport_with_overwrite_manual_true_resets_and_deletes_manual_day
     assert set(days_by_date.keys()) == {"2027-04-30", "2027-05-08", "2027-05-09", "2027-06-11"}
 
     assert days_by_date["2027-04-30"]["day_type"] == "shortened"
-    assert days_by_date["2027-04-30"]["holiday"] is None
+    assert days_by_date["2027-04-30"]["title"] is None
     assert days_by_date["2027-04-30"]["source"] == "xml_import"
     assert days_by_date["2027-04-30"]["note"] is None
 
     assert days_by_date["2027-05-08"]["day_type"] == "shortened"
     assert days_by_date["2027-05-08"]["source"] == "xml_import"
     assert days_by_date["2027-05-08"]["note"] is None
+
+    assert days_by_date["2027-05-09"]["day_type"] == "holiday"
+    assert days_by_date["2027-05-09"]["title"] == "День Победы"
 
 
 async def test_first_xml_import_respects_preexisting_manual_days_by_overwrite_flag(client: AsyncClient) -> None:

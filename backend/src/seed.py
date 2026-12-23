@@ -8,7 +8,7 @@ from sqlalchemy.pool import NullPool
 
 from src.config import settings
 from src.models.account import Account, ResponsibilityScope, SystemRole
-from src.models.calendar import CalendarDay, CalendarYear, DaySource, DayType, Holiday
+from src.models.calendar import CalendarDay, CalendarYear, DaySource, DayType
 from src.models.collision_notification import (
     CollisionNotification,
     NotificationSeverity,
@@ -36,7 +36,7 @@ TRUNCATE_ALL_SQL = (
     "collision_notifications, vacation_balance_entries, request_messages, vacation_request_events, "
     "vacation_request_periods, vacation_requests, control_group_events, "
     "group_role_assignments, account_scope_groups, accounts, control_groups, employees, departments, "
-    "positions, roles, calendar_days, holidays, calendar_years RESTART IDENTITY CASCADE"
+    "positions, roles, calendar_days, calendar_years RESTART IDENTITY CASCADE"
 )
 
 _ARCHIVED_POSITION_NAMES: frozenset[str] = frozenset({"Разработчик (архив)"})
@@ -273,16 +273,7 @@ _FIXED_HOLIDAYS: tuple[tuple[int, int, str], ...] = (
 
 
 async def _seed_calendar(session: AsyncSession, base_year: int) -> None:
-    """Создаёт метаданные календаря и базовые праздники на текущий и следующий год."""
-    holidays_by_title: dict[str, Holiday] = {}
-    for _, _, title in _FIXED_HOLIDAYS:
-        existing = (await session.execute(select(Holiday).where(func.lower(Holiday.title) == title.lower()))).scalar_one_or_none()
-        if existing is None:
-            existing = Holiday(title=title)
-            session.add(existing)
-            await session.flush()
-        holidays_by_title[title] = existing
-
+    """Создаёт метаданные календаря и праздничные дни-исключения на текущий и следующий год."""
     for yr in (base_year, base_year + 1):
         cal_year = await session.get(CalendarYear, yr)
         if cal_year is None:
@@ -295,7 +286,7 @@ async def _seed_calendar(session: AsyncSession, base_year: int) -> None:
                     CalendarDay(
                         day_date=day_date,
                         day_type=DayType.HOLIDAY,
-                        holiday_id=holidays_by_title[title].id,
+                        title=title,
                         source=DaySource.MANUAL,
                         note="Демо-праздник сидера",
                     )

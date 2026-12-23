@@ -677,7 +677,7 @@ async def test_reconcile_on_production_calendar_mutations(client: AsyncClient) -
     # 2. PATCH calendar/days (смена holiday -> shortened) снова делает понедельник рабочим [mon..fri]
     patch_day = await client.patch(
         f"/api/v1/calendar/days/{mon.isoformat()}",
-        json={"day_type": "shortened", "holiday_id": None},
+        json={"day_type": "shortened"},
     )
     assert patch_day.status_code == 200, patch_day.text
     after_patch_day = (
@@ -767,12 +767,10 @@ async def test_reconcile_on_production_calendar_mutations(client: AsyncClient) -
 
         for idx, d in enumerate((today, tomorrow), start=10):
             if d.weekday() >= 5:
-                hol_resp = await client.post("/api/v1/calendar/holidays", json={"title": f"Праздник {d.isoformat()}"})
-                assert hol_resp.status_code == 201
                 assert (
                     await client.patch(
                         f"/api/v1/calendar/days/{d.isoformat()}",
-                        json={"day_type": "holiday", "holiday_id": hol_resp.json()["id"]},
+                        json={"day_type": "holiday", "title": f"Праздник {d.isoformat()}"},
                     )
                 ).status_code == 200
             else:

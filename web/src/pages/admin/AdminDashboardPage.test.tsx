@@ -691,7 +691,7 @@ describe("AdminDashboardPage", () => {
               {
                 day_date: "2026-06-12",
                 day_type: "holiday",
-                holiday: { id: 1, title: "День России" },
+                title: "День России",
                 transferred_from: null,
                 source: "manual",
                 note: null,

@@ -80,13 +80,10 @@ async def import_xml(client: AsyncClient, xml_bytes: bytes, *, filename: str = "
 
 
 async def add_holiday_day(client: AsyncClient, day_date: str, *, title: str = "Праздничный день") -> None:
-    """Создаёт праздник и привязывает его к указанной дате через публичный HTTP API."""
-    holiday_response = await client.post("/api/v1/calendar/holidays", json={"title": title})
-    assert holiday_response.status_code == 201, holiday_response.text
-    holiday_id = holiday_response.json()["id"]
+    """Создаёт праздничный день-исключение через публичный HTTP API."""
     day_response = await client.post(
         "/api/v1/calendar/days",
-        json={"day_date": day_date, "day_type": "holiday", "holiday_id": holiday_id},
+        json={"day_date": day_date, "day_type": "holiday", "title": title},
     )
     assert day_response.status_code == 201, day_response.text
 

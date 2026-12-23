@@ -6,15 +6,11 @@ from sqlalchemy import (
     Date,
     DateTime,
     Enum,
-    ForeignKey,
-    Identity,
-    Index,
-    Integer,
     SmallInteger,
     String,
     func,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db import Base
 
@@ -55,19 +51,6 @@ class CalendarYear(Base):
     )
 
 
-class Holiday(Base):
-    """Единый справочник государственных и корпоративных праздников."""
-
-    __tablename__ = "holidays"
-    __table_args__ = (CheckConstraint("btrim(title) <> ''", name="ck_holidays_title_non_empty"),)
-
-    id: Mapped[int] = mapped_column(Integer, Identity(always=True), primary_key=True)
-    title: Mapped[str] = mapped_column(String(255), nullable=False)
-
-
-Index("uq_holidays_lower_title", func.lower(Holiday.title), unique=True)
-
-
 class CalendarDay(Base):
     """Разреженная запись дня-исключения (отклонения от базовой пятидневки)."""
 
@@ -78,10 +61,9 @@ class CalendarDay(Base):
             name="ck_calendar_days_transferred_from_ne_day_date",
         ),
         CheckConstraint(
-            "(day_type = 'holiday' AND holiday_id IS NOT NULL) OR (day_type <> 'holiday' AND holiday_id IS NULL)",
-            name="ck_calendar_days_holiday_consistency",
+            "(day_type = 'holiday' AND title IS NOT NULL AND btrim(title) <> '') OR (day_type <> 'holiday' AND title IS NULL)",
+            name="ck_calendar_days_holiday_title_consistency",
         ),
-        Index("ix_calendar_days_holiday_id", "holiday_id"),
     )
 
     day_date: Mapped[date] = mapped_column(Date, primary_key=True)
@@ -95,11 +77,7 @@ class CalendarDay(Base):
         ),
         nullable=False,
     )
-    holiday_id: Mapped[int | None] = mapped_column(
-        Integer,
-        ForeignKey("holidays.id", ondelete="RESTRICT"),
-        nullable=True,
-    )
+    title: Mapped[str | None] = mapped_column(String(255), nullable=True)
     transferred_from: Mapped[date | None] = mapped_column(Date, nullable=True)
     source: Mapped[DaySource] = mapped_column(
         Enum(
@@ -123,5 +101,3 @@ class CalendarDay(Base):
         server_default=func.now(),
         onupdate=func.now(),
     )
-
-    holiday: Mapped[Holiday | None] = relationship("Holiday")
