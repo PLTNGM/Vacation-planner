@@ -641,7 +641,10 @@ async def test_concurrent_approve_and_cancel_leave_cancelled_and_full_balance(cl
 
     approve_response, cancel_response = await asyncio.gather(
         client.post(f"/api/v1/vacation-requests/{target_request['id']}/approve", json={"reviewer_id": boss["id"]}),
-        client.post(f"/api/v1/vacation-requests/{target_request['id']}/cancel", json={"actor_employee_id": employee["id"]}),
+        client.post(
+            f"/api/v1/vacation-requests/{target_request['id']}/cancel",
+            json={"actor_employee_id": employee["id"], "comment": "Конкурентная отмена"},
+        ),
     )
     assert approve_response.status_code in (200, 409)
     assert cancel_response.status_code == 200

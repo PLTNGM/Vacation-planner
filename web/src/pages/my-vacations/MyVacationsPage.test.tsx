@@ -556,6 +556,12 @@ describe("MyVacationsPage (C2–C4)", () => {
     await waitFor(() => {
       expect(screen.getAllByText(/Периоды не должны пересекаться/).length).toBeGreaterThan(0);
     });
+    expect(screen.getByRole("button", { name: "Добавить период" })).toBeDisabled();
+    expect(
+      screen.getByText(
+        "Достигнут лимит периодов кампании — 3. Удалите период, чтобы добавить новый.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("показывает замечания руководителя, конфликтный период, ответ и повторную отправку", async () => {

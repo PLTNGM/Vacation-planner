@@ -397,6 +397,8 @@ export function MyVacationDraftEditor({
         warnings={validation.warnings}
         revisionPeriodIds={revisionPeriodIds}
         conflicts={conflicts}
+        maxPeriods={campaign?.max_periods ?? null}
+        otherPeriodsCount={otherActivePeriods?.length ?? 0}
       />
 
       <Card title="Комментарий и действия" bodyClassName="flex flex-col gap-3 py-4">
