@@ -1,15 +1,10 @@
 import { AlertTriangle, Info } from "lucide-react";
-import { useCallback, useContext, useId, useState } from "react";
+import { useCallback, useId, useState } from "react";
 
-import { AuthContext } from "@/app/providers/auth-context";
 import {
   useCancelVacationRequestMutation,
-  useRejectVacationRequestMutation,
+  useReturnVacationRequestMutation,
 } from "@/entities/vacation-request";
-import {
-  recordApprovalCancellation,
-  recordReturnForRevision,
-} from "@/features/manager-workflow";
 import { isApiError } from "@/shared/api/errors";
 import { Button, Modal } from "@/shared/ui";
 
@@ -39,20 +34,17 @@ export type ReturnForRevisionModalProps = {
 
 /**
  * R5 · «Вернуть на доработку» (а также «Отменить согласование» для администратора).
- * Причина и периоды обязательны; действие вызывает существующий reject/cancel API,
- * а статус «На доработке» и события истории фиксируются в mock-слое до backend-контракта.
+ * Вызывает реальные API POST /return и POST /cancel (#105); события истории
+ * записываются на сервере в vacation_request_events (#106).
  */
 export function ReturnForRevisionModal({
   open,
   target,
   mode,
-  authorName,
   onClose,
   onSubmitted,
 }: ReturnForRevisionModalProps) {
   const fieldId = useId();
-  const auth = useContext(AuthContext);
-  const resolvedAuthor = authorName ?? auth?.user?.name ?? undefined;
 
   const [reasonCode, setReasonCode] = useState<RevisionReasonCode | null>(
     mode === "cancel-approval" ? "other" : null,
@@ -64,9 +56,9 @@ export function ReturnForRevisionModal({
   const [touched, setTouched] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
-  const rejectMutation = useRejectVacationRequestMutation();
+  const returnMutation = useReturnVacationRequestMutation();
   const cancelMutation = useCancelVacationRequestMutation();
-  const isSubmitting = rejectMutation.isPending || cancelMutation.isPending;
+  const isSubmitting = returnMutation.isPending || cancelMutation.isPending;
   const isCancel = mode === "cancel-approval";
   const handleClose = useCallback(() => {
     if (!isSubmitting) onClose();
@@ -114,27 +106,21 @@ export function ReturnForRevisionModal({
           requestId: target.requestId,
           payload: { comment: composedComment },
         });
-        recordApprovalCancellation({
-          requestId: target.requestId,
-          groupId: target.groupId,
-          employeeName: target.employeeName,
-          periodLabel: target.periodLabel,
-          comment: composedComment,
-          authorName: resolvedAuthor,
-        });
       } else {
-        await rejectMutation.mutateAsync({
+        const numericPeriodIds = selectedPeriods
+          .map((period) => Number(period.id))
+          .filter((id) => Number.isInteger(id) && id >= 1);
+        if (numericPeriodIds.length !== selectedPeriods.length) {
+          setSubmitError("Не удалось определить идентификаторы выбранных периодов.");
+          return;
+        }
+        await returnMutation.mutateAsync({
           requestId: target.requestId,
-          payload: { comment: composedComment },
-        });
-        recordReturnForRevision({
-          requestId: target.requestId,
-          groupId: target.groupId,
-          reasonLabel,
-          comment: comment.trim() || null,
-          periodLabel: selectedPeriods.map((period) => period.label).join("; "),
-          periods: selectedPeriods,
-          authorName: resolvedAuthor,
+          payload: {
+            reason: reasonCode as RevisionReasonCode,
+            period_ids: numericPeriodIds,
+            comment: comment.trim() || null,
+          },
         });
       }
 
@@ -150,7 +136,7 @@ export function ReturnForRevisionModal({
         periods: selectedPeriods,
         mode,
         composedComment,
-        status: "revision",
+        status: isCancel ? "cancelled" : "revision",
         notificationStub: isCancel
           ? CANCEL_APPROVAL_NOTIFICATION_STUB
           : REVISION_NOTIFICATION_STUB,

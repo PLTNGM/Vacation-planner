@@ -90,9 +90,11 @@ export function GroupMembersCard({
                     <span className="block truncate text-[12.5px] leading-[15px] font-semibold text-ink">
                       {member.full_name}
                     </span>
-                    <span className="mt-0.5 block truncate text-[10.5px] leading-[13px] text-faint">
-                      {member.email}
-                    </span>
+                    {member.email ? (
+                      <span className="mt-0.5 block truncate text-[10.5px] leading-[13px] text-faint">
+                        {member.email}
+                      </span>
+                    ) : null}
                   </span>
                 </span>
 

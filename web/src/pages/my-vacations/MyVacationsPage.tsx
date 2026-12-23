@@ -1,4 +1,4 @@
-import { CalendarDays, ClipboardList, Plus } from "lucide-react";
+import { CalendarDays, ChevronDown, ClipboardList, Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { useAuth } from "@/app/providers/useAuth";
@@ -9,14 +9,16 @@ import {
   useAllCampaignsQuery,
 } from "@/entities/campaign";
 import { useCalendarQuery } from "@/entities/calendar";
+import { useResponsibleManagersQuery } from "@/entities/employee";
 import { useVacationBalanceQuery } from "@/entities/vacation-balance";
 import {
   useAllVacationRequestsQuery,
-  useCancelVacationRequestMutation,
+  useVacationRequestHistoryQuery,
+  useWithdrawVacationRequestMutation,
 } from "@/entities/vacation-request";
 import {
-  buildRequestHistoryEvents,
   HISTORY_SOURCE_LABELS,
+  mapRequestHistoryEvents,
 } from "@/features/audit-history";
 import {
   EMPLOYEE_STATUS_META,
@@ -24,15 +26,14 @@ import {
   formatEmployeePeriodLabel,
   isEditableEmployeeStatus,
   isWithdrawableEmployeeStatus,
+  localTodayIso,
   MyVacationDraftEditor,
   resolveEmployeeRequests,
-  useEmployeeStore,
-  withdrawEmployeeRequest,
   type EmployeeRequestView,
 } from "@/features/employee-vacations";
-import { formatWorkflowTime, useMockWorkflow } from "@/features/manager-workflow";
+import { formatWorkflowTime } from "@/features/manager-workflow";
 import { isApiError } from "@/shared/api/errors";
-import type { CampaignResponse } from "@/shared/api/types";
+import type { CampaignResponse, ResponsibleManagersResponse } from "@/shared/api/types";
 import { formatDateRu } from "@/shared/lib/date";
 import { formatNumber } from "@/shared/lib/format";
 import {
@@ -44,7 +45,16 @@ import {
   StatusChip,
 } from "@/shared/ui";
 
-function getManagerName(campaign: CampaignResponse | null): string | null {
+function getManagerName(
+  campaign: CampaignResponse | null,
+  responsibleManagers: ResponsibleManagersResponse | undefined,
+): string | null {
+  const resolvedNames = (responsibleManagers?.items ?? [])
+    .map((item) => item.display_name.trim())
+    .filter((name) => name.length > 0);
+  if (resolvedNames.length > 0) {
+    return resolvedNames.join(", ");
+  }
   if (!campaign) return null;
   const withManager = campaign as CampaignResponse & {
     manager_name?: string | null;
@@ -168,7 +178,6 @@ export function MyVacationsPage() {
   const { user } = useAuth();
   const { notify } = useToast();
   const { selectedYear, availableYears, setSelectedYear } = useSelectedYear();
-  const workflow = useMockWorkflow();
 
   const employeeId = user?.employeeId ?? null;
   const employeeName = user?.name ?? "Сотрудник";
@@ -176,7 +185,7 @@ export function MyVacationsPage() {
   const [selectedRequestId, setSelectedRequestId] = useState<number | null>(null);
   const [newDraftOpen, setNewDraftOpen] = useState(false);
   const [withdrawOpen, setWithdrawOpen] = useState(false);
-  const cancelMutation = useCancelVacationRequestMutation();
+  const withdrawMutation = useWithdrawVacationRequestMutation();
 
   const campaignsQuery = useAllCampaignsQuery();
   const campaigns = useMemo(
@@ -188,40 +197,26 @@ export function MyVacationsPage() {
   const balanceQuery = useVacationBalanceQuery(employeeId ?? undefined, {
     enabled: employeeId !== null,
   });
+  const responsibleManagersQuery = useResponsibleManagersQuery(employeeId ?? undefined, {
+    enabled: employeeId !== null,
+  });
   const requestsQuery = useAllVacationRequestsQuery(
     {
       employee_id: employeeId ?? undefined,
-      date_from: `${selectedYear}-01-01`,
-      date_to: `${selectedYear}-12-31`,
+      planning_year: selectedYear,
     },
     { enabled: employeeId !== null },
   );
   const calendarQuery = useCalendarQuery({ year: selectedYear }, { enabled: Boolean(selectedYear) });
 
-  const employeeStore = useEmployeeStore();
-  const localStoreRequests = useMemo(
-    () =>
-      employeeStore.requests.filter(
-        (request) => request.employeeId === employeeId && request.year === selectedYear,
-      ),
-    [employeeStore.requests, employeeId, selectedYear],
-  );
   const allRequests = useMemo(() => {
     if (employeeId === null) return [];
     return resolveEmployeeRequests({
       apiRequests: requestsQuery.data?.items ?? [],
-      localRequests: localStoreRequests,
       employeeId,
       year: selectedYear,
-      workflow,
     });
-  }, [
-    employeeId,
-    requestsQuery.data?.items,
-    localStoreRequests,
-    selectedYear,
-    workflow,
-  ]);
+  }, [employeeId, requestsQuery.data?.items, selectedYear]);
 
   const activeRequest =
     allRequests.find((request) => request.id === selectedRequestId) ??
@@ -242,17 +237,15 @@ export function MyVacationsPage() {
     calendarQuery.data?.years.some((year) => year.year === selectedYear),
   );
 
-  const managerName = getManagerName(yearCampaign);
+  const managerName = getManagerName(yearCampaign, responsibleManagersQuery.data);
 
-  const historyEvents = useMemo(() => {
-    if (!activeRequest) return [];
-    return buildRequestHistoryEvents({
-      requestId: activeRequest.id,
-      request: activeRequest.originalApiRequest,
-      employeeName: activeRequest.employeeName,
-      mockEvents: workflow.auditEvents,
-    });
-  }, [activeRequest, workflow.auditEvents]);
+  const historyQuery = useVacationRequestHistoryQuery(activeRequest?.id, {
+    enabled: activeRequest !== null,
+  });
+  const historyEvents = useMemo(
+    () => mapRequestHistoryEvents(historyQuery.data ?? []),
+    [historyQuery.data],
+  );
 
   const yearOptions = useMemo(
     () =>
@@ -262,9 +255,25 @@ export function MyVacationsPage() {
     [selectedYear, availableYears, campaigns],
   );
 
+  const todayIso = localTodayIso();
   const campaignAllowsNew =
     yearCampaign?.status === "active" &&
-    (!yearCampaign.intake_end_date || new Date().toISOString().slice(0, 10) <= yearCampaign.intake_end_date);
+    (!yearCampaign.intake_start_date || todayIso >= yearCampaign.intake_start_date) &&
+    (!yearCampaign.intake_end_date || todayIso <= yearCampaign.intake_end_date);
+
+  const otherActivePeriods = useMemo(
+    () =>
+      allRequests
+        .filter(
+          (req) =>
+            req.id !== activeRequest?.id &&
+            (req.status === "pending" || req.status === "revision" || req.status === "approved"),
+        )
+        .flatMap((req) =>
+          req.periods.map((period) => ({ vacation_days: period.vacationDays ?? 0 })),
+        ),
+    [allRequests, activeRequest?.id],
+  );
 
   if (user && employeeId === null) {
     return (
@@ -288,14 +297,10 @@ export function MyVacationsPage() {
   const handleConfirmWithdraw = async () => {
     if (!activeRequest) return;
     try {
-      if (activeRequest.source === "api") {
-        await cancelMutation.mutateAsync({
-          requestId: activeRequest.id,
-          payload: { comment: "Отзыв заявки сотрудником" },
-        });
-      } else {
-        withdrawEmployeeRequest(activeRequest.id);
-      }
+      await withdrawMutation.mutateAsync({
+        requestId: activeRequest.id,
+        payload: { comment: "Отзыв заявки сотрудником" },
+      });
       setWithdrawOpen(false);
       notify({
         title: "Заявка отозвана",
@@ -324,27 +329,39 @@ export function MyVacationsPage() {
             Пожелания по отпуску, черновик заявки и статус согласования
           </p>
         </div>
-        <label className="flex shrink-0 flex-col gap-1.5">
-          <span className="text-[10px] leading-[12px] font-bold tracking-[0.06em] text-faint uppercase">
-            Год кампании
-          </span>
-          <select
-            aria-label="Год кампании"
-            value={selectedYear}
-            onChange={(event) => {
-              setSelectedYear(Number(event.target.value));
-              setSelectedRequestId(null);
-              setNewDraftOpen(false);
-            }}
-            className="h-10 w-[120px] rounded-control border border-line bg-surface px-3 text-[12px] text-ink focus:border-accent focus:outline-none"
+        <div className="flex shrink-0 flex-col gap-1.5">
+          <label
+            htmlFor="campaign-year-select"
+            className="pl-3 text-[10px] leading-[12px] font-bold tracking-[0.06em] text-faint uppercase"
           >
-            {yearOptions.map((year) => (
-              <option key={year} value={year}>
-                {year}
-              </option>
-            ))}
-          </select>
-        </label>
+            Год кампании
+          </label>
+          <div className="relative w-[120px]">
+            <select
+              id="campaign-year-select"
+              aria-label="Год кампании"
+              value={selectedYear}
+              onChange={(event) => {
+                setSelectedYear(Number(event.target.value));
+                setSelectedRequestId(null);
+                setNewDraftOpen(false);
+              }}
+              className="h-10 w-full appearance-none rounded-control border border-line bg-surface pr-9 pl-3 text-[12px] text-ink focus:border-accent focus:outline-none"
+            >
+              {yearOptions.map((year) => (
+                <option key={year} value={year}>
+                  {year}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              aria-hidden
+              size={14}
+              strokeWidth={1.7}
+              className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-muted"
+            />
+          </div>
+        </div>
       </header>
 
       <section className="mt-4 grid shrink-0 gap-3 md:grid-cols-3" aria-label="Кампания и баланс">
@@ -426,7 +443,7 @@ export function MyVacationsPage() {
             руководителю до дедлайна. Черновик можно сохранить и вернуться к нему позже.
           </p>
           <p className="mt-1.5 text-[10.5px] leading-[13px] text-faint">
-            Черновик, отправка и доработка работают в демо-режиме до реализации backend-контракта #99.
+            Черновик, отправка, отзыв и доработка сохраняются на сервере.
           </p>
         </Card>
       </section>
@@ -499,6 +516,7 @@ export function MyVacationsPage() {
                     status: yearCampaign.status,
                     intake_start_date: yearCampaign.intake_start_date,
                     intake_end_date: yearCampaign.intake_end_date,
+                    approval_end_date: yearCampaign.approval_end_date,
                     min_continuous_days: yearCampaign.min_continuous_days,
                     max_periods: yearCampaign.max_periods,
                   }
@@ -509,14 +527,22 @@ export function MyVacationsPage() {
             calendarLoaded={calendarLoaded}
             managerName={managerName}
             request={activeRequest}
-            onSaved={() => setNewDraftOpen(false)}
+            otherActivePeriods={otherActivePeriods}
+            onSaved={(savedId) => {
+              if (savedId !== undefined) setSelectedRequestId(savedId);
+              setNewDraftOpen(false);
+            }}
+            onDeleted={() => {
+              setSelectedRequestId(null);
+              setNewDraftOpen(false);
+            }}
           />
         ) : null}
 
         {showReadOnly && activeRequest ? (
           <ReadOnlyRequestCard
             request={activeRequest}
-            isWithdrawing={cancelMutation.isPending}
+            isWithdrawing={withdrawMutation.isPending}
             canCreateNew={campaignAllowsNew}
             onWithdraw={() => setWithdrawOpen(true)}
             onCreateNew={() => setNewDraftOpen(true)}
@@ -555,6 +581,7 @@ export function MyVacationsPage() {
                     status: yearCampaign.status,
                     intake_start_date: yearCampaign.intake_start_date,
                     intake_end_date: yearCampaign.intake_end_date,
+                    approval_end_date: yearCampaign.approval_end_date,
                     min_continuous_days: yearCampaign.min_continuous_days,
                     max_periods: yearCampaign.max_periods,
                   }
@@ -565,8 +592,12 @@ export function MyVacationsPage() {
             calendarLoaded={calendarLoaded}
             managerName={managerName}
             request={null}
+            otherActivePeriods={otherActivePeriods}
             onCancelNew={() => setNewDraftOpen(false)}
-            onSaved={() => setNewDraftOpen(false)}
+            onSaved={(savedId) => {
+              if (savedId !== undefined) setSelectedRequestId(savedId);
+              setNewDraftOpen(false);
+            }}
           />
         ) : null}
 
@@ -619,12 +650,12 @@ export function MyVacationsPage() {
       <ConfirmModal
         open={withdrawOpen}
         title="Отозвать заявку?"
-        description="Заявка вернётся в редактирование; руководитель увидит, что она отозвана сотрудником."
+        description="Заявка получит статус «Отозвана»; зарезервированные дни будут освобождены."
         confirmLabel="Отозвать"
-        isLoading={cancelMutation.isPending}
+        isLoading={withdrawMutation.isPending}
         onConfirm={handleConfirmWithdraw}
         onCancel={() => {
-          if (!cancelMutation.isPending) setWithdrawOpen(false);
+          if (!withdrawMutation.isPending) setWithdrawOpen(false);
         }}
       />
     </div>

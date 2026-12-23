@@ -31,8 +31,6 @@ export function exportVacationScheduleXlsx(
   );
 }
 
-export type ExportJournalStatusFilter = "approved" | "approved_pending";
-
 export type ExportJournalParams = {
   year?: number;
   department?: string;
@@ -41,26 +39,21 @@ export type ExportJournalParams = {
   offset?: number;
 };
 
-/**
- * Контракт записи серверного журнала выгрузок (R6).
- * Ожидаемые поля ответа backend: id, created_at, user_id, user_name, year,
- * department, control_group_id, control_group_name, status_filter, template,
- * file_name, file_size, download_url.
- */
+/** Запись серверного журнала выгрузок Excel для 1С (R6). */
 export type ExportJournalEntryResponse = {
-  id: number | string;
+  id: number;
   created_at: string;
-  user_id?: number | null;
+  user_account_id: number | null;
   user_name: string;
   year: number;
   department: string | null;
   control_group_id: number | null;
   control_group_name: string | null;
-  status_filter: ExportJournalStatusFilter;
+  status_filter: string;
   template: string;
   file_name: string;
   file_size: number;
-  download_url?: string | null;
+  download_url: string | null;
 };
 
 export type ExportJournalListResponse = {
@@ -70,18 +63,7 @@ export type ExportJournalListResponse = {
   offset: number;
 };
 
-/** Тело POST-запроса для фиксации выгрузки в серверном журнале. */
-export type ExportJournalCreateRequest = {
-  year: number;
-  department?: string | null;
-  control_group_id?: number | null;
-  status_filter: ExportJournalStatusFilter;
-  template: string;
-  file_name: string;
-  file_size: number;
-};
-
-/** Загружает журнал выгрузок с сервера (контракт R6). */
+/** Загружает серверный журнал выгрузок (R6). */
 export function listExportJournal(
   params: ExportJournalParams = {},
   signal?: AbortSignal,
@@ -90,11 +72,4 @@ export function listExportJournal(
     withQueryString(endpoints.reports.exportJournal, params),
     { signal },
   );
-}
-
-/** Добавляет запись в серверный журнал выгрузок (контракт R6). */
-export function createExportJournalEntry(
-  payload: ExportJournalCreateRequest,
-): Promise<ExportJournalEntryResponse> {
-  return api.post<ExportJournalEntryResponse>(endpoints.reports.exportJournal, payload);
 }

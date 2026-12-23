@@ -4,34 +4,38 @@ import { useSearchParams } from "react-router-dom";
 
 import { useSelectedYear } from "@/app/providers/useSelectedYear";
 import { useToast } from "@/app/providers/useToast";
+import { useAuditProtocolQuery } from "@/entities/audit";
 import {
   CAMPAIGN_STATUS_META,
   useAllCampaignsQuery,
   useCampaignQuery,
 } from "@/entities/campaign";
-import { useAllControlGroupsQuery } from "@/entities/control-group";
-import { useAllEmployeesQuery } from "@/entities/employee";
-import { useAllVacationRequestsQuery } from "@/entities/vacation-request";
+import {
+  useAllControlGroupsQuery,
+  useControlGroupHistoryQuery,
+} from "@/entities/control-group";
+import {
+  useAllVacationRequestsQuery,
+  useVacationRequestHistoryQuery,
+} from "@/entities/vacation-request";
 import {
   buildCampaignHistoryEvents,
-  buildGroupHistoryEvents,
   buildHistoryProtocol,
-  buildRequestHistoryEvents,
   DEFAULT_HISTORY_FILTERS,
-  filterHistoryEvents,
-  getHistoryAuthors,
-  HISTORY_BACKEND_REQUIREMENTS,
-  HISTORY_PROTOCOL_CONTRACT_NOTE,
+  getHistoryAuthorOptions,
   HISTORY_SCOPE_LABELS,
   HISTORY_TYPE_FILTER_OPTIONS,
   HistoryTimelineCard,
+  mapAuditProtocolItems,
+  mapGroupHistoryEvents,
+  mapRequestHistoryEvents,
   serializeHistoryProtocol,
   type HistoryEventType,
   type HistoryFilters,
   type HistoryScope,
 } from "@/features/audit-history";
-import { useMockWorkflow } from "@/features/manager-workflow";
 import { isApiError } from "@/shared/api/errors";
+import type { AuditProtocolParams } from "@/shared/api/types";
 import { cn } from "@/shared/lib/cn";
 import { formatDateRu } from "@/shared/lib/date";
 import { Button, Card } from "@/shared/ui";
@@ -66,14 +70,13 @@ function saveProtocolFile(content: string, fileName: string) {
 
 /**
  * R7 · «История и аудит» (`/admin/history`).
- * Таймлайн событий заявки, контрольной группы или кампании с фильтрами
- * по типу, автору и дате и выгрузкой протокола.
+ * Серверный таймлайн событий заявки, контрольной группы или кампании
+ * через /vacation-requests/{id}/history, /control-groups/{id}/history и /audit/protocol.
  */
 export function HistoryPage() {
   const [searchParams] = useSearchParams();
   const { selectedYear } = useSelectedYear();
   const { notify } = useToast();
-  const workflow = useMockWorkflow();
 
   const [scope, setScope] = useState<HistoryScope>(() => inferInitialScope(searchParams));
   const [selectedRequestId, setSelectedRequestId] = useState<number | null>(() =>
@@ -87,7 +90,6 @@ export function HistoryPage() {
   );
   const [filters, setFilters] = useState<HistoryFilters>(DEFAULT_HISTORY_FILTERS);
 
-  const employeesQuery = useAllEmployeesQuery({ status: "all" });
   const groupsQuery = useAllControlGroupsQuery({ status: "all" });
   const requestsQuery = useAllVacationRequestsQuery({
     date_from: `${selectedYear}-01-01`,
@@ -95,10 +97,6 @@ export function HistoryPage() {
   });
   const campaignsQuery = useAllCampaignsQuery();
 
-  const employees = useMemo(
-    () => employeesQuery.data?.items ?? [],
-    [employeesQuery.data?.items],
-  );
   const groups = useMemo(() => groupsQuery.data?.items ?? [], [groupsQuery.data?.items]);
   const requests = useMemo(
     () => requestsQuery.data?.items ?? [],
@@ -116,83 +114,101 @@ export function HistoryPage() {
   const selectedCampaign =
     campaigns.find((campaign) => campaign.id === selectedCampaignId) ?? campaigns[0] ?? null;
 
+  const entityId =
+    scope === "request"
+      ? (selectedRequest?.id ?? null)
+      : scope === "group"
+        ? (selectedGroup?.id ?? null)
+        : (selectedCampaign?.id ?? null);
+
+  const requestHistoryQuery = useVacationRequestHistoryQuery(selectedRequest?.id, {
+    enabled: scope === "request" && selectedRequest != null,
+  });
+  const groupHistoryQuery = useControlGroupHistoryQuery(selectedGroup?.id, {
+    enabled: scope === "group" && selectedGroup != null,
+  });
   const campaignQuery = useCampaignQuery(selectedCampaign?.id, {
     enabled: scope === "campaign" && selectedCampaign != null,
   });
 
-  const employeeNameById = useMemo(() => {
-    const map = new Map<number, string>();
-    for (const employee of employees) {
-      map.set(employee.id, employee.full_name);
-    }
-    return map;
-  }, [employees]);
-
-  const events = useMemo(() => {
+  const baseEvents = useMemo(() => {
     if (scope === "request") {
-      return buildRequestHistoryEvents({
-        requestId: selectedRequest?.id ?? null,
-        request: selectedRequest,
-        employeeName: selectedRequest
-          ? (employeeNameById.get(selectedRequest.employee_id) ??
-            selectedRequest.employee_full_name)
-          : null,
-        mockEvents: workflow.auditEvents,
-      });
+      return mapRequestHistoryEvents(requestHistoryQuery.data ?? []);
     }
     if (scope === "group") {
-      return buildGroupHistoryEvents({
-        group: selectedGroup,
-        mockEvents: workflow.auditEvents,
-      });
+      return mapGroupHistoryEvents(groupHistoryQuery.data ?? []);
     }
     return buildCampaignHistoryEvents(campaignQuery.data ?? null);
-  }, [
-    scope,
-    selectedRequest,
-    selectedGroup,
-    campaignQuery.data,
-    employeeNameById,
-    workflow.auditEvents,
-  ]);
+  }, [scope, requestHistoryQuery.data, groupHistoryQuery.data, campaignQuery.data]);
 
-  const authors = useMemo(() => getHistoryAuthors(events), [events]);
-  const effectiveAuthor =
-    filters.author !== "all" && !authors.includes(filters.author) ? "all" : filters.author;
-  const effectiveFilters: HistoryFilters = { ...filters, author: effectiveAuthor };
-  const filteredEvents = useMemo(
-    () =>
-      filterHistoryEvents(events, {
-        type: filters.type,
-        author: effectiveAuthor,
-        dateFrom: filters.dateFrom,
-        dateTo: filters.dateTo,
-      }),
-    [events, filters.type, effectiveAuthor, filters.dateFrom, filters.dateTo],
+  const authors = useMemo(() => getHistoryAuthorOptions(baseEvents), [baseEvents]);
+  const effectiveAuthorId =
+    filters.authorId !== "all" && !authors.some((author) => author.id === filters.authorId)
+      ? "all"
+      : filters.authorId;
+  const effectiveFilters: HistoryFilters = { ...filters, authorId: effectiveAuthorId };
+
+  const protocolParams = useMemo<AuditProtocolParams>(() => {
+    const params: AuditProtocolParams = {
+      scope,
+      limit: 200,
+      offset: 0,
+    };
+    if (entityId != null) params.entity_id = entityId;
+    if (filters.type !== "all") params.type = filters.type;
+    if (effectiveAuthorId !== "all" && /^\d+$/.test(effectiveAuthorId)) {
+      params.author_id = Number(effectiveAuthorId);
+    }
+    if (filters.dateFrom) params.date_from = filters.dateFrom;
+    if (filters.dateTo) params.date_to = filters.dateTo;
+    return params;
+  }, [scope, entityId, filters.type, effectiveAuthorId, filters.dateFrom, filters.dateTo]);
+
+  const protocolQuery = useAuditProtocolQuery(protocolParams, {
+    enabled: entityId != null,
+  });
+
+  const events = useMemo(
+    () => mapAuditProtocolItems(protocolQuery.data?.items ?? []),
+    [protocolQuery.data?.items],
   );
+  const totalEvents = protocolQuery.data?.total ?? 0;
 
-  const isLoading =
+  const isEntityListLoading =
     scope === "request"
-      ? employeesQuery.isPending || requestsQuery.isPending
+      ? requestsQuery.isPending
       : scope === "group"
         ? groupsQuery.isPending
-        : campaignsQuery.isPending ||
-          (selectedCampaign != null && campaignQuery.isPending);
+        : campaignsQuery.isPending;
 
-  const isError =
-    scope === "request"
-      ? employeesQuery.isError || requestsQuery.isError
-      : scope === "group"
-        ? groupsQuery.isError
-        : campaignsQuery.isError ||
-          (selectedCampaign != null && campaignQuery.isError);
+  const isEntityHistoryLoading =
+    entityId != null &&
+    (protocolQuery.isPending ||
+      (scope === "request"
+        ? requestHistoryQuery.isPending
+        : scope === "group"
+          ? groupHistoryQuery.isPending
+          : campaignQuery.isPending));
 
-  const firstError =
+  const isLoading = isEntityListLoading || isEntityHistoryLoading;
+
+  const entityListError =
     scope === "request"
-      ? (employeesQuery.error ?? requestsQuery.error)
+      ? requestsQuery.error
       : scope === "group"
         ? groupsQuery.error
-        : (campaignsQuery.error ?? (selectedCampaign != null ? campaignQuery.error : null));
+        : campaignsQuery.error;
+  const entityHistoryError =
+    entityId != null
+      ? (protocolQuery.error ??
+        (scope === "request"
+          ? requestHistoryQuery.error
+          : scope === "group"
+            ? groupHistoryQuery.error
+            : campaignQuery.error))
+      : null;
+  const firstError = entityListError ?? entityHistoryError;
+  const isError = Boolean(firstError);
   const errorMessage = isApiError(firstError)
     ? firstError.message
     : isError
@@ -201,14 +217,16 @@ export function HistoryPage() {
 
   const retry = () => {
     if (scope === "request") {
-      void employeesQuery.refetch();
       void requestsQuery.refetch();
+      if (selectedRequest != null) void requestHistoryQuery.refetch();
     } else if (scope === "group") {
       void groupsQuery.refetch();
+      if (selectedGroup != null) void groupHistoryQuery.refetch();
     } else {
       void campaignsQuery.refetch();
       if (selectedCampaign != null) void campaignQuery.refetch();
     }
+    if (entityId != null) void protocolQuery.refetch();
   };
 
   const resetFilters = () => setFilters(DEFAULT_HISTORY_FILTERS);
@@ -233,16 +251,14 @@ export function HistoryPage() {
     resetFilters();
   };
 
-  const entityId =
-    scope === "request"
-      ? (selectedRequest?.id ?? null)
-      : scope === "group"
-        ? (selectedGroup?.id ?? null)
-        : (selectedCampaign?.id ?? null);
+  const formatRequestSummary = (request: (typeof requests)[number]) =>
+    request.periods
+      .map((period) => `${formatDateRu(period.start_date)} — ${formatDateRu(period.end_date)}`)
+      .join("; ");
 
   const entityTitle =
     scope === "request" && selectedRequest
-      ? `${selectedRequest.employee_full_name} · ${formatDateRu(selectedRequest.start_date)} — ${formatDateRu(selectedRequest.end_date)}`
+      ? `${selectedRequest.employee_full_name} · ${formatRequestSummary(selectedRequest)}`
       : scope === "group" && selectedGroup
         ? selectedGroup.name
         : scope === "campaign" && selectedCampaign
@@ -251,7 +267,7 @@ export function HistoryPage() {
 
   const hasActiveFilters =
     filters.type !== "all" ||
-    filters.author !== "all" ||
+    effectiveAuthorId !== "all" ||
     filters.dateFrom !== "" ||
     filters.dateTo !== "";
 
@@ -260,7 +276,8 @@ export function HistoryPage() {
       scope,
       entity: { id: entityId, title: entityTitle },
       filters: effectiveFilters,
-      events: filteredEvents,
+      total: totalEvents,
+      items: protocolQuery.data?.items ?? [],
     });
     const content = serializeHistoryProtocol(protocol);
     const fileName = `history-protocol-${scope}-${entityId ?? "all"}-${new Date()
@@ -269,7 +286,7 @@ export function HistoryPage() {
     saveProtocolFile(content, fileName);
     notify({
       title: "Протокол истории сформирован",
-      description: `${fileName} · событий: ${filteredEvents.length}. Серверный контракт: GET /api/v1/audit/protocol.`,
+      description: `${fileName} · событий: ${events.length} из ${totalEvents}.`,
       tone: "success",
     });
   };
@@ -286,7 +303,7 @@ export function HistoryPage() {
         <Button
           variant="secondary"
           onClick={handleExportProtocol}
-          disabled={filteredEvents.length === 0 || isLoading || isError}
+          disabled={events.length === 0 || isLoading || isError}
           className="shrink-0"
         >
           <Download aria-hidden size={16} strokeWidth={1.6} />
@@ -296,7 +313,7 @@ export function HistoryPage() {
 
       <Card
         title="Параметры истории"
-        subtitle="Источники событий: API — реальные данные; Демо (mock-сессия) — действия текущей вкладки; Макет — требуется backend"
+        subtitle="События загружаются из серверного протокола аудита"
         className="mt-4 shrink-0"
         bodyClassName="flex flex-col gap-3 pt-3 pb-4"
       >
@@ -351,8 +368,7 @@ export function HistoryPage() {
               {scope === "request"
                 ? requests.map((request) => (
                     <option key={request.id} value={request.id}>
-                      {request.employee_full_name} · {formatDateRu(request.start_date)} —{" "}
-                      {formatDateRu(request.end_date)}
+                      {request.employee_full_name} · {formatRequestSummary(request)}
                     </option>
                   ))
                 : null}
@@ -403,16 +419,16 @@ export function HistoryPage() {
             </span>
             <select
               aria-label="Автор"
-              value={effectiveAuthor}
+              value={effectiveAuthorId}
               onChange={(event) =>
-                setFilters((current) => ({ ...current, author: event.target.value }))
+                setFilters((current) => ({ ...current, authorId: event.target.value }))
               }
               className="h-9 w-full rounded-control border border-line bg-surface px-3 text-[11.5px] text-ink focus:border-accent focus:outline-none"
             >
               <option value="all">Все авторы</option>
               {authors.map((author) => (
-                <option key={author} value={author}>
-                  {author}
+                <option key={author.id} value={author.id}>
+                  {author.name}
                 </option>
               ))}
             </select>
@@ -449,22 +465,11 @@ export function HistoryPage() {
             </label>
           </div>
         </div>
-
-        <div
-          role="note"
-          aria-label="Требования к backend для истории"
-          className="rounded-[10px] border border-line-soft bg-surface-soft px-3.5 py-2.5 text-[11px] leading-[15px] text-muted"
-        >
-          <p>{HISTORY_BACKEND_REQUIREMENTS[scope]}</p>
-          <p className="mt-1 text-[10.5px] leading-[13px] text-faint">
-            {HISTORY_PROTOCOL_CONTRACT_NOTE}
-          </p>
-        </div>
       </Card>
 
       <HistoryTimelineCard
-        events={filteredEvents}
-        totalEvents={events.length}
+        events={events}
+        totalEvents={totalEvents}
         isLoading={isLoading}
         isError={isError}
         errorMessage={errorMessage}

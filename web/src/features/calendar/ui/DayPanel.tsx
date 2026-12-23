@@ -8,16 +8,10 @@ import {
   useUpdateCalendarDayMutation,
 } from "@/entities/calendar";
 import { applyFormApiError, isApiError, pickFieldErrors } from "@/shared/api/errors";
-import type {
-  CalendarDayResponse,
-  CalendarDayType,
-  CalendarHolidayBriefResponse,
-} from "@/shared/api/types";
+import type { CalendarDayResponse, CalendarDayType } from "@/shared/api/types";
 import { cn } from "@/shared/lib/cn";
 import { formatDateRu, formatDateShort } from "@/shared/lib/date";
 import { Button, ConfirmModal, Input } from "@/shared/ui";
-
-import { HolidayCombobox } from "./HolidayCombobox";
 
 import {
   createExceptionMap,
@@ -38,19 +32,18 @@ const PANEL_TYPE_LABELS: Record<CalendarDayType, string> = {
   working_day: "Рабочий",
 };
 
-const FIELD_KEYS = ["day_type", "holiday_id", "transferred_from", "note"] as const;
+const FIELD_KEYS = ["day_type", "title", "transferred_from", "note"] as const;
 type DayFieldKey = (typeof FIELD_KEYS)[number];
 type DayFieldErrors = Partial<Record<DayFieldKey, string>>;
 
 type DayPanelProps = {
   date: string;
   days: readonly CalendarDayResponse[];
-  holidays: readonly CalendarHolidayBriefResponse[];
   canEdit: boolean;
 };
 
 /** A7 · панель выбранного дня: тип, праздник, перенос, комментарий, источник. */
-export function DayPanel({ date, days, holidays, canEdit }: DayPanelProps) {
+export function DayPanel({ date, days, canEdit }: DayPanelProps) {
   const { notify } = useToast();
   const exceptions = useMemo(() => createExceptionMap(days), [days]);
   const existing = exceptions.get(date) ?? null;
@@ -59,9 +52,7 @@ export function DayPanel({ date, days, holidays, canEdit }: DayPanelProps) {
   const [selectedType, setSelectedType] = useState<CalendarDayType | "">(
     existing?.day_type ?? "",
   );
-  const [holidayId, setHolidayId] = useState(
-    existing?.holiday ? String(existing.holiday.id) : "",
-  );
+  const [holidayTitle, setHolidayTitle] = useState(existing?.title ?? "");
   const [transferredFrom, setTransferredFrom] = useState(
     existing?.transferred_from ? formatDateShort(existing.transferred_from) : "",
   );
@@ -79,7 +70,7 @@ export function DayPanel({ date, days, holidays, canEdit }: DayPanelProps) {
 
   const resetForm = () => {
     setSelectedType("");
-    setHolidayId("");
+    setHolidayTitle("");
     setTransferredFrom("");
     setNote("");
     setFieldErrors({});
@@ -90,12 +81,12 @@ export function DayPanel({ date, days, holidays, canEdit }: DayPanelProps) {
     if (!canEdit) return;
     setSelectedType(type);
     if (type !== "holiday") {
-      setHolidayId("");
+      setHolidayTitle("");
     }
     setFieldErrors((current) => ({
       ...current,
       day_type: undefined,
-      holiday_id: type === "holiday" ? current.holiday_id : undefined,
+      title: type === "holiday" ? current.title : undefined,
     }));
     setFormError(undefined);
   };
@@ -112,8 +103,10 @@ export function DayPanel({ date, days, holidays, canEdit }: DayPanelProps) {
       if (selectedType === "working_day" && !isWeekendDate(date)) {
         errors.day_type = "Рабочий день запрещён для понедельника–пятницы";
       }
-      if (selectedType === "holiday" && !holidayId) {
-        errors.holiday_id = "Выберите праздник — он обязателен для типа «Праздник»";
+      if (selectedType === "holiday" && !holidayTitle.trim()) {
+        errors.title = "Укажите название праздника — оно обязательно для типа «Праздник»";
+      } else if (holidayTitle.trim().length > 255) {
+        errors.title = "Название праздника не должно превышать 255 символов";
       }
     }
 
@@ -148,7 +141,7 @@ export function DayPanel({ date, days, holidays, canEdit }: DayPanelProps) {
 
     const payload = {
       day_type: selectedType,
-      holiday_id: selectedType === "holiday" ? Number(holidayId) : null,
+      title: selectedType === "holiday" ? holidayTitle.trim() : null,
       transferred_from: parseDateInput(transferredFrom) || null,
       note: note.trim() ? note.trim() : null,
     };
@@ -304,30 +297,30 @@ export function DayPanel({ date, days, holidays, canEdit }: DayPanelProps) {
               <span className="text-accent-deep"> *</span>
             ) : null}
           </label>
-          <HolidayCombobox
-            key={selectedType}
-            inputId="calendar-day-holiday"
-            className="mt-1.5"
-            value={holidayId}
-            holidays={holidays}
+          <input
+            id="calendar-day-holiday"
+            type="text"
+            maxLength={255}
+            value={holidayTitle}
             disabled={!canEdit || selectedType !== "holiday"}
-            error={Boolean(fieldErrors.holiday_id)}
             placeholder={
               selectedType === "holiday"
-                ? holidays.length === 0
-                  ? "Нет праздников в справочнике"
-                  : "Выберите праздник"
+                ? "Например, День Победы"
                 : "Доступно для типа «Праздник»"
             }
-            onChange={(nextValue) => {
-              setHolidayId(nextValue);
-              setFieldErrors((current) => ({ ...current, holiday_id: undefined }));
+            onChange={(event) => {
+              setHolidayTitle(event.target.value);
+              setFieldErrors((current) => ({ ...current, title: undefined }));
               setFormError(undefined);
             }}
+            className={cn(
+              "mt-1.5 h-11 w-full rounded-control border bg-surface px-3.5 text-[13px] text-ink transition-colors placeholder:text-faint focus:border-accent focus:outline-none disabled:bg-surface-soft disabled:text-muted",
+              fieldErrors.title ? "border-danger" : "border-line",
+            )}
           />
-          {fieldErrors.holiday_id ? (
+          {fieldErrors.title ? (
             <p role="alert" className="mt-1.5 text-[11px] leading-[14px] text-danger">
-              {fieldErrors.holiday_id}
+              {fieldErrors.title}
             </p>
           ) : null}
         </div>

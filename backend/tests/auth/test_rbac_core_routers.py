@@ -93,39 +93,6 @@ async def test_calendar_days_rbac(
     assert (await client.delete(f"/api/v1/calendar/days/{day_date}")).status_code == 204
 
 
-async def test_calendar_holidays_rbac(
-    anon_client: AsyncClient,
-    employee_client: AsyncClient,
-    manager_client: AsyncClient,
-    client: AsyncClient,
-) -> None:
-    """/api/v1/calendar/holidays доступен для чтения Auth, а мутации — только Admin."""
-    created = await client.post("/api/v1/calendar/holidays", json={"title": "День Победы"})
-    assert created.status_code == 201
-    holiday_id = created.json()["id"]
-
-    # Без токена -> 401
-    for resp in (
-        await anon_client.get("/api/v1/calendar/holidays"),
-        await anon_client.post("/api/v1/calendar/holidays", json={"title": "Новый год"}),
-        await anon_client.patch(f"/api/v1/calendar/holidays/{holiday_id}", json={"title": "9 мая"}),
-        await anon_client.delete(f"/api/v1/calendar/holidays/{holiday_id}"),
-    ):
-        assert resp.status_code == 401
-        assert resp.headers.get("www-authenticate") == "Bearer"
-
-    # employee и manager могут читать (200), но не изменять (403)
-    for role_client in (employee_client, manager_client):
-        assert (await role_client.get("/api/v1/calendar/holidays")).status_code == 200
-        assert (await role_client.post("/api/v1/calendar/holidays", json={"title": "Новый год"})).status_code == 403
-        assert (await role_client.patch(f"/api/v1/calendar/holidays/{holiday_id}", json={"title": "9 мая"})).status_code == 403
-        assert (await role_client.delete(f"/api/v1/calendar/holidays/{holiday_id}")).status_code == 403
-
-    # admin может обновлять и удалять
-    assert (await client.patch(f"/api/v1/calendar/holidays/{holiday_id}", json={"title": "9 мая"})).status_code == 200
-    assert (await client.delete(f"/api/v1/calendar/holidays/{holiday_id}")).status_code == 204
-
-
 async def test_vacations_calculate_rbac(
     anon_client: AsyncClient,
     employee_client: AsyncClient,
@@ -206,10 +173,12 @@ async def test_employees_rbac(
         assert resp.status_code == 401
         assert resp.headers.get("www-authenticate") == "Bearer"
 
-    # employee и manager могут читать (200), но не изменять (403)
+    # employee видит себя/коллег и получает 403 на постороннего; manager(all) читает всех; мутации -> 403
+    assert (await employee_client.get("/api/v1/employees")).status_code == 200
+    assert (await employee_client.get(f"/api/v1/employees/{emp_id}")).status_code == 403
+    assert (await manager_client.get("/api/v1/employees")).status_code == 200
+    assert (await manager_client.get(f"/api/v1/employees/{emp_id}")).status_code == 200
     for role_client in (employee_client, manager_client):
-        assert (await role_client.get("/api/v1/employees")).status_code == 200
-        assert (await role_client.get(f"/api/v1/employees/{emp_id}")).status_code == 200
         assert (await role_client.post("/api/v1/employees", json=new_emp_payload)).status_code == 403
         assert (await role_client.patch(f"/api/v1/employees/{emp_id}", json={"first_name": "Сергей"})).status_code == 403
         assert (await role_client.delete(f"/api/v1/employees/{emp_id}")).status_code == 403
@@ -258,11 +227,14 @@ async def test_control_groups_rbac(
         assert resp.status_code == 401
         assert resp.headers.get("www-authenticate") == "Bearer"
 
-    # employee и manager могут читать список, карточку и gantt (200), но не изменять группу или состав (403)
+    # employee читает список (только свои группы) и получает 403 на чужую группу/gantt; manager(all) читает всё; мутации -> 403
+    assert (await employee_client.get("/api/v1/control-groups")).status_code == 200
+    assert (await employee_client.get(f"/api/v1/control-groups/{group_id}")).status_code == 403
+    assert (await employee_client.get(f"/api/v1/control-groups/{group_id}/gantt", params={"year": 2026})).status_code == 403
+    assert (await manager_client.get("/api/v1/control-groups")).status_code == 200
+    assert (await manager_client.get(f"/api/v1/control-groups/{group_id}")).status_code == 200
+    assert (await manager_client.get(f"/api/v1/control-groups/{group_id}/gantt", params={"year": 2026})).status_code == 200
     for role_client in (employee_client, manager_client):
-        assert (await role_client.get("/api/v1/control-groups")).status_code == 200
-        assert (await role_client.get(f"/api/v1/control-groups/{group_id}")).status_code == 200
-        assert (await role_client.get(f"/api/v1/control-groups/{group_id}/gantt", params={"year": 2026})).status_code == 200
         assert (await role_client.post("/api/v1/control-groups", json={"name": "Команда Бета"})).status_code == 403
         assert (await role_client.patch(f"/api/v1/control-groups/{group_id}", json={"name": "Команда Альфа+"})).status_code == 403
         assert (await role_client.delete(f"/api/v1/control-groups/{group_id}")).status_code == 403

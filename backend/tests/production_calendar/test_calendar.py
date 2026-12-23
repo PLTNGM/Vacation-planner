@@ -50,23 +50,23 @@ async def test_import_calendar_xml_and_read_year(client: AsyncClient) -> None:
 
     days_by_date = {day["day_date"]: day for day in days}
     assert days_by_date["2027-01-01"]["day_type"] == "holiday"
-    assert days_by_date["2027-01-01"]["holiday"]["title"] == "Новогодние каникулы"
+    assert days_by_date["2027-01-01"]["title"] == "Новогодние каникулы"
     assert days_by_date["2027-01-01"]["source"] == "xml_import"
     assert days_by_date["2027-01-01"]["transferred_from"] is None
 
     assert days_by_date["2027-02-20"]["day_type"] == "shortened"
-    assert days_by_date["2027-02-20"]["holiday"] is None
+    assert days_by_date["2027-02-20"]["title"] is None
 
     assert days_by_date["2027-02-22"]["day_type"] == "day_off"
-    assert days_by_date["2027-02-22"]["holiday"] is None
+    assert days_by_date["2027-02-22"]["title"] is None
     assert days_by_date["2027-02-22"]["transferred_from"] == "2027-02-20"
 
     assert days_by_date["2027-12-31"]["day_type"] == "day_off"
     assert days_by_date["2027-12-31"]["transferred_from"] == "2027-01-03"
 
 
-async def test_import_working_day_and_case_insensitive_holiday_upsert(client: AsyncClient) -> None:
-    """Импорт маппит t='3' в working_day и переиспользует праздник без учёта регистра."""
+async def test_import_working_day_and_stores_holiday_title_on_day(client: AsyncClient) -> None:
+    """Импорт маппит t='3' в working_day и сохраняет название праздника прямо в дне-исключении."""
     xml_2027 = """<?xml version="1.0" encoding="UTF-8"?>
 <calendar year="2027" lang="ru" date="2026.09.30" country="ru">
     <holidays>
@@ -101,12 +101,9 @@ async def test_import_working_day_and_case_insensitive_holiday_upsert(client: As
 
     days_2027 = {day["day_date"]: day for day in cal_2027["days"]}
     assert days_2027["2027-05-15"]["day_type"] == "working_day"
-    assert days_2027["2027-05-15"]["holiday"] is None
-
-    holiday_2027 = days_2027["2027-05-09"]["holiday"]
-    holiday_2028 = cal_2028["days"][0]["holiday"]
-    assert holiday_2027["id"] == holiday_2028["id"]
-    assert holiday_2028["title"] == "День Победы"
+    assert days_2027["2027-05-15"]["title"] is None
+    assert days_2027["2027-05-09"]["title"] == "День Победы"
+    assert cal_2028["days"][0]["title"] == "день победы"
 
     cal_2026 = (await client.get("/api/v1/calendar", params={"year": 2026})).json()
     assert cal_2026 == {"years": [], "days": []}

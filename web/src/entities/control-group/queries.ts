@@ -5,6 +5,7 @@ import type {
   ControlGroupCreate,
   ControlGroupDetailParams,
   ControlGroupDetailResponse,
+  ControlGroupHistoryEventResponse,
   ControlGroupListItemResponse,
   ControlGroupListParams,
   ControlGroupListResponse,
@@ -17,6 +18,7 @@ import {
   createControlGroup,
   getControlGroup,
   listAllControlGroups,
+  listControlGroupHistory,
   listControlGroups,
   removeGroupMember,
   setGroupMemberRoles,
@@ -150,5 +152,19 @@ export function useRemoveGroupMemberMutation() {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: controlGroupKeys.all });
     },
+  });
+}
+
+/** История событий контрольной группы (#106). */
+export function useControlGroupHistoryQuery(
+  groupId: number | undefined,
+  options?: { enabled?: boolean },
+) {
+  const isValidId = groupId !== undefined && Number.isInteger(groupId) && groupId >= 1;
+
+  return useQuery<ControlGroupHistoryEventResponse[]>({
+    queryKey: [...controlGroupKeys.detail(isValidId ? groupId : 0), "history"],
+    queryFn: ({ signal }) => listControlGroupHistory(groupId as number, signal),
+    enabled: isValidId && (options?.enabled ?? true),
   });
 }

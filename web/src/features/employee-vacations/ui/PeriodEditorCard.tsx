@@ -5,10 +5,10 @@ import type { CalendarDayResponse } from "@/shared/api/types";
 import { cn } from "@/shared/lib/cn";
 import { Button, Card } from "@/shared/ui";
 
-import type { EmployeePeriodDraft } from "../model/employee-store";
 import {
   formatEmployeePeriodRange,
   type DraftValidationError,
+  type EmployeePeriodDraft,
   type PeriodConflictInfo,
 } from "../model/vacations";
 import { PeriodCalendar } from "./PeriodCalendar";
@@ -28,6 +28,8 @@ type PeriodEditorCardProps = {
   warnings: readonly string[];
   revisionPeriodIds: ReadonlySet<string>;
   conflicts: Record<string, PeriodConflictInfo>;
+  maxPeriods?: number | null;
+  otherPeriodsCount?: number;
   disabled?: boolean;
 };
 
@@ -54,9 +56,13 @@ export function PeriodEditorCard({
   warnings,
   revisionPeriodIds,
   conflicts,
+  maxPeriods = null,
+  otherPeriodsCount = 0,
   disabled = false,
 }: PeriodEditorCardProps) {
   const [activePeriodId, setActivePeriodId] = useState<string | null>(null);
+  const limitReached =
+    maxPeriods !== null && periods.length + otherPeriodsCount >= maxPeriods;
   const activePeriod =
     periods.find((period) => period.id === activePeriodId) ?? periods[0] ?? null;
 
@@ -90,13 +96,21 @@ export function PeriodEditorCard({
   return (
     <Card
       title="Периоды отпуска"
-      subtitle={`Год кампании: ${year} · добавьте один или несколько периодов`}
+      subtitle={`Год кампании: ${year} · добавьте один или несколько периодов${
+        maxPeriods !== null ? ` (максимум ${maxPeriods})` : ""
+      }`}
       count={periods.length}
       actions={
         !disabled ? (
           <Button
             variant="secondary"
             onClick={addPeriod}
+            disabled={limitReached}
+            title={
+              limitReached
+                ? `Достигнут лимит периодов кампании: ${maxPeriods}`
+                : undefined
+            }
             className="h-9 px-3 text-[11.5px] font-semibold"
           >
             <Plus aria-hidden size={14} strokeWidth={1.8} />
@@ -106,6 +120,11 @@ export function PeriodEditorCard({
       }
       bodyClassName="flex flex-col gap-3 py-4"
     >
+      {limitReached ? (
+        <p className="rounded-[8px] border border-line-soft bg-surface-soft px-3 py-2 text-[11px] leading-[15px] text-muted">
+          Достигнут лимит периодов кампании — {maxPeriods}. Удалите период, чтобы добавить новый.
+        </p>
+      ) : null}
       {periods.length === 0 ? (
         <div className="rounded-[10px] border border-dashed border-line px-4 py-6 text-center">
           <p className="text-[12px] leading-[15px] font-semibold text-ink">

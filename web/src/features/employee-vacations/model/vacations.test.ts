@@ -1,21 +1,10 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import {
-  recordReturnForRevision,
-  resetMockWorkflowStore,
-} from "@/features/manager-workflow";
 import type {
   CollisionPreviewResponse,
   VacationRequestResponse,
 } from "@/shared/api/types";
 
-import {
-  getEmployeeStoreSnapshot,
-  resetEmployeeStore,
-  saveEmployeeDraft,
-  submitEmployeeRequest,
-  withdrawEmployeeRequest,
-} from "./employee-store";
 import {
   getRevisionConflictMessages,
   matchRevisionPeriods,
@@ -49,63 +38,37 @@ const apiRequest: VacationRequestResponse = {
   id: 501,
   employee_id: 10,
   employee_full_name: "Кузнецова Анна Ивановна",
-  start_date: "2026-06-01",
-  end_date: "2026-06-14",
-  status: "pending",
-  calendar_days: 14,
-  vacation_days: 14,
-  excluded_holidays: 0,
+  planning_year: 2026,
+  status: "revision",
+  periods: [
+    {
+      id: 5010,
+      start_date: "2026-06-01",
+      end_date: "2026-06-14",
+      calendar_days: 14,
+      vacation_days: 14,
+      excluded_holidays: 0,
+      unverified_years: [],
+      needs_revision: true,
+      revision_note: "Выберите другие даты",
+      sort_order: 0,
+    },
+  ],
+  total_calendar_days: 14,
+  total_vacation_days: 14,
+  total_excluded_holidays: 0,
   unverified_years: [],
   comment: null,
-  reviewer_id: null,
-  reviewer_full_name: null,
-  reviewed_at: null,
-  decision_comment: null,
+  submitted_at: "2026-01-15T10:00:00Z",
+  reviewer_id: 1,
+  reviewer_full_name: "Вотинов Ярослав",
+  reviewed_at: "2026-01-16T10:00:00Z",
+  decision_comment: "Выберите другие даты",
   created_at: "2026-01-15T10:00:00Z",
-  updated_at: "2026-01-15T10:00:00Z",
+  updated_at: "2026-01-16T10:00:00Z",
 };
 
 describe("employee-vacations model", () => {
-  beforeEach(() => {
-    resetEmployeeStore();
-    resetMockWorkflowStore();
-  });
-
-  it("сохраняет черновик, обновляет его, отправляет и отзывает локально", () => {
-    const first = saveEmployeeDraft({
-      employeeId: 10,
-      employeeName: "Кузнецова Анна Ивановна",
-      year: 2026,
-      periods: [{ id: "p1", startDate: "2026-06-01", endDate: "2026-06-14" }],
-      comment: "Черновик",
-    });
-    expect(first.status).toBe("draft");
-    expect(first.source).toBe("local");
-    expect(getEmployeeStoreSnapshot().requests).toHaveLength(1);
-
-    const updated = saveEmployeeDraft({
-      id: first.id,
-      employeeId: 10,
-      employeeName: "Кузнецова Анна Ивановна",
-      year: 2026,
-      periods: [
-        { id: "p1", startDate: "2026-06-01", endDate: "2026-06-14" },
-        { id: "p2", startDate: "2026-07-01", endDate: "2026-07-07" },
-      ],
-      comment: "Обновлено",
-    });
-    expect(updated.id).toBe(first.id);
-    expect(updated.periods).toHaveLength(2);
-    expect(updated.comment).toBe("Обновлено");
-
-    const submitted = submitEmployeeRequest(first.id);
-    expect(submitted?.status).toBe("pending");
-    expect(submitted?.submittedAt).toBeTruthy();
-
-    expect(withdrawEmployeeRequest(first.id)?.status).toBe("withdrawn");
-    expect(withdrawEmployeeRequest(first.id)).toBeNull();
-  });
-
   it("валидирует черновик по правилам кампании, дедлайну и балансу", () => {
     const empty = validateEmployeeDraft({
       periods: [],
@@ -130,9 +93,9 @@ describe("employee-vacations model", () => {
 
     const rules = validateEmployeeDraft({
       periods: [
-        { id: "p1", startDate: "2026-06-01", endDate: "2026-06-05", vacationDays: 30 },
-        { id: "p2", startDate: "2026-07-01", endDate: "2026-07-05", vacationDays: 1 },
-        { id: "p3", startDate: "2026-08-01", endDate: "2026-08-05", vacationDays: 1 },
+        { id: "p1", startDate: "2026-06-01", endDate: "2026-06-10", vacationDays: 10 },
+        { id: "p2", startDate: "2026-07-01", endDate: "2026-07-10", vacationDays: 10 },
+        { id: "p3", startDate: "2026-08-01", endDate: "2026-08-10", vacationDays: 10 },
         { id: "p4", startDate: "2026-09-01", endDate: "2026-09-05", vacationDays: 1 },
       ],
       year: 2026,
@@ -165,40 +128,21 @@ describe("employee-vacations model", () => {
     expect(done.errors.map((error) => error.code)).toContain("campaign_done");
   });
 
-  it("объединяет API-заявки, локальные черновики и mock-замечания руководителя", () => {
-    const local = saveEmployeeDraft({
-      employeeId: 10,
-      employeeName: "Кузнецова Анна Ивановна",
-      year: 2026,
-      periods: [{ id: "p1", startDate: "2026-08-01", endDate: "2026-08-14" }],
-    });
-    recordReturnForRevision({
-      requestId: 501,
-      groupId: 1,
-      reasonLabel: "Коллизия взаимозаменяемости",
-      comment: "Выберите другие даты",
-      periodLabel: "1 июня 2026 — 14 июня 2026",
-      periods: [
-        {
-          id: "501",
-          label: "1 июня 2026 — 14 июня 2026",
-          startDate: "2026-06-01",
-          endDate: "2026-06-14",
-        },
-      ],
-    });
-
+  it("строит представление заявки и замечания доработки напрямую из API", () => {
     const views = resolveEmployeeRequests({
       apiRequests: [apiRequest],
-      localRequests: [local],
       employeeId: 10,
       year: 2026,
     });
-    expect(views).toHaveLength(2);
-    const apiView = views.find((view) => view.id === 501);
+    expect(views).toHaveLength(1);
+    const apiView = views[0];
     expect(apiView?.status).toBe("revision");
-    expect(apiView?.revisionNotice?.reasonLabel).toBe("Коллизия взаимозаменяемости");
-    expect(matchRevisionPeriods(apiView?.periods ?? [], apiView?.revisionNotice ?? null).size).toBe(1);
+    expect(apiView?.revisionNotice?.comment).toBe("Выберите другие даты");
+    expect(apiView?.revisionNotice?.authorName).toBe("Вотинов Ярослав");
+    expect(apiView?.revisionNotice?.periods.map((period) => period.id)).toEqual(["5010"]);
+    expect(matchRevisionPeriods(apiView?.periods ?? [], apiView?.revisionNotice ?? null)).toEqual(
+      new Set(["5010"]),
+    );
   });
 
   it("формирует причины конфликтов из preview-collisions", () => {

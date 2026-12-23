@@ -74,11 +74,11 @@ export function buildMonitoringData(
     for (const request of employeeRequests) {
       if (request.status === "pending") {
         pendingForEmployee += 1;
-        plannedDays += request.vacation_days;
+        plannedDays += request.total_vacation_days;
         activeRequestsCount += 1;
       } else if (request.status === "approved") {
         approvedForEmployee += 1;
-        plannedDays += request.vacation_days;
+        plannedDays += request.total_vacation_days;
         activeRequestsCount += 1;
       } else if (request.status === "rejected") {
         hasRejected = true;

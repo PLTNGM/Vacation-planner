@@ -13,7 +13,9 @@ import type {
   VacationRequestMessageCreateRequest,
   VacationRequestMessageResponse,
   VacationRequestResponse,
+  VacationRequestReturnRequest,
   VacationRequestSubmitRequest,
+  VacationRequestWithdrawRequest,
 } from "@/shared/api/types";
 
 import {
@@ -21,12 +23,14 @@ import {
   cancelVacationRequest,
   createVacationDraft,
   createVacationRequestMessage,
+  deleteVacationDraft,
   getVacationRequest,
   listAllVacationRequests,
   listVacationRequestHistory,
   listVacationRequestMessages,
   listVacationRequests,
   rejectVacationRequest,
+  returnVacationRequest,
   submitVacationRequest,
   updateVacationDraft,
   withdrawVacationRequest,
@@ -86,6 +90,11 @@ export type ApproveVacationRequestVariables = {
   payload?: VacationRequestApproveRequest;
 };
 
+export type ReturnVacationRequestVariables = {
+  requestId: number;
+  payload: VacationRequestReturnRequest;
+};
+
 export type RejectVacationRequestVariables = {
   requestId: number;
   payload?: VacationRequestDecisionRequest;
@@ -103,7 +112,7 @@ export type SubmitVacationRequestVariables = {
 
 export type WithdrawVacationRequestVariables = {
   requestId: number;
-  payload?: VacationRequestCancelRequest;
+  payload?: VacationRequestWithdrawRequest;
 };
 
 function invalidateRequestDecisionCaches(queryClient: ReturnType<typeof useQueryClient>): Promise<void> {
@@ -111,6 +120,7 @@ function invalidateRequestDecisionCaches(queryClient: ReturnType<typeof useQuery
     queryClient.invalidateQueries({ queryKey: vacationRequestKeys.all }),
     queryClient.invalidateQueries({ queryKey: ["gantt"] }),
     queryClient.invalidateQueries({ queryKey: ["notifications"] }),
+    queryClient.invalidateQueries({ queryKey: ["audit"] }),
   ]).then(() => undefined);
 }
 
@@ -127,7 +137,20 @@ export function useApproveVacationRequestMutation() {
   });
 }
 
-/** Мутация отклонения/возврата заявки на отпуск (R5). */
+/** Мутация возврата заявки на доработку (R5, pending -> revision). */
+export function useReturnVacationRequestMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ requestId, payload }: ReturnVacationRequestVariables) =>
+      returnVacationRequest(requestId, payload),
+    onSuccess: async () => {
+      await invalidateRequestDecisionCaches(queryClient);
+    },
+  });
+}
+
+/** Мутация отклонения заявки на отпуск (pending | revision -> rejected). */
 export function useRejectVacationRequestMutation() {
   const queryClient = useQueryClient();
 
@@ -183,7 +206,19 @@ export function useUpdateVacationDraftMutation() {
   });
 }
 
-/** Мутация отправки/повторной отправки заявки сотрудника (контракт #99). */
+/** Мутация удаления черновика заявки (draft). */
+export function useDeleteVacationDraftMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (requestId: number) => deleteVacationDraft(requestId),
+    onSuccess: async () => {
+      await invalidateRequestDecisionCaches(queryClient);
+    },
+  });
+}
+
+/** Мутация отправки/повторной отправки заявки сотрудника (контракт #104). */
 export function useSubmitVacationRequestMutation() {
   const queryClient = useQueryClient();
 
@@ -209,7 +244,7 @@ export function useWithdrawVacationRequestMutation() {
   });
 }
 
-/** Лента сообщений по заявке (контракт #99); по умолчанию выключена до backend. */
+/** Лента сообщений по заявке (#105). */
 export function useVacationRequestMessagesQuery(
   requestId: number | undefined,
   options?: { enabled?: boolean },
@@ -217,7 +252,7 @@ export function useVacationRequestMessagesQuery(
   return useQuery<VacationRequestMessageResponse[]>({
     queryKey: [...vacationRequestKeys.detail(requestId ?? 0), "messages"],
     queryFn: ({ signal }) => listVacationRequestMessages(requestId as number, signal),
-    enabled: requestId !== undefined && (options?.enabled ?? false),
+    enabled: requestId !== undefined && (options?.enabled ?? true),
   });
 }
 
@@ -228,12 +263,15 @@ export function useCreateVacationRequestMessageMutation() {
   return useMutation<VacationRequestMessageResponse, Error, { requestId: number; payload: VacationRequestMessageCreateRequest }>({
     mutationFn: ({ requestId, payload }) => createVacationRequestMessage(requestId, payload),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: vacationRequestKeys.all });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: vacationRequestKeys.all }),
+        queryClient.invalidateQueries({ queryKey: ["audit"] }),
+      ]);
     },
   });
 }
 
-/** История событий заявки (контракт #99 / R7); по умолчанию выключена до backend. */
+/** История событий заявки (#106). */
 export function useVacationRequestHistoryQuery(
   requestId: number | undefined,
   options?: { enabled?: boolean },
@@ -241,6 +279,6 @@ export function useVacationRequestHistoryQuery(
   return useQuery<VacationRequestHistoryEventResponse[]>({
     queryKey: [...vacationRequestKeys.detail(requestId ?? 0), "history"],
     queryFn: ({ signal }) => listVacationRequestHistory(requestId as number, signal),
-    enabled: requestId !== undefined && (options?.enabled ?? false),
+    enabled: requestId !== undefined && (options?.enabled ?? true),
   });
 }

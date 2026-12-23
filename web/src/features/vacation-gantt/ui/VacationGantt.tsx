@@ -21,10 +21,7 @@ import { useNavigate } from "react-router-dom";
 import { useCalendarQuery } from "@/entities/calendar";
 import { useAllControlGroupsQuery } from "@/entities/control-group";
 import { useControlGroupGanttQueries } from "@/entities/gantt";
-import {
-  RequestMessageFeed,
-  useMockWorkflow,
-} from "@/features/manager-workflow";
+import { RequestMessageFeed } from "@/features/manager-workflow";
 import { isApiError } from "@/shared/api/errors";
 import type {
   CollisionIntervalResponse,
@@ -292,6 +289,7 @@ function monthKeyAtRatio(
 }
 
 function ComplianceBlock({ member }: { member: GanttMemberResponse }) {
+  if (!member.compliance) return null;
   const violations = member.compliance.checks.filter(
     (check) => check.status === "violation",
   );
@@ -338,14 +336,13 @@ function SelectionPanel({
   onReturnForRevision?: (context: GanttVacationActionContext) => void;
   readOnly?: boolean;
 }) {
-  const workflow = useMockWorkflow();
   let eyebrow = "";
   let title = "";
   let body: ReactNode = null;
 
   if (selection.type === "vacation") {
     const { member, vacation } = selection;
-    const effectiveStatus = workflow.statusOverrides[vacation.request_id] ?? vacation.status;
+    const effectiveStatus = vacation.status;
     eyebrow = "Период отпуска";
     title = member.full_name;
     body = (
@@ -371,7 +368,7 @@ function SelectionPanel({
           </p>
         ) : null}
         {!readOnly ? <ComplianceBlock member={member} /> : null}
-        {!readOnly ? (
+        {!readOnly && !member.is_read_only ? (
           <>
             <div className="mt-4 flex flex-col gap-2">
               <Button
@@ -424,6 +421,12 @@ function SelectionPanel({
     );
   } else if (selection.type === "collision") {
     const { collision } = selection;
+    const editableParticipants = collision.participants.filter(
+      (participant) => !participant.is_read_only && participant.request_id != null,
+    );
+    const editableRequestIds = editableParticipants
+      .map((participant) => participant.request_id)
+      .filter((id): id is number => id != null);
     eyebrow = "Коллизия";
     title = getCollisionKindLabel(collision.kind);
     body = (
@@ -462,22 +465,17 @@ function SelectionPanel({
         <ul className="mt-2 space-y-1.5">
           {collision.participants.map((participant) => (
             <li
-              key={`${participant.employee_id}-${participant.request_id}`}
+              key={`${participant.employee_id}-${participant.request_id ?? "ro"}-${participant.period_id ?? "none"}`}
               className="flex items-center justify-between gap-2 rounded-[8px] border border-line-soft px-2.5 py-2 text-[11.5px]"
             >
               <span className="min-w-0 truncate font-semibold text-ink">
                 {participant.full_name}
               </span>
-              <StatusBadge
-                status={
-                  workflow.statusOverrides[participant.request_id] ??
-                  participant.request_status
-                }
-              />
+              <StatusBadge status={participant.request_status} />
             </li>
           ))}
         </ul>
-        {!readOnly && collision.participants.length > 0 ? (
+        {!readOnly && editableParticipants.length > 0 ? (
           <div className="mt-4">
             <Button
               disabled={!onRequestChange}
@@ -494,10 +492,8 @@ function SelectionPanel({
             </Button>
           </div>
         ) : null}
-        {!readOnly ? (
-          <RequestMessageFeed
-            requestIds={collision.participants.map((participant) => participant.request_id)}
-          />
+        {!readOnly && editableRequestIds.length > 0 ? (
+          <RequestMessageFeed requestIds={editableRequestIds} />
         ) : null}
       </>
     );
@@ -581,14 +577,18 @@ function SelectionPanel({
           ) : null}
         </div>
         <div className="mt-4 space-y-2.5 rounded-[10px] border border-line-soft bg-surface-soft px-3.5 py-3">
-          <DetailRow
-            label="Годовой отпуск"
-            value={`${member.compliance.annual_vacation_days} дн.`}
-          />
-          <DetailRow
-            label="Запланировано в году"
-            value={`${member.compliance.planned_vacation_days_in_year} дн.`}
-          />
+          {member.compliance ? (
+            <>
+              <DetailRow
+                label="Годовой отпуск"
+                value={`${member.compliance.annual_vacation_days} дн.`}
+              />
+              <DetailRow
+                label="Запланировано в году"
+                value={`${member.compliance.planned_vacation_days_in_year} дн.`}
+              />
+            </>
+          ) : null}
           <DetailRow label="Периодов в году" value={String(member.vacations.length)} />
         </div>
         <ComplianceBlock member={member} />
@@ -638,7 +638,6 @@ export function VacationGantt({
   subtitle,
 }: VacationGanttProps) {
   const navigate = useNavigate();
-  const workflow = useMockWorkflow();
   const groupsQuery = useAllControlGroupsQuery({ status: "active" });
   const calendarQuery = useCalendarQuery({ year });
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -1157,7 +1156,11 @@ export function VacationGantt({
             <div className="p-6">
               <EmptyState
                 title="Нет активных контрольных групп"
-                description="Создайте контрольную группу и добавьте сотрудников, чтобы увидеть график отпусков."
+                description={
+                  readOnly
+                    ? "Обратитесь к администратору, чтобы вас добавили в контрольную группу."
+                    : "Нет назначенных контрольных групп. Обратитесь к администратору или создайте контрольную группу."
+                }
               />
             </div>
           ) : visibleGroupIds.length === 0 ? (
@@ -1490,7 +1493,7 @@ export function VacationGantt({
                           {member.is_active ? "" : " · архив"}
                         </span>
                       </span>
-                      {member.compliance.has_violations ? (
+                      {member.compliance?.has_violations ? (
                         <AlertTriangle
                           aria-label={`Есть нарушения: ${member.full_name}`}
                           size={14}
@@ -1551,12 +1554,11 @@ export function VacationGantt({
                           selection.vacation.request_id === vacation.request_id &&
                           selection.member.employee_id === member.employee_id &&
                           selection.group.control_group_id === group.control_group_id;
-                        const effectiveStatus =
-                          workflow.statusOverrides[vacation.request_id] ?? vacation.status;
+                        const effectiveStatus = vacation.status;
                         const effectiveStatusLabel = getStatusLabel(effectiveStatus);
                         return (
                           <button
-                            key={vacation.request_id}
+                            key={vacation.period_id ?? vacation.request_id}
                             type="button"
                             title={getVacationBarTitle(
                               member,

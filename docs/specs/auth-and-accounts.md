@@ -248,8 +248,8 @@
 | Группа / Эндпоинт | Доступ | Ownership и автоподстановка актора |
 | --- | --- | --- |
 | `GET /health`, `GET /health/db` | `Public` | — |
-| `GET /api/v1/calendar`, `GET /api/v1/calendar/days/{day_date}`, `GET /api/v1/calendar/holidays` | `Auth` | Общее чтение календаря и праздников |
-| `POST /api/v1/calendar/import`, `DELETE /api/v1/calendar/years/{year}`, `POST/PATCH/DELETE /api/v1/calendar/days...`, `POST/PATCH/DELETE /api/v1/calendar/holidays...` | `Admin` | Управление производственным календарём и праздниками |
+| `GET /api/v1/calendar`, `GET /api/v1/calendar/days/{day_date}` | `Auth` | Общее чтение производственного календаря |
+| `POST /api/v1/calendar/import`, `DELETE /api/v1/calendar/years/{year}`, `POST/PATCH/DELETE /api/v1/calendar/days...` | `Admin` | Управление производственным календарём и днями-исключениями |
 | `POST /api/v1/vacations/calculate` | `Auth` | Stateless-калькулятор |
 | `GET /api/v1/roles`, `GET /api/v1/roles/{role_id}` | `Auth` | Общее чтение справочника ролей |
 | `POST/PATCH/DELETE /api/v1/roles...` | `Admin` | Управление справочником ролей |

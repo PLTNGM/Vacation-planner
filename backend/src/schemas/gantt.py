@@ -9,9 +9,10 @@ from src.schemas.role import RoleBriefResponse
 
 
 class GanttVacationBarResponse(BaseModel):
-    """Полоса отпуска сотрудника на диаграмме Ганта за выбранный календарный год."""
+    """Полоса периода отпуска сотрудника на диаграмме Ганта за выбранный календарный год."""
 
     request_id: int
+    period_id: int
     start_date: date
     end_date: date
     display_start_date: date
@@ -33,7 +34,8 @@ class GanttMemberResponse(BaseModel):
     primary_color: str
     roles: list[RoleBriefResponse]
     vacations: list[GanttVacationBarResponse]
-    compliance: EmployeeComplianceResponse
+    compliance: EmployeeComplianceResponse | None = None
+    is_read_only: bool = False
 
 
 class ControlGroupGanttResponse(BaseModel):

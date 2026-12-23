@@ -1,5 +1,3 @@
-import type { RevisionNotice } from "@/features/manager-workflow";
-import { getMockWorkflowSnapshot } from "@/features/manager-workflow";
 import type {
   CollisionPreviewResponse,
   EmployeeVacationStatus,
@@ -9,14 +7,41 @@ import type {
 } from "@/shared/api/types";
 import { formatDateRu } from "@/shared/lib/date";
 
-import type { EmployeePeriodDraft, LocalEmployeeRequest } from "./employee-store";
 import { mapBackendStatus } from "./status";
+
+export type RevisionPeriodNotice = {
+  id: string;
+  label: string;
+  startDate: string;
+  endDate: string;
+};
+
+/** Структурированное замечание руководителя для баннера C4. */
+export type RevisionNotice = {
+  reasonLabel: string;
+  comment: string | null;
+  periods: RevisionPeriodNotice[];
+  authorName: string;
+  createdAt: string;
+};
+
+export type EmployeePeriodDraft = {
+  id: string;
+  startDate: string;
+  endDate: string;
+  calendarDays?: number;
+  vacationDays?: number;
+  excludedHolidays?: number;
+  needsRevision?: boolean;
+  revisionNote?: string | null;
+};
 
 export type EmployeeCampaignRules = {
   year: number;
   status: "draft" | "active" | "done";
   intake_start_date: string;
   intake_end_date: string;
+  approval_end_date?: string;
   min_continuous_days: number;
   max_periods: number;
 };
@@ -40,13 +65,13 @@ export type EmployeeRequestView = {
 };
 
 export const EMPLOYEE_MOCK_CONTRACT_NOTE =
-  "Демо-данные: черновик, отправка, отзыв и доработка хранятся локально до появления backend-контракта multi-period заявок (#99).";
+  "Заявки, черновики, отправка, отзыв и доработка сохраняются на сервере.";
 
 export const EMPLOYEE_SUBMIT_CONTRACT_NOTE =
-  "Отправка выполняется в mock-слое. Ожидаемый контракт: POST /api/v1/vacation-requests/{id}/submit (draft/revision → pending).";
+  "Заявка будет отправлена на согласование руководителю через серверный API.";
 
 export const EMPLOYEE_WITHDRAW_CONTRACT_NOTE =
-  "Отзыв выполняется через существующий POST /api/v1/vacation-requests/{id}/cancel для заявок из API или в mock-слое для локальных черновиков; целевой контракт — POST /api/v1/vacation-requests/{id}/withdraw.";
+  "Заявка отозвана; зарезервированные дни освобождены.";
 
 export function formatEmployeePeriodLabel(period: Pick<EmployeePeriodDraft, "startDate" | "endDate">): string {
   if (!period.startDate || !period.endDate) return "Даты не указаны";
@@ -74,98 +99,77 @@ export function getPeriodCalendarDays(period: EmployeePeriodDraft): number {
   return period.calendarDays ?? daysBetweenInclusive(period.startDate, period.endDate);
 }
 
-export function mapApiRequestToView(request: VacationRequestResponse): EmployeeRequestView {
-  const period: EmployeePeriodDraft = {
-    id: `api-${request.id}`,
-    startDate: request.start_date,
-    endDate: request.end_date,
-    calendarDays: request.calendar_days,
-    vacationDays: request.vacation_days,
-    excludedHolidays: request.excluded_holidays,
+function buildRevisionNoticeFromRequest(request: VacationRequestResponse): RevisionNotice | null {
+  if (request.status !== "revision") return null;
+  const flaggedPeriods = request.periods
+    .filter((period) => period.needs_revision)
+    .map((period) => ({
+      id: String(period.id),
+      label: formatEmployeePeriodLabel({
+        startDate: period.start_date,
+        endDate: period.end_date,
+      }),
+      startDate: period.start_date,
+      endDate: period.end_date,
+    }));
+  const firstNote =
+    request.decision_comment ??
+    request.periods.find((period) => period.revision_note)?.revision_note ??
+    null;
+  return {
+    reasonLabel: "Замечания руководителя",
+    comment: firstNote,
+    periods: flaggedPeriods,
+    authorName: request.reviewer_full_name ?? "Руководитель",
+    createdAt: request.reviewed_at ?? request.updated_at,
   };
+}
+
+export function mapApiRequestToView(request: VacationRequestResponse): EmployeeRequestView {
+  const periods: EmployeePeriodDraft[] = request.periods.map((period) => ({
+    id: String(period.id),
+    startDate: period.start_date,
+    endDate: period.end_date,
+    calendarDays: period.calendar_days,
+    vacationDays: period.vacation_days,
+    excludedHolidays: period.excluded_holidays,
+    needsRevision: period.needs_revision,
+    revisionNote: period.revision_note,
+  }));
   return {
     id: request.id,
     source: "api",
     employeeId: request.employee_id,
     employeeName: request.employee_full_name,
-    year: Number(request.start_date.slice(0, 4)),
+    year: request.planning_year,
     status: mapBackendStatus(request.status),
-    periods: [period],
+    periods,
     comment: request.comment,
     reviewerName: request.reviewer_full_name,
     decisionComment: request.decision_comment,
     createdAt: request.created_at,
     updatedAt: request.updated_at,
-    submittedAt: request.created_at,
-    revisionNotice: null,
+    submittedAt: request.submitted_at,
+    revisionNotice: buildRevisionNoticeFromRequest(request),
     originalApiRequest: request,
   };
 }
 
-function mapLocalRequestToView(request: LocalEmployeeRequest): EmployeeRequestView {
-  return {
-    id: request.id,
-    source: "local",
-    employeeId: request.employeeId,
-    employeeName: request.employeeName,
-    year: request.year,
-    status: request.status,
-    periods: request.periods,
-    comment: request.comment,
-    reviewerName: request.reviewerName,
-    decisionComment: request.decisionComment,
-    createdAt: request.createdAt,
-    updatedAt: request.updatedAt,
-    submittedAt: request.submittedAt,
-    revisionNotice: null,
-    originalApiRequest: null,
-  };
-}
-
 /**
- * Объединяет заявки из API и локального mock-слоя и применяет mock-переопределения
- * статуса/замечаний руководителя (R3/R5) для текущей сессии.
+ * Преобразует и фильтрует заявки сотрудника из API за указанный год планирования.
  */
 export function resolveEmployeeRequests(input: {
   apiRequests: readonly VacationRequestResponse[];
-  localRequests: readonly LocalEmployeeRequest[];
   employeeId: number;
   year: number;
-  workflow?: ReturnType<typeof getMockWorkflowSnapshot>;
 }): EmployeeRequestView[] {
-  const workflow = input.workflow ?? getMockWorkflowSnapshot();
-  const localById = new Map(input.localRequests.map((request) => [request.id, request]));
-  const views = new Map<number, EmployeeRequestView>();
-
-  for (const apiRequest of input.apiRequests) {
-    if (apiRequest.employee_id !== input.employeeId) continue;
-    if (Number(apiRequest.start_date.slice(0, 4)) !== input.year) continue;
-    const local = localById.get(apiRequest.id);
-    views.set(apiRequest.id, local ? mapLocalRequestToView(local) : mapApiRequestToView(apiRequest));
-  }
-
-  for (const localRequest of input.localRequests) {
-    if (localRequest.employeeId !== input.employeeId) continue;
-    if (localRequest.year !== input.year) continue;
-    if (!views.has(localRequest.id)) {
-      views.set(localRequest.id, mapLocalRequestToView(localRequest));
-    }
-  }
-
-  return Array.from(views.values())
-    .map((view) => {
-      const override = workflow.statusOverrides[view.id];
-      const notice = workflow.revisionByRequest[view.id] ?? null;
-      let status = view.status;
-      if (override && !(view.source === "local" && override !== "revision")) {
-        status = override === "revision" ? "revision" : mapBackendStatus(override);
-      }
-      return {
-        ...view,
-        status,
-        revisionNotice: status === "revision" ? notice : null,
-      };
-    })
+  return input.apiRequests
+    .filter(
+      (apiRequest) =>
+        apiRequest.employee_id === input.employeeId &&
+        apiRequest.planning_year === input.year,
+    )
+    .map(mapApiRequestToView)
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
 }
 
@@ -185,18 +189,21 @@ export type ValidateEmployeeDraftInput = {
   year: number;
   campaign: EmployeeCampaignRules | null;
   balance: VacationBalanceSummaryResponse | null;
+  requestStatus?: EmployeeVacationStatus;
+  otherActivePeriods?: readonly { vacation_days: number }[];
+  excludeSelfReserveDays?: number;
   today?: string;
   unverifiedYears?: readonly number[];
 };
 
-function localTodayIso(): string {
+export function localTodayIso(): string {
   const now = new Date();
   const month = String(now.getMonth() + 1).padStart(2, "0");
   const day = String(now.getDate()).padStart(2, "0");
   return `${now.getFullYear()}-${month}-${day}`;
 }
 
-/** Проверяет черновик заявки сотрудника по правилам сценария C2/C3. */
+/** Проверяет черновик заявки сотрудника по правилам сценария C2/C3 и контракту #104. */
 export function validateEmployeeDraft(input: ValidateEmployeeDraftInput): EmployeeDraftValidation {
   const { periods, year, campaign, balance } = input;
   const today = input.today ?? localTodayIso();
@@ -226,13 +233,11 @@ export function validateEmployeeDraft(input: ValidateEmployeeDraftInput): Employ
         periodIds: [period.id],
       });
     }
-    if (
-      !period.startDate.startsWith(`${year}-`) ||
-      !period.endDate.startsWith(`${year}-`)
-    ) {
+    // Допускается переход дек→янв: проверяется только год даты начала (planning_year).
+    if (!period.startDate.startsWith(`${year}-`)) {
       errors.push({
         code: "year_range",
-        message: `Периоды должны находиться в пределах ${year} года.`,
+        message: `Периоды должны начинаться в пределах ${year} года.`,
         periodIds: [period.id],
       });
     }
@@ -253,23 +258,43 @@ export function validateEmployeeDraft(input: ValidateEmployeeDraftInput): Employ
     }
   }
 
+  const totalVacationDays = periods.reduce(
+    (sum, period) => sum + (period.vacationDays ?? 0),
+    0,
+  );
+  const availableBefore = balance
+    ? balance.available_balance + (input.excludeSelfReserveDays ?? 0)
+    : null;
+  const availableAfter = availableBefore !== null ? availableBefore - totalVacationDays : null;
+
   if (campaign) {
-    if (periods.length > campaign.max_periods) {
+    const otherPeriods = input.otherActivePeriods ?? [];
+    const totalPeriodsCount = otherPeriods.length + periods.length;
+    if (totalPeriodsCount > campaign.max_periods) {
       errors.push({
         code: "max_periods",
         message: `Максимальное число периодов в заявке — ${campaign.max_periods}.`,
       });
     }
-    const hasLongPart = periods.some(
-      (period) =>
-        period.startDate &&
-        period.endDate &&
-        getPeriodCalendarDays(period) >= campaign.min_continuous_days,
-    );
-    if (periods.length > 0 && !hasLongPart) {
+    const normTooSmall =
+      balance !== null && balance.annual_vacation_days < campaign.min_continuous_days;
+    const hasLongPart =
+      otherPeriods.some((period) => period.vacation_days >= campaign.min_continuous_days) ||
+      periods.some(
+        (period) =>
+          period.startDate &&
+          period.endDate &&
+          (period.vacationDays ?? getPeriodCalendarDays(period)) >= campaign.min_continuous_days,
+      );
+    const hasRemainingSlot = totalPeriodsCount < campaign.max_periods;
+    const canCompleteLater =
+      hasRemainingSlot &&
+      availableAfter !== null &&
+      availableAfter >= campaign.min_continuous_days;
+    if (periods.length > 0 && !normTooSmall && !hasLongPart && !canCompleteLater) {
       errors.push({
         code: "min_continuous_days",
-        message: `Нужна хотя бы одна непрерывная часть не менее ${campaign.min_continuous_days} календарных дней.`,
+        message: `Нужна хотя бы одна непрерывная часть не менее ${campaign.min_continuous_days} списываемых дней.`,
       });
     }
     if (campaign.status === "draft") {
@@ -282,6 +307,13 @@ export function validateEmployeeDraft(input: ValidateEmployeeDraftInput): Employ
         code: "campaign_done",
         message: "Кампания завершена — отправка пожеланий недоступна.",
       });
+    } else if (input.requestStatus === "revision") {
+      if (campaign.approval_end_date && today > campaign.approval_end_date) {
+        errors.push({
+          code: "deadline",
+          message: `Окно доработки и согласования истекло ${formatDateRu(campaign.approval_end_date)}.`,
+        });
+      }
     } else {
       if (today > campaign.intake_end_date) {
         errors.push({
@@ -297,14 +329,10 @@ export function validateEmployeeDraft(input: ValidateEmployeeDraftInput): Employ
     }
   }
 
-  const totalVacationDays = periods.reduce(
-    (sum, period) => sum + (period.vacationDays ?? 0),
-    0,
-  );
-  if (balance && totalVacationDays > balance.available_balance) {
+  if (availableBefore !== null && totalVacationDays > availableBefore) {
     errors.push({
       code: "balance_exceeded",
-      message: `Суммарные списываемые дни (${totalVacationDays}) превышают доступный остаток (${balance.available_balance}).`,
+      message: `Суммарные списываемые дни (${totalVacationDays}) превышают доступный остаток (${availableBefore}).`,
     });
   }
 

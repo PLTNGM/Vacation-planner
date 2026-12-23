@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.models.calendar import CalendarDay, CalendarYear, DayType
 from src.models.employee import Employee
 from src.models.planning_campaign import PlanningCampaign
-from src.models.vacation_request import VacationRequest, VacationRequestStatus
+from src.models.vacation_request import VacationRequest, VacationRequestPeriod, VacationRequestStatus
 from src.schemas.compliance import ComplianceCheckResponse, EmployeeComplianceResponse
 from src.schemas.vacations import VacationPeriodInput
 from src.services.collisions import count_working_days
@@ -18,6 +18,7 @@ from src.services.vacations import calculate_vacations
 MIN_CONTINUOUS_VACATION_DAYS = 14
 ACTIVE_COMPLIANCE_STATUSES: tuple[VacationRequestStatus, ...] = (
     VacationRequestStatus.PENDING,
+    VacationRequestStatus.REVISION,
     VacationRequestStatus.APPROVED,
 )
 
@@ -136,7 +137,7 @@ def _check_tk_125(
     matching_periods = [
         period for period in periods if period.start_date.year == year and period.vacation_days >= required_min_days
     ]
-    matching_request_ids = sorted(period.request_id for period in matching_periods if period.request_id is not None)
+    matching_request_ids = sorted({period.request_id for period in matching_periods if period.request_id is not None})
     tk_125_ok = len(matching_periods) > 0
     return ComplianceCheckResponse(
         code="tk_125_min_14_days",
@@ -187,7 +188,7 @@ def _check_non_working_days_only(
     zero_working_periods = [
         period for period in periods if count_working_days(period.start_date, period.end_date, exceptions_by_date) == 0
     ]
-    request_ids = sorted(period.request_id for period in zero_working_periods if period.request_id is not None)
+    request_ids = sorted({period.request_id for period in zero_working_periods if period.request_id is not None})
     details: dict[str, object] = {"request_ids": request_ids}
     if any(period.request_id is None for period in zero_working_periods):
         details["includes_virtual_request"] = True
@@ -257,7 +258,7 @@ def _check_max_vacation_periods(
     """Проверяет соблюдение рекомендованного максимума заявок на отпуск за год кампании."""
     actual_periods = len(periods)
     max_periods = campaign.max_periods
-    request_ids = sorted(period.request_id for period in periods if period.request_id is not None)
+    request_ids = sorted({period.request_id for period in periods if period.request_id is not None})
     details: dict[str, object] = {
         "max_periods": max_periods,
         "actual_periods": actual_periods,
@@ -333,27 +334,32 @@ async def _evaluate_compliance_batch(
     if normalized_statuses:
         year_filters = or_(
             *(
-                (VacationRequest.start_date <= date(target_year, 12, 31)) & (VacationRequest.end_date >= date(target_year, 1, 1))
+                (VacationRequestPeriod.start_date <= date(target_year, 12, 31))
+                & (VacationRequestPeriod.end_date >= date(target_year, 1, 1))
                 for target_year in unique_years
             )
         )
-        stmt = select(VacationRequest).where(
-            VacationRequest.employee_id.in_(employee_ids),
-            VacationRequest.status.in_(normalized_statuses),
-            year_filters,
+        stmt = (
+            select(VacationRequest.id, VacationRequest.employee_id, VacationRequestPeriod)
+            .join(VacationRequestPeriod, VacationRequestPeriod.request_id == VacationRequest.id)
+            .where(
+                VacationRequest.employee_id.in_(employee_ids),
+                VacationRequest.status.in_(normalized_statuses),
+                year_filters,
+            )
         )
         if exclude_request_ids:
             stmt = stmt.where(VacationRequest.id.not_in(exclude_request_ids))
-        db_requests = (await db.execute(stmt)).scalars().all()
-        for req in db_requests:
-            periods_by_employee[req.employee_id].append(
+        period_rows = (await db.execute(stmt)).all()
+        for request_id, employee_id, db_period in period_rows:
+            periods_by_employee[employee_id].append(
                 _CompliancePeriod(
-                    request_id=req.id,
-                    employee_id=req.employee_id,
-                    start_date=req.start_date,
-                    end_date=req.end_date,
-                    vacation_days=req.vacation_days,
-                    unverified_years=tuple(req.unverified_years),
+                    request_id=request_id,
+                    employee_id=employee_id,
+                    start_date=db_period.start_date,
+                    end_date=db_period.end_date,
+                    vacation_days=db_period.vacation_days,
+                    unverified_years=tuple(db_period.unverified_years),
                 )
             )
 

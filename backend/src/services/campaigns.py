@@ -19,7 +19,8 @@ from src.models.planning_campaign import (
     PlanningCampaign,
     PlanningCampaignEvent,
 )
-from src.models.vacation_request import VacationRequest, VacationRequestStatus
+from src.models.vacation_request import VacationRequest, VacationRequestPeriod, VacationRequestStatus
+from src.models.workflow_notification import WorkflowNotificationType
 from src.routers._helpers import escape_like_pattern
 from src.schemas.calendar import CalendarYearMetaResponse
 from src.schemas.campaigns import (
@@ -129,8 +130,8 @@ async def fetch_campaign_progress_aggregates(
                     case(
                         (
                             and_(
-                                VacationRequest.start_date <= date(target_year, 12, 31),
-                                VacationRequest.end_date >= date(target_year, 1, 1),
+                                VacationRequestPeriod.start_date <= date(target_year, 12, 31),
+                                VacationRequestPeriod.end_date >= date(target_year, 1, 1),
                             ),
                             VacationRequest.employee_id,
                         ),
@@ -143,12 +144,15 @@ async def fetch_campaign_progress_aggregates(
         stmt = (
             select(*year_cases)
             .select_from(VacationRequest)
+            .join(VacationRequestPeriod, VacationRequestPeriod.request_id == VacationRequest.id)
             .join(Employee, Employee.id == VacationRequest.employee_id)
             .where(
                 Employee.is_active.is_(True),
-                VacationRequest.status.in_((VacationRequestStatus.PENDING, VacationRequestStatus.APPROVED)),
-                VacationRequest.start_date <= date(max_year, 12, 31),
-                VacationRequest.end_date >= date(min_year, 1, 1),
+                VacationRequest.status.in_(
+                    (VacationRequestStatus.PENDING, VacationRequestStatus.REVISION, VacationRequestStatus.APPROVED)
+                ),
+                VacationRequestPeriod.start_date <= date(max_year, 12, 31),
+                VacationRequestPeriod.end_date >= date(min_year, 1, 1),
             )
         )
         row = (await db.execute(stmt)).one()
@@ -846,7 +850,37 @@ async def publish_campaign(
             changes={},
         )
     )
+    # Локальный импорт разрывает цикл campaigns -> workflow_notifications -> scope -> campaigns.
+    from src.services.workflow_notifications import (
+        emit_workflow_notifications,
+        find_active_account_ids_by_roles,
+    )
+
     try:
+        employee_account_ids = await find_active_account_ids_by_roles(db, (SystemRole.EMPLOYEE,))
+        admin_account_ids = await find_active_account_ids_by_roles(db, (SystemRole.ADMIN,))
+        admin_only_ids = [acc_id for acc_id in admin_account_ids if acc_id not in set(employee_account_ids)]
+        await emit_workflow_notifications(
+            db,
+            recipient_account_ids=employee_account_ids,
+            notification_type=WorkflowNotificationType.CAMPAIGN_STARTED,
+            title=f"Кампания планирования {campaign.year} запущена",
+            notification_text=(
+                f"Открыт приём заявок на {campaign.year} год: "
+                f"с {campaign.intake_start_date.isoformat()} по {campaign.intake_end_date.isoformat()}."
+            ),
+            actor_account_id=current_account.id,
+            link="/dashboard",
+        )
+        await emit_workflow_notifications(
+            db,
+            recipient_account_ids=admin_only_ids,
+            notification_type=WorkflowNotificationType.CAMPAIGN_STARTED,
+            title=f"Кампания планирования {campaign.year} запущена",
+            notification_text=f"Кампания планирования за {campaign.year} год переведена в статус активной.",
+            actor_account_id=current_account.id,
+            link="/admin/campaigns",
+        )
         await db.flush()
         await db.commit()
     except IntegrityError as exc:
@@ -896,6 +930,22 @@ async def complete_campaign(
             comment=payload.comment,
             changes={},
         )
+    )
+    # Локальный импорт разрывает цикл campaigns -> workflow_notifications -> scope -> campaigns.
+    from src.services.workflow_notifications import (
+        emit_workflow_notifications,
+        find_active_account_ids_by_roles,
+    )
+
+    admin_account_ids = await find_active_account_ids_by_roles(db, (SystemRole.ADMIN,))
+    await emit_workflow_notifications(
+        db,
+        recipient_account_ids=admin_account_ids,
+        notification_type=WorkflowNotificationType.CAMPAIGN_COMPLETED,
+        title=f"Кампания планирования {campaign.year} завершена",
+        notification_text=f"Кампания планирования отпусков за {campaign.year} год успешно завершена.",
+        actor_account_id=current_account.id,
+        link="/admin/campaigns",
     )
     await db.flush()
     await db.commit()

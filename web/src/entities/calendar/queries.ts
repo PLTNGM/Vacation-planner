@@ -4,9 +4,6 @@ import type {
   CalendarDayCreate,
   CalendarDayResponse,
   CalendarDayUpdate,
-  CalendarHolidayBriefResponse,
-  CalendarHolidayCreate,
-  CalendarHolidayUpdate,
   CalendarImportResponse,
   CalendarQueryParams,
   CalendarResponse,
@@ -14,22 +11,17 @@ import type {
 
 import {
   createCalendarDay,
-  createHoliday,
   deleteCalendarDay,
   deleteCalendarYear,
-  deleteHoliday,
   fetchCalendar,
-  fetchHolidays,
   importCalendar,
   updateCalendarDay,
-  updateHoliday,
   type ImportCalendarParams,
 } from "./api";
 
 export const calendarKeys = {
   all: ["calendar"] as const,
   list: (params: CalendarQueryParams) => [...calendarKeys.all, "list", params] as const,
-  holidays: () => [...calendarKeys.all, "holidays"] as const,
 };
 
 /** TanStack Query хук для загрузки производственного календаря. */
@@ -102,49 +94,6 @@ export function useDeleteCalendarYearMutation() {
 
   return useMutation<void, Error, number>({
     mutationFn: deleteCalendarYear,
-    onSuccess: () => invalidate(),
-  });
-}
-
-/** Справочник праздников. */
-export function useHolidaysQuery(options?: { enabled?: boolean }) {
-  return useQuery<CalendarHolidayBriefResponse[]>({
-    queryKey: calendarKeys.holidays(),
-    queryFn: fetchHolidays,
-    enabled: options?.enabled ?? true,
-  });
-}
-
-/** Создание праздника в справочнике. */
-export function useCreateHolidayMutation() {
-  const invalidate = useInvalidateCalendar();
-
-  return useMutation<CalendarHolidayBriefResponse, Error, CalendarHolidayCreate>({
-    mutationFn: createHoliday,
-    onSuccess: () => invalidate(),
-  });
-}
-
-/** Переименование праздника. */
-export function useUpdateHolidayMutation() {
-  const invalidate = useInvalidateCalendar();
-
-  return useMutation<
-    CalendarHolidayBriefResponse,
-    Error,
-    { holidayId: number; payload: CalendarHolidayUpdate }
-  >({
-    mutationFn: ({ holidayId, payload }) => updateHoliday(holidayId, payload),
-    onSuccess: () => invalidate(),
-  });
-}
-
-/** Удаление праздника из справочника. */
-export function useDeleteHolidayMutation() {
-  const invalidate = useInvalidateCalendar();
-
-  return useMutation<void, Error, number>({
-    mutationFn: deleteHoliday,
     onSuccess: () => invalidate(),
   });
 }

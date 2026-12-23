@@ -11,7 +11,7 @@ from src.models.control_group import ControlGroup
 from src.models.employee import Employee, format_full_name
 from src.models.group_role_assignment import GroupRoleAssignment
 from src.models.role import Role
-from src.models.vacation_request import VacationRequest, VacationRequestStatus
+from src.models.vacation_request import VacationRequest, VacationRequestPeriod, VacationRequestStatus
 from src.routers._helpers import get_entity_or_404
 from src.schemas.collisions import (
     ActiveVacationStatus,
@@ -19,16 +19,24 @@ from src.schemas.collisions import (
     CollisionKind,
     CollisionParticipantResponse,
     CollisionSeverity,
+    QueryActiveVacationStatus,
 )
+from src.services.scope import AccessScope
 
 DEFAULT_ACTIVE_STATUSES: tuple[VacationRequestStatus, ...] = (
     VacationRequestStatus.PENDING,
+    VacationRequestStatus.REVISION,
     VacationRequestStatus.APPROVED,
+)
+_CROSS_DEPT_VISIBLE_STATUSES: frozenset[VacationRequestStatus] = frozenset(
+    {VacationRequestStatus.PENDING, VacationRequestStatus.APPROVED}
 )
 
 
-def normalize_active_statuses(statuses: Sequence[ActiveVacationStatus] | None) -> tuple[VacationRequestStatus, ...]:
-    """Нормализует список активных статусов заявок (пустой или None означает pending и approved)."""
+def normalize_active_statuses(
+    statuses: Sequence[ActiveVacationStatus | QueryActiveVacationStatus] | None,
+) -> tuple[VacationRequestStatus, ...]:
+    """Нормализует список активных статусов заявок (пустой или None означает pending, revision и approved)."""
     if not statuses:
         return DEFAULT_ACTIVE_STATUSES
     seen: list[VacationRequestStatus] = []
@@ -58,13 +66,19 @@ class GroupRoleMemberInfo:
 
 @dataclass(frozen=True, slots=True)
 class CollisionRequestInput:
-    """Данные заявки на отпуск, участвующие в расчёте коллизий."""
+    """Данные периода заявки на отпуск, участвующего в расчёте коллизий."""
 
     request_id: int
     employee_id: int
     start_date: date
     end_date: date
     status: VacationRequestStatus
+    period_id: int | None = None
+
+    @property
+    def identity_key(self) -> tuple[int, int]:
+        """Уникальный ключ периода внутри sweep-line (не схлопывает разные периоды одной заявки)."""
+        return (self.request_id, self.period_id if self.period_id is not None else 0)
 
 
 def is_working_day(day: date, day_types_by_date: Mapping[date, DayType]) -> bool:
@@ -166,34 +180,40 @@ async def load_active_vacation_requests(
     range_start: date | None = None,
     range_end: date | None = None,
 ) -> list[CollisionRequestInput]:
-    """Загружает заявки на отпуск для указанных сотрудников и статусов одним запросом."""
+    """Загружает периоды заявок на отпуск для указанных сотрудников и статусов одним запросом."""
     if not employee_ids or not statuses:
         return []
-    stmt = select(
-        VacationRequest.id,
-        VacationRequest.employee_id,
-        VacationRequest.start_date,
-        VacationRequest.end_date,
-        VacationRequest.status,
-    ).where(
-        VacationRequest.employee_id.in_(set(employee_ids)),
-        VacationRequest.status.in_(set(statuses)),
+    stmt = (
+        select(
+            VacationRequest.id,
+            VacationRequestPeriod.id,
+            VacationRequest.employee_id,
+            VacationRequestPeriod.start_date,
+            VacationRequestPeriod.end_date,
+            VacationRequest.status,
+        )
+        .join(VacationRequestPeriod, VacationRequestPeriod.request_id == VacationRequest.id)
+        .where(
+            VacationRequest.employee_id.in_(set(employee_ids)),
+            VacationRequest.status.in_(set(statuses)),
+        )
     )
     if range_start is not None:
-        stmt = stmt.where(VacationRequest.end_date >= range_start)
+        stmt = stmt.where(VacationRequestPeriod.end_date >= range_start)
     if range_end is not None:
-        stmt = stmt.where(VacationRequest.start_date <= range_end)
+        stmt = stmt.where(VacationRequestPeriod.start_date <= range_end)
 
     rows = (await db.execute(stmt)).all()
     return [
         CollisionRequestInput(
             request_id=request_id,
+            period_id=period_id,
             employee_id=employee_id,
             start_date=start_date,
             end_date=end_date,
             status=request_status,
         )
-        for request_id, employee_id, start_date, end_date, request_status in rows
+        for request_id, period_id, employee_id, start_date, end_date, request_status in rows
     ]
 
 
@@ -233,9 +253,9 @@ def _has_only_non_working_days_between(
     return True
 
 
-def _participant_identity_keys(interval: CollisionIntervalResponse) -> list[tuple[int, int]]:
-    """Возвращает упорядоченный список пар (employee_id, request_id) участников интервала."""
-    return [(participant.employee_id, participant.request_id) for participant in interval.participants]
+def _participant_identity_keys(interval: CollisionIntervalResponse) -> list[tuple[int, int | None, int | None]]:
+    """Возвращает упорядоченный список ключей (employee_id, request_id, period_id) участников интервала."""
+    return [(participant.employee_id, participant.request_id, participant.period_id) for participant in interval.participants]
 
 
 def _merge_adjacent_role_intervals(
@@ -288,18 +308,18 @@ def _build_role_collision_intervals(
         return []
 
     sorted_dates = sorted(events_by_date)
-    active_by_emp: dict[int, dict[int, CollisionRequestInput]] = {}
+    active_by_emp: dict[int, dict[tuple[int, int], CollisionRequestInput]] = {}
     sample_member = next(iter(member_map.values()))
     role_intervals: list[CollisionIntervalResponse] = []
 
     for idx, event_date in enumerate(sorted_dates):
         for delta, req in events_by_date[event_date]:
             if delta > 0:
-                active_by_emp.setdefault(req.employee_id, {})[req.request_id] = req
+                active_by_emp.setdefault(req.employee_id, {})[req.identity_key] = req
             else:
                 emp_reqs = active_by_emp.get(req.employee_id)
                 if emp_reqs is not None:
-                    emp_reqs.pop(req.request_id, None)
+                    emp_reqs.pop(req.identity_key, None)
                     if not emp_reqs:
                         del active_by_emp[req.employee_id]
 
@@ -317,14 +337,15 @@ def _build_role_collision_intervals(
         participants: list[CollisionParticipantResponse] = []
         has_pending = False
         for member in ordered_members:
-            for req in sorted(active_by_emp[member.employee_id].values(), key=lambda r: r.request_id):
-                if req.status == VacationRequestStatus.PENDING:
+            for req in sorted(active_by_emp[member.employee_id].values(), key=lambda r: r.identity_key):
+                if req.status in (VacationRequestStatus.PENDING, VacationRequestStatus.REVISION):
                     has_pending = True
                 participants.append(
                     CollisionParticipantResponse(
                         employee_id=member.employee_id,
                         full_name=member.employee_full_name,
                         request_id=req.request_id,
+                        period_id=req.period_id,
                         request_status=req.status,
                     )
                 )
@@ -377,6 +398,7 @@ def compute_collisions_from_data(
             requests_by_employee[req.employee_id].append(
                 CollisionRequestInput(
                     request_id=req.request_id,
+                    period_id=req.period_id,
                     employee_id=req.employee_id,
                     start_date=eff_start,
                     end_date=eff_end,
@@ -392,6 +414,29 @@ def compute_collisions_from_data(
     return intervals
 
 
+def redact_collisions_for_scope(
+    intervals: Sequence[CollisionIntervalResponse],
+    scope: AccessScope | None,
+) -> list[CollisionIntervalResponse]:
+    """Скрывает request_id/period_id и помечает is_read_only участников вне дерева подразделений manager(department)."""
+    if scope is None or not scope.is_department_scoped_manager or scope.employee_ids is None:
+        return list(intervals)
+    allowed_ids = scope.employee_ids
+    return [
+        interval.model_copy(
+            update={
+                "participants": [
+                    participant.model_copy(update={"request_id": None, "period_id": None, "is_read_only": True})
+                    if participant.employee_id not in allowed_ids
+                    else participant
+                    for participant in interval.participants
+                ]
+            }
+        )
+        for interval in intervals
+    ]
+
+
 async def calculate_collisions(
     db: AsyncSession,
     *,
@@ -399,6 +444,7 @@ async def calculate_collisions(
     range_start: date | None = None,
     range_end: date | None = None,
     statuses: Sequence[VacationRequestStatus] = DEFAULT_ACTIVE_STATUSES,
+    scope: AccessScope | None = None,
 ) -> list[CollisionIntervalResponse]:
     """Загружает данные без N+1 запросов и рассчитывает коллизии взаимозаменяемости."""
     members = await load_group_role_members(db, control_group_ids=control_group_ids)
@@ -413,6 +459,9 @@ async def calculate_collisions(
         range_start=range_start,
         range_end=range_end,
     )
+    if scope is not None and scope.is_department_scoped_manager and scope.employee_ids is not None:
+        allowed_ids = scope.employee_ids
+        requests = [req for req in requests if req.employee_id in allowed_ids or req.status in _CROSS_DEPT_VISIBLE_STATUSES]
     if not requests:
         return []
 
@@ -420,13 +469,14 @@ async def calculate_collisions(
     eff_end = range_end if range_end is not None else max(req.end_date for req in requests)
     day_types_by_date = await load_calendar_day_types(db, eff_start, eff_end)
 
-    return compute_collisions_from_data(
+    intervals = compute_collisions_from_data(
         members=members,
         requests=requests,
         day_types_by_date=day_types_by_date,
         range_start=range_start,
         range_end=range_end,
     )
+    return redact_collisions_for_scope(intervals, scope)
 
 
 def _filter_collision_intervals(
@@ -457,6 +507,7 @@ async def get_group_collisions(
     statuses: Sequence[VacationRequestStatus] = DEFAULT_ACTIVE_STATUSES,
     kind: CollisionKind | None = None,
     severity: CollisionSeverity | None = None,
+    scope: AccessScope | None = None,
 ) -> list[CollisionIntervalResponse]:
     """Возвращает коллизии взаимозаменяемости и предупреждения для контрольной группы за период."""
     group = await get_entity_or_404(
@@ -474,6 +525,7 @@ async def get_group_collisions(
         range_start=range_start,
         range_end=range_end,
         statuses=statuses,
+        scope=scope,
     )
     return _filter_collision_intervals(intervals, kind=kind, severity=severity)
 
@@ -484,18 +536,27 @@ async def list_summary_collisions(
     range_start: date,
     range_end: date,
     control_group_id: int | None = None,
+    allowed_control_group_ids: Sequence[int] | None = None,
     employee_id: int | None = None,
     kind: CollisionKind | None = None,
     severity: CollisionSeverity | None = None,
+    scope: AccessScope | None = None,
 ) -> list[CollisionIntervalResponse]:
-    """Возвращает сводный список коллизий и предупреждений по всем активным контрольным группам."""
-    group_ids = (control_group_id,) if control_group_id is not None else None
+    """Возвращает сводный список коллизий и предупреждений по доступным активным контрольным группам."""
+    group_ids: Sequence[int] | None
+    if allowed_control_group_ids is not None:
+        group_ids = allowed_control_group_ids
+    elif control_group_id is not None:
+        group_ids = (control_group_id,)
+    else:
+        group_ids = None
     intervals = await calculate_collisions(
         db,
         control_group_ids=group_ids,
         range_start=range_start,
         range_end=range_end,
         statuses=DEFAULT_ACTIVE_STATUSES,
+        scope=scope,
     )
     return _filter_collision_intervals(
         intervals,
@@ -573,25 +634,30 @@ async def _load_simulation_context(
     return members, db_requests, day_types_by_date
 
 
-def _simulate_intervals_for_virtual_request(
+def _simulate_intervals_for_virtual_requests(
     *,
     members: Sequence[GroupRoleMemberInfo],
     base_requests: Sequence[CollisionRequestInput],
     day_types_by_date: Mapping[date, DayType],
-    virtual_request: CollisionRequestInput,
+    virtual_requests: Sequence[CollisionRequestInput],
 ) -> list[CollisionIntervalResponse]:
-    """Моделирует коллизии с добавленной виртуальной заявкой и оставляет интервалы с её участием."""
+    """Моделирует коллизии с добавленными виртуальными периодами и оставляет интервалы с их участием."""
+    if not virtual_requests:
+        return []
+    virtual_request_ids = {req.request_id for req in virtual_requests}
+    range_start = min(req.start_date for req in virtual_requests)
+    range_end = max(req.end_date for req in virtual_requests)
     intervals = compute_collisions_from_data(
         members=members,
-        requests=[*base_requests, virtual_request],
+        requests=[*base_requests, *virtual_requests],
         day_types_by_date=day_types_by_date,
-        range_start=virtual_request.start_date,
-        range_end=virtual_request.end_date,
+        range_start=range_start,
+        range_end=range_end,
     )
     return [
         interval
         for interval in intervals
-        if any(participant.request_id == virtual_request.request_id for participant in interval.participants)
+        if any(participant.request_id in virtual_request_ids for participant in interval.participants)
     ]
 
 
@@ -602,26 +668,31 @@ def _find_blocking_confirmed_from_data(
     day_types_by_date: Mapping[date, DayType],
     request_id: int,
     employee_id: int,
-    start_date: date,
-    end_date: date,
+    periods: Sequence[tuple[date, date, int | None]],
     check_today: date,
 ) -> list[CollisionIntervalResponse]:
-    """Моделирует утверждение заявки по загруженным данным и отбирает актуальные confirmed-коллизии."""
-    if not members or end_date < check_today:
+    """Моделирует утверждение периодов заявки по загруженным данным и отбирает актуальные confirmed-коллизии."""
+    active_periods = [(start, end, pid) for start, end, pid in periods if end >= check_today]
+    if not members or not active_periods:
         return []
 
     approved_base_requests = [req for req in base_requests if req.status == VacationRequestStatus.APPROVED]
-    intervals = _simulate_intervals_for_virtual_request(
+    virtual_requests = [
+        CollisionRequestInput(
+            request_id=request_id,
+            period_id=pid if pid is not None else -(idx + 1),
+            employee_id=employee_id,
+            start_date=start,
+            end_date=end,
+            status=VacationRequestStatus.APPROVED,
+        )
+        for idx, (start, end, pid) in enumerate(active_periods)
+    ]
+    intervals = _simulate_intervals_for_virtual_requests(
         members=members,
         base_requests=approved_base_requests,
         day_types_by_date=day_types_by_date,
-        virtual_request=CollisionRequestInput(
-            request_id=request_id,
-            employee_id=employee_id,
-            start_date=start_date,
-            end_date=end_date,
-            status=VacationRequestStatus.APPROVED,
-        ),
+        virtual_requests=virtual_requests,
     )
     return [
         interval
@@ -635,21 +706,23 @@ async def find_blocking_confirmed_collisions(
     *,
     request_id: int,
     employee_id: int,
-    start_date: date,
-    end_date: date,
+    periods: Sequence[tuple[date, date, int | None]],
     control_group_ids: Sequence[int],
     today: date | None = None,
 ) -> list[CollisionIntervalResponse]:
-    """Возвращает подтверждённые актуальные коллизии (end_date >= today) при утверждении заявки."""
+    """Возвращает подтверждённые актуальные коллизии (end_date >= today) при утверждении multi-period заявки."""
     check_today = today or date.today()
-    if not control_group_ids or end_date < check_today:
+    active_periods = [(start, end, pid) for start, end, pid in periods if end >= check_today]
+    if not control_group_ids or not active_periods:
         return []
 
+    range_start = min(start for start, _, _ in active_periods)
+    range_end = max(end for _, end, _ in active_periods)
     members, base_requests, day_types_by_date = await _load_simulation_context(
         db,
         control_group_ids=control_group_ids,
-        start_date=start_date,
-        end_date=end_date,
+        start_date=range_start,
+        end_date=range_end,
         statuses=(VacationRequestStatus.APPROVED,),
         exclude_request_id=request_id,
     )
@@ -659,8 +732,7 @@ async def find_blocking_confirmed_collisions(
         day_types_by_date=day_types_by_date,
         request_id=request_id,
         employee_id=employee_id,
-        start_date=start_date,
-        end_date=end_date,
+        periods=active_periods,
         check_today=check_today,
     )
 
@@ -669,22 +741,25 @@ async def preview_collisions_for_request(
     db: AsyncSession,
     *,
     employee_id: int,
-    start_date: date,
-    end_date: date,
+    periods: Sequence[tuple[date, date]],
     target_status: VacationRequestStatus,
     exclude_request_id: int | None = None,
     today: date | None = None,
 ) -> tuple[list[CollisionIntervalResponse], bool]:
-    """Выполняет dry-run симуляцию коллизий и проверяет, заблокирует ли заявка approve."""
+    """Выполняет dry-run симуляцию коллизий по набору периодов и проверяет риск блокировки approve."""
+    if not periods:
+        return [], False
     active_group_ids = await get_active_control_group_ids_for_employee(db, employee_id)
     if not active_group_ids:
         return [], False
 
+    range_start = min(start for start, _ in periods)
+    range_end = max(end for _, end in periods)
     members, base_requests, day_types_by_date = await _load_simulation_context(
         db,
         control_group_ids=active_group_ids,
-        start_date=start_date,
-        end_date=end_date,
+        start_date=range_start,
+        end_date=range_end,
         statuses=DEFAULT_ACTIVE_STATUSES,
         exclude_request_id=exclude_request_id,
     )
@@ -692,17 +767,22 @@ async def preview_collisions_for_request(
         return [], False
 
     virtual_request_id = exclude_request_id if exclude_request_id is not None else 0
-    collisions = _simulate_intervals_for_virtual_request(
+    virtual_requests = [
+        CollisionRequestInput(
+            request_id=virtual_request_id,
+            period_id=-(idx + 1),
+            employee_id=employee_id,
+            start_date=start,
+            end_date=end,
+            status=target_status,
+        )
+        for idx, (start, end) in enumerate(periods)
+    ]
+    collisions = _simulate_intervals_for_virtual_requests(
         members=members,
         base_requests=base_requests,
         day_types_by_date=day_types_by_date,
-        virtual_request=CollisionRequestInput(
-            request_id=virtual_request_id,
-            employee_id=employee_id,
-            start_date=start_date,
-            end_date=end_date,
-            status=target_status,
-        ),
+        virtual_requests=virtual_requests,
     )
 
     blocking_intervals = _find_blocking_confirmed_from_data(
@@ -711,8 +791,7 @@ async def preview_collisions_for_request(
         day_types_by_date=day_types_by_date,
         request_id=virtual_request_id,
         employee_id=employee_id,
-        start_date=start_date,
-        end_date=end_date,
+        periods=[(start, end, -(idx + 1)) for idx, (start, end) in enumerate(periods)],
         check_today=today or date.today(),
     )
     return collisions, bool(blocking_intervals)

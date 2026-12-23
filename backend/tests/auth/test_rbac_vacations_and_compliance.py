@@ -8,14 +8,20 @@ async def test_unauthenticated_requests_return_401(anon_client: AsyncClient) -> 
     """Все эндпоинты vacation_requests, vacation_balances и compliance без токена возвращают 401."""
     unauth_calls = (
         ("GET", "/api/v1/vacation-requests", None),
-        ("POST", "/api/v1/vacation-requests", {"employee_id": 1, "start_date": "2026-07-01", "end_date": "2026-07-14"}),
+        (
+            "POST",
+            "/api/v1/vacation-requests",
+            {"employee_id": 1, "periods": [{"start_date": "2026-07-01", "end_date": "2026-07-14"}]},
+        ),
         (
             "POST",
             "/api/v1/vacation-requests/preview-collisions",
-            {"employee_id": 1, "start_date": "2026-07-01", "end_date": "2026-07-14"},
+            {"employee_id": 1, "periods": [{"start_date": "2026-07-01", "end_date": "2026-07-14"}]},
         ),
         ("GET", "/api/v1/vacation-requests/1", None),
         ("PATCH", "/api/v1/vacation-requests/1", {"comment": "test"}),
+        ("DELETE", "/api/v1/vacation-requests/1", None),
+        ("POST", "/api/v1/vacation-requests/1/submit", None),
         ("POST", "/api/v1/vacation-requests/1/approve", None),
         ("POST", "/api/v1/vacation-requests/1/reject", None),
         ("POST", "/api/v1/vacation-requests/1/cancel", None),
@@ -199,31 +205,33 @@ async def test_vacation_requests_list_create_and_preview_ownership(
     # employee может создавать и предпросматривать только для своего employee_id
     create_other = await emp1_client.post(
         "/api/v1/vacation-requests",
-        json={"employee_id": emp2_acc.employee_id, "start_date": "2026-07-01", "end_date": "2026-07-07"},
+        json={"employee_id": emp2_acc.employee_id, "periods": [{"start_date": "2026-07-01", "end_date": "2026-07-07"}]},
     )
     assert create_other.status_code == 403
 
     preview_other = await emp1_client.post(
         "/api/v1/vacation-requests/preview-collisions",
-        json={"employee_id": emp2_acc.employee_id, "start_date": "2026-07-01", "end_date": "2026-07-07"},
+        json={"employee_id": emp2_acc.employee_id, "periods": [{"start_date": "2026-07-01", "end_date": "2026-07-07"}]},
     )
     assert preview_other.status_code == 403
 
     create_own1 = await emp1_client.post(
         "/api/v1/vacation-requests",
-        json={"employee_id": emp1_acc.employee_id, "start_date": "2026-07-01", "end_date": "2026-07-07"},
+        json={"employee_id": emp1_acc.employee_id, "periods": [{"start_date": "2026-07-01", "end_date": "2026-07-07"}]},
     )
     assert create_own1.status_code == 201, create_own1.text
+    assert (await emp1_client.post(f"/api/v1/vacation-requests/{create_own1.json()['id']}/submit")).status_code == 200
 
     create_own2 = await emp2_client.post(
         "/api/v1/vacation-requests",
-        json={"employee_id": emp2_acc.employee_id, "start_date": "2026-08-01", "end_date": "2026-08-07"},
+        json={"employee_id": emp2_acc.employee_id, "periods": [{"start_date": "2026-08-01", "end_date": "2026-08-07"}]},
     )
     assert create_own2.status_code == 201, create_own2.text
+    assert (await emp2_client.post(f"/api/v1/vacation-requests/{create_own2.json()['id']}/submit")).status_code == 200
 
     preview_own = await emp1_client.post(
         "/api/v1/vacation-requests/preview-collisions",
-        json={"employee_id": emp1_acc.employee_id, "start_date": "2026-09-01", "end_date": "2026-09-07"},
+        json={"employee_id": emp1_acc.employee_id, "periods": [{"start_date": "2026-09-01", "end_date": "2026-09-07"}]},
     )
     assert preview_own.status_code == 200, preview_own.text
 
@@ -240,7 +248,7 @@ async def test_vacation_requests_list_create_and_preview_ownership(
     list_emp1_other = await emp1_client.get("/api/v1/vacation-requests", params={"employee_id": emp2_acc.employee_id})
     assert list_emp1_other.status_code == 403
 
-    # manager видит все заявки, может фильтровать по любому сотруднику, создавать и предпросматривать для любого
+    # manager видит все отправленные заявки, может фильтровать по любому сотруднику, создавать и предпросматривать
     list_mgr = await mgr_client.get("/api/v1/vacation-requests")
     assert list_mgr.status_code == 200
     assert list_mgr.json()["total"] == 2
@@ -251,13 +259,13 @@ async def test_vacation_requests_list_create_and_preview_ownership(
 
     mgr_preview_emp1 = await mgr_client.post(
         "/api/v1/vacation-requests/preview-collisions",
-        json={"employee_id": emp1_acc.employee_id, "start_date": "2026-10-01", "end_date": "2026-10-07"},
+        json={"employee_id": emp1_acc.employee_id, "periods": [{"start_date": "2026-10-01", "end_date": "2026-10-07"}]},
     )
     assert mgr_preview_emp1.status_code == 200
 
     mgr_create_emp1 = await mgr_client.post(
         "/api/v1/vacation-requests",
-        json={"employee_id": emp1_acc.employee_id, "start_date": "2026-10-01", "end_date": "2026-10-07"},
+        json={"employee_id": emp1_acc.employee_id, "periods": [{"start_date": "2026-10-01", "end_date": "2026-10-07"}]},
     )
     assert mgr_create_emp1.status_code == 201
 
@@ -266,7 +274,7 @@ async def test_vacation_request_get_and_patch_ownership_and_404_precedence(
     client: AsyncClient,
     auth_client_factory: AuthClientFactory,
 ) -> None:
-    """GET/PATCH заявки для employee возвращают 404 при отсутствии заявки и 403 на чужую заявку."""
+    """GET/PATCH/DELETE заявки проверяют 404/403, приватность черновика от manager и запрет правки pending."""
     emp1_client, emp1_acc = await auth_client_factory(system_role=SystemRole.EMPLOYEE, create_employee=True)
     emp2_client, emp2_acc = await auth_client_factory(system_role=SystemRole.EMPLOYEE, create_employee=True)
     mgr_client, _ = await auth_client_factory(system_role=SystemRole.MANAGER, create_employee=True)
@@ -278,32 +286,37 @@ async def test_vacation_request_get_and_patch_ownership_and_404_precedence(
     req1 = (
         await emp1_client.post(
             "/api/v1/vacation-requests",
-            json={"employee_id": emp1_acc.employee_id, "start_date": "2026-07-01", "end_date": "2026-07-07"},
+            json={"employee_id": emp1_acc.employee_id, "periods": [{"start_date": "2026-07-01", "end_date": "2026-07-07"}]},
         )
     ).json()
     req2_pending = (
         await emp2_client.post(
             "/api/v1/vacation-requests",
-            json={"employee_id": emp2_acc.employee_id, "start_date": "2026-08-01", "end_date": "2026-08-07"},
+            json={"employee_id": emp2_acc.employee_id, "periods": [{"start_date": "2026-08-01", "end_date": "2026-08-07"}]},
         )
     ).json()
+    assert (await emp2_client.post(f"/api/v1/vacation-requests/{req2_pending['id']}/submit")).status_code == 200
     req2_approved = (
         await emp2_client.post(
             "/api/v1/vacation-requests",
-            json={"employee_id": emp2_acc.employee_id, "start_date": "2026-09-01", "end_date": "2026-09-07"},
+            json={"employee_id": emp2_acc.employee_id, "periods": [{"start_date": "2026-09-01", "end_date": "2026-09-07"}]},
         )
     ).json()
+    assert (await emp2_client.post(f"/api/v1/vacation-requests/{req2_approved['id']}/submit")).status_code == 200
     assert (await mgr_client.post(f"/api/v1/vacation-requests/{req2_approved['id']}/approve")).status_code == 200
 
     # Несуществующая заявка -> 404 (раньше 403)
     assert (await emp1_client.get("/api/v1/vacation-requests/999999")).status_code == 404
     assert (await emp1_client.patch("/api/v1/vacation-requests/999999", json={"comment": "x"})).status_code == 404
 
-    # Своя заявка -> 200
+    # Свой черновик -> 200 на GET/PATCH, а manager к чужому draft -> 403
     assert (await emp1_client.get(f"/api/v1/vacation-requests/{req1['id']}")).status_code == 200
     patch_own = await emp1_client.patch(f"/api/v1/vacation-requests/{req1['id']}", json={"comment": "Обновлено"})
     assert patch_own.status_code == 200
     assert patch_own.json()["comment"] == "Обновлено"
+    assert (await mgr_client.get(f"/api/v1/vacation-requests/{req1['id']}")).status_code == 403
+    assert (await mgr_client.patch(f"/api/v1/vacation-requests/{req1['id']}", json={"comment": "Нет"})).status_code == 403
+    assert (await mgr_client.delete(f"/api/v1/vacation-requests/{req1['id']}")).status_code == 403
 
     # Чужая заявка (pending, approved, и даже при невалидном null в PATCH) -> 403, не 409 и не 422
     assert (await emp1_client.get(f"/api/v1/vacation-requests/{req2_pending['id']}")).status_code == 403
@@ -313,20 +326,18 @@ async def test_vacation_request_get_and_patch_ownership_and_404_precedence(
     assert (
         await emp1_client.patch(f"/api/v1/vacation-requests/{req2_approved['id']}", json={"comment": "Взлом"})
     ).status_code == 403
-    assert (
-        await emp1_client.patch(f"/api/v1/vacation-requests/{req2_pending['id']}", json={"start_date": None})
-    ).status_code == 403
+    assert (await emp1_client.patch(f"/api/v1/vacation-requests/{req2_pending['id']}", json={"periods": None})).status_code == 403
 
     # Заявка второго сотрудника не изменилась
     req2_after = await emp2_client.get(f"/api/v1/vacation-requests/{req2_pending['id']}")
     assert req2_after.status_code == 200
     assert req2_after.json()["comment"] is None
 
-    # manager может читать и редактировать чужую pending-заявку
+    # manager может читать чужую pending-заявку, но редактировать pending запрещено (409)
     assert (await mgr_client.get(f"/api/v1/vacation-requests/{req2_pending['id']}")).status_code == 200
     assert (
         await mgr_client.patch(f"/api/v1/vacation-requests/{req2_pending['id']}", json={"comment": "Правка менеджером"})
-    ).status_code == 200
+    ).status_code == 409
 
 
 async def test_vacation_request_cancel_ownership_and_actor_rules(
@@ -346,97 +357,83 @@ async def test_vacation_request_cancel_ownership_and_actor_rules(
 
     assert (await client.post("/api/v1/vacation-balances/accrue-year", json={"year": 2026})).status_code == 200
 
-    # Создаём заявки для emp1 и emp2
-    emp1_pending = (
-        await emp1_client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp1_acc.employee_id, "start_date": "2026-07-01", "end_date": "2026-07-05"},
-        )
-    ).json()
-    emp1_approved = (
-        await emp1_client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp1_acc.employee_id, "start_date": "2026-08-01", "end_date": "2026-08-05"},
-        )
-    ).json()
+    # Создаём заявки для emp1 и emp2 (POST -> submit)
+    async def _create_submitted(c: AsyncClient, emp_id: int, start: str, end: str) -> dict[str, object]:
+        created = (
+            await c.post(
+                "/api/v1/vacation-requests",
+                json={"employee_id": emp_id, "periods": [{"start_date": start, "end_date": end}]},
+            )
+        ).json()
+        submitted = await c.post(f"/api/v1/vacation-requests/{created['id']}/submit")
+        assert submitted.status_code == 200, submitted.text
+        res: dict[str, object] = submitted.json()
+        return res
+
+    emp1_pending = await _create_submitted(emp1_client, emp1_acc.employee_id, "2026-07-01", "2026-07-05")
+    emp1_approved = await _create_submitted(emp1_client, emp1_acc.employee_id, "2026-08-01", "2026-08-05")
     assert (await mgr_client.post(f"/api/v1/vacation-requests/{emp1_approved['id']}/approve")).status_code == 200
 
-    emp2_rejected = (
-        await emp2_client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp2_acc.employee_id, "start_date": "2026-09-01", "end_date": "2026-09-05"},
-        )
-    ).json()
+    emp2_rejected = await _create_submitted(emp2_client, emp2_acc.employee_id, "2026-09-01", "2026-09-05")
     assert (await mgr_client.post(f"/api/v1/vacation-requests/{emp2_rejected['id']}/reject")).status_code == 200
 
-    emp2_approved_1 = (
-        await emp2_client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp2_acc.employee_id, "start_date": "2026-10-01", "end_date": "2026-10-05"},
-        )
-    ).json()
-    emp2_approved_2 = (
-        await emp2_client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp2_acc.employee_id, "start_date": "2026-11-01", "end_date": "2026-11-05"},
-        )
-    ).json()
-    emp2_approved_3 = (
-        await emp2_client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp2_acc.employee_id, "start_date": "2026-12-01", "end_date": "2026-12-05"},
-        )
-    ).json()
+    emp2_approved_1 = await _create_submitted(emp2_client, emp2_acc.employee_id, "2026-10-01", "2026-10-05")
+    emp2_approved_2 = await _create_submitted(emp2_client, emp2_acc.employee_id, "2026-11-01", "2026-11-05")
+    emp2_approved_3 = await _create_submitted(emp2_client, emp2_acc.employee_id, "2026-12-01", "2026-12-05")
     for req in (emp2_approved_1, emp2_approved_2, emp2_approved_3):
         assert (await mgr_client.post(f"/api/v1/vacation-requests/{req['id']}/approve")).status_code == 200
 
-    # employee: 404 для отсутствующей заявки (без подмены актора)
-    assert (await emp1_client.post("/api/v1/vacation-requests/999999/cancel")).status_code == 404
-
-    # employee: 403 на чужую заявку (даже если она rejected — раньше 409)
+    # employee: /cancel запрещён (403), используется /withdraw
+    assert (await emp1_client.post("/api/v1/vacation-requests/999999/cancel")).status_code == 403
+    assert (await emp1_client.post(f"/api/v1/vacation-requests/{emp1_pending['id']}/cancel")).status_code == 403
+    assert (await emp1_client.post(f"/api/v1/vacation-requests/{emp1_approved['id']}/cancel")).status_code == 403
     assert (await emp1_client.post(f"/api/v1/vacation-requests/{emp2_rejected['id']}/cancel")).status_code == 403
     assert (await emp1_client.post(f"/api/v1/vacation-requests/{emp2_approved_1['id']}/cancel")).status_code == 403
 
-    # employee: подмена actor_employee_id на своей заявке -> 403
-    assert (
-        await emp1_client.post(
-            f"/api/v1/vacation-requests/{emp1_pending['id']}/cancel",
-            json={"actor_employee_id": emp2_acc.employee_id},
-        )
-    ).status_code == 403
+    # employee: /withdraw (404 для отсутствующей, 403 для чужой, 200 для своей pending, 409 для approved)
+    assert (await emp1_client.post("/api/v1/vacation-requests/999999/withdraw")).status_code == 404
+    assert (await emp1_client.post(f"/api/v1/vacation-requests/{emp2_rejected['id']}/withdraw")).status_code == 403
+    assert (await emp1_client.post(f"/api/v1/vacation-requests/{emp2_approved_1['id']}/withdraw")).status_code == 403
 
-    # employee: отмена своей pending и approved заявки (без actor_employee_id -> автоподстановка)
-    cancel_emp1_pending = await emp1_client.post(f"/api/v1/vacation-requests/{emp1_pending['id']}/cancel")
-    assert cancel_emp1_pending.status_code == 200
-    assert cancel_emp1_pending.json()["status"] == "cancelled"
+    withdraw_emp1_pending = await emp1_client.post(f"/api/v1/vacation-requests/{emp1_pending['id']}/withdraw")
+    assert withdraw_emp1_pending.status_code == 200
+    assert withdraw_emp1_pending.json()["status"] == "withdrawn"
+    assert (await emp1_client.post(f"/api/v1/vacation-requests/{emp1_approved['id']}/withdraw")).status_code == 409
 
-    cancel_emp1_approved = await emp1_client.post(f"/api/v1/vacation-requests/{emp1_approved['id']}/cancel")
-    assert cancel_emp1_approved.status_code == 200
-    assert cancel_emp1_approved.json()["status"] == "cancelled"
-
-    emp1_refunds = [
-        item
-        for item in (await emp1_client.get(f"/api/v1/employees/{emp1_acc.employee_id}/vacation-balance/entries")).json()["items"]
-        if item["entry_type"] == "vacation_refund"
-    ]
-    assert len(emp1_refunds) == 1
-    assert emp1_refunds[0]["created_by_employee_id"] == emp1_acc.employee_id
-
-    # manager: не может подменить actor_employee_id, при отсутствии подставляется свой
+    # manager: /cancel на approved запрещён (403, строго admin), но pending в scope отменять можно (без подмены actor_employee_id)
     assert (
         await mgr_client.post(
             f"/api/v1/vacation-requests/{emp2_approved_1['id']}/cancel",
+            json={"comment": "Нет прав"},
+        )
+    ).status_code == 403
+    emp2_pending = await _create_submitted(emp2_client, emp2_acc.employee_id, "2026-07-10", "2026-07-12")
+    assert (
+        await mgr_client.post(
+            f"/api/v1/vacation-requests/{emp2_pending['id']}/cancel",
             json={"actor_employee_id": emp1_acc.employee_id},
         )
     ).status_code == 403
-    assert (await mgr_client.post(f"/api/v1/vacation-requests/{emp2_approved_1['id']}/cancel")).status_code == 200
+    assert (await mgr_client.post(f"/api/v1/vacation-requests/{emp2_pending['id']}/cancel")).status_code == 200
 
-    # admin с привязанным employee_id: {} -> автоподстановка, explicit null -> None
-    assert (await admin_emp_client.post(f"/api/v1/vacation-requests/{emp2_approved_2['id']}/cancel", json={})).status_code == 200
+    # admin: отмена approved требует обоснования (422 без comment); автоподстановка и explicit null для actor_employee_id
+    assert (await admin_emp_client.post(f"/api/v1/vacation-requests/{emp2_approved_1['id']}/cancel", json={})).status_code == 422
+    assert (
+        await admin_emp_client.post(
+            f"/api/v1/vacation-requests/{emp2_approved_1['id']}/cancel",
+            json={"comment": "Отмена администратором"},
+        )
+    ).status_code == 200
+    assert (
+        await admin_emp_client.post(
+            f"/api/v1/vacation-requests/{emp2_approved_2['id']}/cancel",
+            json={"comment": "Отмена с автоподстановкой"},
+        )
+    ).status_code == 200
     assert (
         await admin_emp_client.post(
             f"/api/v1/vacation-requests/{emp2_approved_3['id']}/cancel",
-            json={"actor_employee_id": None},
+            json={"actor_employee_id": None, "comment": "Отмена без актора"},
         )
     ).status_code == 200
 
@@ -445,7 +442,7 @@ async def test_vacation_request_cancel_ownership_and_actor_rules(
         for item in (await client.get(f"/api/v1/employees/{emp2_acc.employee_id}/vacation-balance/entries")).json()["items"]
         if item["entry_type"] == "vacation_refund"
     }
-    assert emp2_refunds[emp2_approved_1["id"]] == mgr_acc.employee_id
+    assert emp2_refunds[emp2_approved_1["id"]] == admin_emp_acc.employee_id
     assert emp2_refunds[emp2_approved_2["id"]] == admin_emp_acc.employee_id
     assert emp2_refunds[emp2_approved_3["id"]] is None
 
@@ -464,49 +461,26 @@ async def test_vacation_request_approve_and_reject_rbac_and_actor_rules(
     assert admin_emp_acc.employee_id is not None
     assert (await client.post("/api/v1/vacation-balances/accrue-year", json={"year": 2026})).status_code == 200
 
-    emp_req_1 = (
-        await emp_client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp_acc.employee_id, "start_date": "2026-07-01", "end_date": "2026-07-03"},
-        )
-    ).json()
-    emp_req_2 = (
-        await emp_client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp_acc.employee_id, "start_date": "2026-07-10", "end_date": "2026-07-12"},
-        )
-    ).json()
-    emp_req_3 = (
-        await emp_client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp_acc.employee_id, "start_date": "2026-07-20", "end_date": "2026-07-22"},
-        )
-    ).json()
-    emp_req_4 = (
-        await emp_client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp_acc.employee_id, "start_date": "2026-08-01", "end_date": "2026-08-03"},
-        )
-    ).json()
-    emp_req_5 = (
-        await emp_client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": emp_acc.employee_id, "start_date": "2026-08-10", "end_date": "2026-08-12"},
-        )
-    ).json()
+    async def _create_submitted(c: AsyncClient, emp_id: int, start: str, end: str) -> dict[str, object]:
+        created = (
+            await c.post(
+                "/api/v1/vacation-requests",
+                json={"employee_id": emp_id, "periods": [{"start_date": start, "end_date": end}]},
+            )
+        ).json()
+        submitted = await c.post(f"/api/v1/vacation-requests/{created['id']}/submit")
+        assert submitted.status_code == 200, submitted.text
+        res: dict[str, object] = submitted.json()
+        return res
 
-    mgr_own_req = (
-        await mgr_client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": mgr_acc.employee_id, "start_date": "2026-09-01", "end_date": "2026-09-05"},
-        )
-    ).json()
-    admin_own_req = (
-        await admin_emp_client.post(
-            "/api/v1/vacation-requests",
-            json={"employee_id": admin_emp_acc.employee_id, "start_date": "2026-10-01", "end_date": "2026-10-05"},
-        )
-    ).json()
+    emp_req_1 = await _create_submitted(emp_client, emp_acc.employee_id, "2026-07-01", "2026-07-03")
+    emp_req_2 = await _create_submitted(emp_client, emp_acc.employee_id, "2026-07-10", "2026-07-12")
+    emp_req_3 = await _create_submitted(emp_client, emp_acc.employee_id, "2026-07-20", "2026-07-22")
+    emp_req_4 = await _create_submitted(emp_client, emp_acc.employee_id, "2026-08-01", "2026-08-03")
+    emp_req_5 = await _create_submitted(emp_client, emp_acc.employee_id, "2026-08-10", "2026-08-12")
+
+    mgr_own_req = await _create_submitted(client, mgr_acc.employee_id, "2026-09-01", "2026-09-05")
+    admin_own_req = await _create_submitted(admin_emp_client, admin_emp_acc.employee_id, "2026-10-01", "2026-10-05")
 
     # employee не может approve/reject (даже чужую или свою) -> 403
     assert (await emp_client.post(f"/api/v1/vacation-requests/{emp_req_1['id']}/approve")).status_code == 403

@@ -57,7 +57,7 @@ export function MonthView({
   return (
     <section
       aria-label={`Календарь месяца ${formatMonthTitle(month, year)}`}
-      className="flex h-full min-h-0 w-full max-w-[1010px] flex-col overflow-hidden rounded-card border border-line bg-surface px-6 pt-4 pb-6"
+      className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-card border border-line bg-surface px-6 pt-4 pb-6"
     >
       <div className="flex shrink-0 items-start justify-between gap-4">
         <div className="min-w-0">
@@ -145,7 +145,7 @@ export function MonthView({
                 cell.inMonth ? label : "другой месяц"
               }`}
               aria-pressed={isSelected}
-              title={exception?.holiday?.title ?? undefined}
+              title={exception?.title ?? undefined}
               onClick={() => onSelectDate(cell.date)}
               className={cellClass}
             >

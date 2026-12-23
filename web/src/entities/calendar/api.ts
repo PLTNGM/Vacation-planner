@@ -5,9 +5,6 @@ import type {
   CalendarDayCreate,
   CalendarDayResponse,
   CalendarDayUpdate,
-  CalendarHolidayBriefResponse,
-  CalendarHolidayCreate,
-  CalendarHolidayUpdate,
   CalendarImportResponse,
   CalendarQueryParams,
   CalendarResponse,
@@ -66,32 +63,4 @@ export function deleteCalendarDay(dayDate: string): Promise<void> {
 /** Полностью очищает ревизию и дни календаря за год. */
 export function deleteCalendarYear(year: number | string): Promise<void> {
   return api.delete<void>(endpoints.calendar.year(year));
-}
-
-/** Возвращает справочник праздников, отсортированный по названию. */
-export function fetchHolidays(): Promise<CalendarHolidayBriefResponse[]> {
-  return api.get<CalendarHolidayBriefResponse[]>(endpoints.calendar.holidays);
-}
-
-/** Создаёт праздник в справочнике. */
-export function createHoliday(
-  payload: CalendarHolidayCreate,
-): Promise<CalendarHolidayBriefResponse> {
-  return api.post<CalendarHolidayBriefResponse>(endpoints.calendar.holidays, payload);
-}
-
-/** Переименовывает праздник в справочнике. */
-export function updateHoliday(
-  holidayId: number,
-  payload: CalendarHolidayUpdate,
-): Promise<CalendarHolidayBriefResponse> {
-  return api.patch<CalendarHolidayBriefResponse>(
-    endpoints.calendar.holiday(holidayId),
-    payload,
-  );
-}
-
-/** Удаляет неиспользуемый праздник из справочника. */
-export function deleteHoliday(holidayId: number): Promise<void> {
-  return api.delete<void>(endpoints.calendar.holiday(holidayId));
 }

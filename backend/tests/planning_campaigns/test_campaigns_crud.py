@@ -10,7 +10,7 @@ from src.models.account import Account, SystemRole
 from src.models.control_group import ControlGroup
 from src.models.employee import Employee
 from src.models.planning_campaign import CampaignEventType, CampaignStatus, PlanningCampaign, PlanningCampaignEvent
-from src.models.vacation_request import VacationRequest, VacationRequestStatus
+from src.models.vacation_request import VacationRequest, VacationRequestPeriod, VacationRequestStatus
 from tests.conftest import AuthClientFactory
 
 
@@ -472,57 +472,105 @@ async def test_list_campaigns_progress_aggregates_calculation(
             [
                 VacationRequest(
                     employee_id=e1.id,
-                    start_date=date(2026, 12, 28),
-                    end_date=date(2027, 1, 10),
+                    planning_year=2026,
                     status=VacationRequestStatus.PENDING,
-                    calendar_days=14,
-                    vacation_days=10,
-                    excluded_holidays=4,
+                    total_calendar_days=14,
+                    total_vacation_days=10,
+                    total_excluded_holidays=4,
+                    periods=[
+                        VacationRequestPeriod(
+                            start_date=date(2026, 12, 28),
+                            end_date=date(2027, 1, 10),
+                            calendar_days=14,
+                            vacation_days=10,
+                            excluded_holidays=4,
+                        )
+                    ],
                 ),
                 VacationRequest(
                     employee_id=e1.id,
-                    start_date=date(2027, 7, 1),
-                    end_date=date(2027, 7, 14),
+                    planning_year=2027,
                     status=VacationRequestStatus.APPROVED,
-                    calendar_days=14,
-                    vacation_days=14,
-                    excluded_holidays=0,
+                    total_calendar_days=14,
+                    total_vacation_days=14,
+                    total_excluded_holidays=0,
+                    periods=[
+                        VacationRequestPeriod(
+                            start_date=date(2027, 7, 1),
+                            end_date=date(2027, 7, 14),
+                            calendar_days=14,
+                            vacation_days=14,
+                            excluded_holidays=0,
+                        )
+                    ],
                 ),
                 VacationRequest(
                     employee_id=e2.id,
-                    start_date=date(2027, 5, 1),
-                    end_date=date(2027, 5, 14),
+                    planning_year=2027,
                     status=VacationRequestStatus.REJECTED,
-                    calendar_days=14,
-                    vacation_days=12,
-                    excluded_holidays=2,
+                    total_calendar_days=14,
+                    total_vacation_days=12,
+                    total_excluded_holidays=2,
+                    periods=[
+                        VacationRequestPeriod(
+                            start_date=date(2027, 5, 1),
+                            end_date=date(2027, 5, 14),
+                            calendar_days=14,
+                            vacation_days=12,
+                            excluded_holidays=2,
+                        )
+                    ],
                 ),
                 VacationRequest(
                     employee_id=e2.id,
-                    start_date=date(2027, 6, 1),
-                    end_date=date(2027, 6, 14),
+                    planning_year=2027,
                     status=VacationRequestStatus.CANCELLED,
-                    calendar_days=14,
-                    vacation_days=13,
-                    excluded_holidays=1,
+                    total_calendar_days=14,
+                    total_vacation_days=13,
+                    total_excluded_holidays=1,
+                    periods=[
+                        VacationRequestPeriod(
+                            start_date=date(2027, 6, 1),
+                            end_date=date(2027, 6, 14),
+                            calendar_days=14,
+                            vacation_days=13,
+                            excluded_holidays=1,
+                        )
+                    ],
                 ),
                 VacationRequest(
                     employee_id=e3.id,
-                    start_date=date(2026, 8, 1),
-                    end_date=date(2026, 8, 14),
+                    planning_year=2026,
                     status=VacationRequestStatus.APPROVED,
-                    calendar_days=14,
-                    vacation_days=14,
-                    excluded_holidays=0,
+                    total_calendar_days=14,
+                    total_vacation_days=14,
+                    total_excluded_holidays=0,
+                    periods=[
+                        VacationRequestPeriod(
+                            start_date=date(2026, 8, 1),
+                            end_date=date(2026, 8, 14),
+                            calendar_days=14,
+                            vacation_days=14,
+                            excluded_holidays=0,
+                        )
+                    ],
                 ),
                 VacationRequest(
                     employee_id=e_arch.id,
-                    start_date=date(2027, 9, 1),
-                    end_date=date(2027, 9, 14),
+                    planning_year=2027,
                     status=VacationRequestStatus.APPROVED,
-                    calendar_days=14,
-                    vacation_days=14,
-                    excluded_holidays=0,
+                    total_calendar_days=14,
+                    total_vacation_days=14,
+                    total_excluded_holidays=0,
+                    periods=[
+                        VacationRequestPeriod(
+                            start_date=date(2027, 9, 1),
+                            end_date=date(2027, 9, 14),
+                            calendar_days=14,
+                            vacation_days=14,
+                            excluded_holidays=0,
+                        )
+                    ],
                 ),
             ]
         )
@@ -790,12 +838,20 @@ async def test_campaign_edge_cases_and_db_constraints(
         session.add(
             VacationRequest(
                 employee_id=arch_emp.id,
-                start_date=date(2027, 4, 1),
-                end_date=date(2027, 4, 14),
+                planning_year=2027,
                 status=VacationRequestStatus.APPROVED,
-                calendar_days=14,
-                vacation_days=14,
-                excluded_holidays=0,
+                total_calendar_days=14,
+                total_vacation_days=14,
+                total_excluded_holidays=0,
+                periods=[
+                    VacationRequestPeriod(
+                        start_date=date(2027, 4, 1),
+                        end_date=date(2027, 4, 14),
+                        calendar_days=14,
+                        vacation_days=14,
+                        excluded_holidays=0,
+                    )
+                ],
             )
         )
         await session.commit()

@@ -7,10 +7,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from src.config import settings
 from src.db import engine
 from src.routers.accounts import router as accounts_router
+from src.routers.audit import router as audit_router
 from src.routers.auth import router as auth_router
 from src.routers.calendar import router as calendar_router
 from src.routers.calendar_days import router as calendar_days_router
-from src.routers.calendar_holidays import router as calendar_holidays_router
 from src.routers.campaigns import router as campaigns_router
 from src.routers.collisions import router as collisions_router
 from src.routers.compliance import router as compliance_router
@@ -53,7 +53,6 @@ app.include_router(auth_router)
 app.include_router(accounts_router)
 app.include_router(calendar_router)
 app.include_router(calendar_days_router)
-app.include_router(calendar_holidays_router)
 app.include_router(campaigns_router)
 app.include_router(control_groups_router)
 app.include_router(collisions_router)
@@ -67,3 +66,4 @@ app.include_router(vacation_balances_router)
 app.include_router(vacation_requests_router)
 app.include_router(notifications_router)
 app.include_router(reports_router)
+app.include_router(audit_router)

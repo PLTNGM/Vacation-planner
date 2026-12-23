@@ -80,7 +80,7 @@ async def test_approve_blocks_future_confirmed_collision_unless_forced(client: A
 
     bal2_after_block = await client.get(f"/api/v1/employees/{emp2['id']}/vacation-balance")
     assert bal2_after_block.status_code == 200
-    assert bal2_after_block.json()["reserved_days"] == req2["vacation_days"]
+    assert bal2_after_block.json()["reserved_days"] == req2["total_vacation_days"]
 
     # С force=true утверждение проходит штатно и списывает баланс
     forced_resp = await client.post(
@@ -96,7 +96,7 @@ async def test_approve_blocks_future_confirmed_collision_unless_forced(client: A
     bal2_after_force = await client.get(f"/api/v1/employees/{emp2['id']}/vacation-balance")
     assert bal2_after_force.status_code == 200
     assert bal2_after_force.json()["reserved_days"] == 0
-    assert bal2_after_force.json()["used_days"] == req2["vacation_days"]
+    assert bal2_after_force.json()["used_days"] == req2["total_vacation_days"]
 
     # Вспомогательная проверка через _helpers тоже должна работать
     assert approve_vacation_request is not None
@@ -285,23 +285,35 @@ async def test_preview_collisions_validation_and_empty_groups(client: AsyncClien
     # 404 при несуществующем сотруднике
     resp_404_emp = await client.post(
         "/api/v1/vacation-requests/preview-collisions",
-        json={"employee_id": 999999, "start_date": "2027-07-05", "end_date": "2027-07-09"},
+        json={"employee_id": 999999, "periods": [{"start_date": "2027-07-05", "end_date": "2027-07-09"}]},
     )
     assert resp_404_emp.status_code == 404
 
     # 409 при архивном сотруднике
     resp_409_arch = await client.post(
         "/api/v1/vacation-requests/preview-collisions",
-        json={"employee_id": archived["id"], "start_date": "2027-07-05", "end_date": "2027-07-09"},
+        json={"employee_id": archived["id"], "periods": [{"start_date": "2027-07-05", "end_date": "2027-07-09"}]},
     )
     assert resp_409_arch.status_code == 409
 
-    # 422 при невалидных границах периода и target_status
+    # 422 при невалидных границах периода, самопересечении и target_status
     for bad_payload in (
-        {"employee_id": emp["id"], "start_date": "2027-07-10", "end_date": "2027-07-05"},
-        {"employee_id": emp["id"], "start_date": "1899-12-31", "end_date": "1900-01-05"},
-        {"employee_id": emp["id"], "start_date": "2100-12-28", "end_date": "2101-01-02"},
-        {"employee_id": emp["id"], "start_date": "2027-07-05", "end_date": "2027-07-09", "target_status": "rejected"},
+        {"employee_id": emp["id"], "periods": []},
+        {"employee_id": emp["id"], "periods": [{"start_date": "2027-07-10", "end_date": "2027-07-05"}]},
+        {"employee_id": emp["id"], "periods": [{"start_date": "1899-12-31", "end_date": "1900-01-05"}]},
+        {"employee_id": emp["id"], "periods": [{"start_date": "2100-12-28", "end_date": "2101-01-02"}]},
+        {
+            "employee_id": emp["id"],
+            "periods": [{"start_date": "2027-07-05", "end_date": "2027-07-09"}],
+            "target_status": "rejected",
+        },
+        {
+            "employee_id": emp["id"],
+            "periods": [
+                {"start_date": "2027-07-05", "end_date": "2027-07-10"},
+                {"start_date": "2027-07-10", "end_date": "2027-07-14"},
+            ],
+        },
     ):
         bad_resp = await client.post("/api/v1/vacation-requests/preview-collisions", json=bad_payload)
         assert bad_resp.status_code == 422, f"Expected 422 for {bad_payload!r}, got {bad_resp.status_code}: {bad_resp.text}"
@@ -309,7 +321,11 @@ async def test_preview_collisions_validation_and_empty_groups(client: AsyncClien
     # 404 при несуществующем exclude_request_id
     resp_404_req = await client.post(
         "/api/v1/vacation-requests/preview-collisions",
-        json={"employee_id": emp["id"], "start_date": "2027-07-05", "end_date": "2027-07-09", "exclude_request_id": 999999},
+        json={
+            "employee_id": emp["id"],
+            "periods": [{"start_date": "2027-07-05", "end_date": "2027-07-09"}],
+            "exclude_request_id": 999999,
+        },
     )
     assert resp_404_req.status_code == 404
 
@@ -318,8 +334,7 @@ async def test_preview_collisions_validation_and_empty_groups(client: AsyncClien
         "/api/v1/vacation-requests/preview-collisions",
         json={
             "employee_id": emp["id"],
-            "start_date": "2027-07-05",
-            "end_date": "2027-07-09",
+            "periods": [{"start_date": "2027-07-05", "end_date": "2027-07-09"}],
             "exclude_request_id": other_req["id"],
         },
     )
@@ -328,7 +343,7 @@ async def test_preview_collisions_validation_and_empty_groups(client: AsyncClien
     # Сотрудник без групп: 200 OK, collisions=[], would_block_approve=False, compliance_by_year=[2027], в БД заявка не создана
     ok_resp = await client.post(
         "/api/v1/vacation-requests/preview-collisions",
-        json={"employee_id": emp["id"], "start_date": "2027-07-05", "end_date": "2027-07-18"},
+        json={"employee_id": emp["id"], "periods": [{"start_date": "2027-07-05", "end_date": "2027-07-18"}]},
     )
     assert ok_resp.status_code == 200, ok_resp.text
     data = ok_resp.json()
@@ -398,7 +413,7 @@ async def test_preview_collisions_multi_group_would_block_and_past_horizon(clien
     # 1. Предпросмотр с target_status="pending" -> potential в group_a + no_backup в group_b, но would_block_approve=True
     preview_pending = await client.post(
         "/api/v1/vacation-requests/preview-collisions",
-        json={"employee_id": emp1["id"], "start_date": fut_mon.isoformat(), "end_date": fut_fri.isoformat()},
+        json={"employee_id": emp1["id"], "periods": [{"start_date": fut_mon.isoformat(), "end_date": fut_fri.isoformat()}]},
     )
     assert preview_pending.status_code == 200, preview_pending.text
     p_data = preview_pending.json()
@@ -416,8 +431,7 @@ async def test_preview_collisions_multi_group_would_block_and_past_horizon(clien
         "/api/v1/vacation-requests/preview-collisions",
         json={
             "employee_id": emp1["id"],
-            "start_date": fut_mon.isoformat(),
-            "end_date": fut_fri.isoformat(),
+            "periods": [{"start_date": fut_mon.isoformat(), "end_date": fut_fri.isoformat()}],
             "target_status": "approved",
         },
     )
@@ -433,8 +447,7 @@ async def test_preview_collisions_multi_group_would_block_and_past_horizon(clien
         "/api/v1/vacation-requests/preview-collisions",
         json={
             "employee_id": emp1["id"],
-            "start_date": fut_next_mon.isoformat(),
-            "end_date": fut_next_fri.isoformat(),
+            "periods": [{"start_date": fut_next_mon.isoformat(), "end_date": fut_next_fri.isoformat()}],
             "target_status": "approved",
         },
     )
@@ -449,8 +462,7 @@ async def test_preview_collisions_multi_group_would_block_and_past_horizon(clien
         "/api/v1/vacation-requests/preview-collisions",
         json={
             "employee_id": emp1["id"],
-            "start_date": past_mon.isoformat(),
-            "end_date": past_fri.isoformat(),
+            "periods": [{"start_date": past_mon.isoformat(), "end_date": past_fri.isoformat()}],
             "target_status": "approved",
         },
     )
@@ -499,8 +511,7 @@ async def test_preview_collisions_exclude_request_id_cross_year_and_non_working(
         "/api/v1/vacation-requests/preview-collisions",
         json={
             "employee_id": emp1["id"],
-            "start_date": "2027-12-27",
-            "end_date": "2028-01-09",
+            "periods": [{"start_date": "2027-12-27", "end_date": "2028-01-09"}],
             "exclude_request_id": req_to_move["id"],
             "target_status": "approved",
         },
@@ -531,8 +542,7 @@ async def test_preview_collisions_exclude_request_id_cross_year_and_non_working(
         "/api/v1/vacation-requests/preview-collisions",
         json={
             "employee_id": emp1["id"],
-            "start_date": "2027-06-05",
-            "end_date": "2027-06-06",
+            "periods": [{"start_date": "2027-06-05", "end_date": "2027-06-06"}],
         },
     )
     assert weekend_resp.status_code == 200, weekend_resp.text

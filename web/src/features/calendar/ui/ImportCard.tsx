@@ -471,7 +471,7 @@ export function ImportCard({ year, meta, days, onImported }: ImportCardProps) {
                 >
                   <span className="font-semibold text-ink">{formatDateRu(date)}</span>
                   <span className="truncate text-ink-soft">
-                    {day?.holiday?.title ?? day?.note ?? "Ручная правка"}
+                    {day?.title ?? day?.note ?? "Ручная правка"}
                   </span>
                 </li>
               );

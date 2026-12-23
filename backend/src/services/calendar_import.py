@@ -9,7 +9,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from src.models.calendar import MAX_YEAR, MIN_YEAR, CalendarDay, CalendarYear, DaySource, DayType, Holiday
+from src.models.calendar import MAX_YEAR, MIN_YEAR, CalendarDay, CalendarYear, DaySource, DayType
 from src.schemas.calendar import CalendarImportResponse
 from src.schemas.errors import ValidationErrorItem, validation_error_item
 from src.services.notifications import reconcile_collision_notifications
@@ -62,7 +62,6 @@ class ParsedCalendarXml:
     xml_date: date | None
     lang: str | None
     country: str | None
-    holiday_titles: list[str]
     days: list[ParsedCalendarDay]
 
 
@@ -179,14 +178,14 @@ def _parse_month_day(
         return None
 
 
-def _parse_holidays_section(root: Element, issues: list[XmlValidationIssue]) -> tuple[dict[str, str], list[str]]:
+def _parse_holidays_section(root: Element, issues: list[XmlValidationIssue]) -> dict[str, str]:
     """Извлекает и валидирует справочник праздников из секции <holidays>."""
     holidays_by_id: dict[str, str] = {}
-    unique_titles: dict[str, str] = {}
+    unique_titles: set[str] = set()
 
     holidays_el = root.find("holidays")
     if holidays_el is None:
-        return holidays_by_id, []
+        return holidays_by_id
 
     for idx, item in enumerate(holidays_el.findall("holiday")):
         local_id = (item.attrib.get("id") or "").strip()
@@ -231,12 +230,12 @@ def _parse_holidays_section(root: Element, issues: list[XmlValidationIssue]) -> 
                     )
                 )
             else:
-                unique_titles[lower_title] = title
+                unique_titles.add(lower_title)
 
         if local_id and title:
             holidays_by_id.setdefault(local_id, title)
 
-    return holidays_by_id, list(unique_titles.values())
+    return holidays_by_id
 
 
 def _parse_days_section(
@@ -355,7 +354,7 @@ def parse_calendar_xml(xml_bytes: bytes, *, expected_year: int | None = None) ->
 
     issues: list[XmlValidationIssue] = []
     year, xml_date, lang, country = _parse_root_attributes(root, expected_year, issues)
-    holidays_by_id, holiday_titles = _parse_holidays_section(root, issues)
+    holidays_by_id = _parse_holidays_section(root, issues)
     validation_year = year if year is not None else 2024
     days = _parse_days_section(root, validation_year, holidays_by_id, issues)
 
@@ -367,28 +366,8 @@ def parse_calendar_xml(xml_bytes: bytes, *, expected_year: int | None = None) ->
         xml_date=xml_date,
         lang=lang,
         country=country,
-        holiday_titles=holiday_titles,
         days=days,
     )
-
-
-async def _upsert_holidays(db: AsyncSession, titles: list[str]) -> dict[str, int]:
-    """Сохраняет недостающие праздники и возвращает отображение lower(title) -> id."""
-    if not titles:
-        return {}
-
-    lower_titles = [title.lower() for title in titles]
-    existing = (await db.execute(select(Holiday).where(func.lower(Holiday.title).in_(lower_titles)))).scalars().all()
-    holiday_ids: dict[str, int] = {item.title.lower(): item.id for item in existing}
-
-    missing = [Holiday(title=title) for title in titles if title.lower() not in holiday_ids]
-    if missing:
-        db.add_all(missing)
-        await db.flush()
-        for item in missing:
-            holiday_ids[item.title.lower()] = item.id
-
-    return holiday_ids
 
 
 async def _persist_calendar_import(
@@ -420,8 +399,6 @@ async def _persist_calendar_import(
     )
     imported_at = (await db.execute(year_stmt)).scalar_one()
 
-    holiday_ids = await _upsert_holidays(db, parsed.holiday_titles)
-
     start_date = date(parsed.year, 1, 1)
     end_date = date(parsed.year, 12, 31)
     existing_days = (
@@ -447,7 +424,6 @@ async def _persist_calendar_import(
     skipped_manual_dates: list[date] = []
 
     for parsed_day in parsed.days:
-        holiday_id = holiday_ids[parsed_day.holiday_title.lower()] if parsed_day.holiday_title is not None else None
         existing = existing_by_date.get(parsed_day.day_date)
 
         if existing is None:
@@ -455,7 +431,7 @@ async def _persist_calendar_import(
                 CalendarDay(
                     day_date=parsed_day.day_date,
                     day_type=parsed_day.day_type,
-                    holiday_id=holiday_id,
+                    title=parsed_day.holiday_title,
                     transferred_from=parsed_day.transferred_from,
                     source=DaySource.XML_IMPORT,
                 )
@@ -465,7 +441,7 @@ async def _persist_calendar_import(
             skipped_manual_dates.append(parsed_day.day_date)
         else:
             existing.day_type = parsed_day.day_type
-            existing.holiday_id = holiday_id
+            existing.title = parsed_day.holiday_title
             existing.transferred_from = parsed_day.transferred_from
             existing.source = DaySource.XML_IMPORT
             existing.note = None

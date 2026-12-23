@@ -106,14 +106,28 @@ function makeRequest(
     id,
     employee_id: employeeId,
     employee_full_name: employeeName,
-    start_date: startDate,
-    end_date: endDate,
+    planning_year: Number(startDate.slice(0, 4)),
     status,
-    calendar_days: 28,
-    vacation_days: 26,
-    excluded_holidays: 2,
+    periods: [
+      {
+        id: id * 10,
+        start_date: startDate,
+        end_date: endDate,
+        calendar_days: 28,
+        vacation_days: 26,
+        excluded_holidays: 2,
+        unverified_years: [],
+        needs_revision: false,
+        revision_note: null,
+        sort_order: 0,
+      },
+    ],
+    total_calendar_days: 28,
+    total_vacation_days: 26,
+    total_excluded_holidays: 2,
     unverified_years: [],
     comment: comment ?? null,
+    submitted_at: "2026-11-01T10:00:00Z",
     reviewer_id: status === "pending" ? null : 2,
     reviewer_full_name: status === "pending" ? null : "Ярослав Вотинов",
     reviewed_at: status === "pending" ? null : "2026-12-01T10:00:00Z",
@@ -157,12 +171,35 @@ function renderReports(initialEntry = "/admin/reports") {
 describe("ReportsPage / ExportPreviewPage (A10)", () => {
   const fetchMock = vi.fn<typeof fetch>();
   const exportRequests: string[] = [];
+  const journalPostRequests: string[] = [];
+  let serverJournalItems: Record<string, unknown>[] = [];
   let journalHandler:
     | ((url: URL, init?: RequestInit) => Promise<Response> | Response)
     | null = null;
 
+  function makeServerJournalEntry(overrides?: Record<string, unknown>) {
+    return {
+      id: 501,
+      created_at: "2026-12-01T12:30:00Z",
+      user_account_id: 2,
+      user_name: "Ярослав Вотинов",
+      year: 2026,
+      department: "ИТ",
+      control_group_id: 10,
+      control_group_name: "Платёжный контур",
+      status_filter: "approved",
+      template: "1С: ЗУП 3.1",
+      file_name: "server-schedule-2026.xlsx",
+      file_size: 2048,
+      download_url: "/api/v1/reports/vacation-schedule.xlsx?year=2026&control_group_id=10&department=%D0%98%D0%A2&status=approved",
+      ...overrides,
+    };
+  }
+
   beforeEach(() => {
     exportRequests.length = 0;
+    journalPostRequests.length = 0;
+    serverJournalItems = [];
     journalHandler = null;
     window.localStorage.clear();
     vi.stubGlobal("fetch", fetchMock);
@@ -219,6 +256,29 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
       }
       if (url.pathname === "/api/v1/reports/vacation-schedule.xlsx") {
         exportRequests.push(url.search);
+        const yearParam = Number(url.searchParams.get("year") ?? "2026");
+        const deptParam = url.searchParams.get("department");
+        const groupParam = url.searchParams.get("control_group_id");
+        const statuses = url.searchParams.getAll("status");
+        const fileName = `vacation-schedule-${yearParam}.xlsx`;
+        serverJournalItems = [
+          makeServerJournalEntry({
+            id: 700 + exportRequests.length,
+            created_at: "2026-12-02T09:00:00Z",
+            year: yearParam,
+            department: deptParam,
+            control_group_id: groupParam ? Number(groupParam) : null,
+            control_group_name: groupParam ? "Платёжный контур" : null,
+            status_filter:
+              statuses.length === 2 && statuses.includes("approved") && statuses.includes("pending")
+                ? "approved_pending"
+                : statuses.join(",") || "approved",
+            file_name: fileName,
+            file_size: 10,
+            download_url: `${url.pathname}${url.search}`,
+          }),
+          ...serverJournalItems,
+        ];
         const blob = new Blob(["xlsx-bytes"], {
           type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         });
@@ -228,16 +288,28 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
             headers: {
               "Content-Type":
                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-              "Content-Disposition": 'attachment; filename="vacation-schedule-2026.xlsx"',
+              "Content-Disposition": `attachment; filename="${fileName}"`,
             },
           }),
         );
       }
       if (url.pathname === "/api/v1/reports/export-journal") {
+        const method = init?.method ?? "GET";
+        if (method !== "GET") {
+          journalPostRequests.push(`${method} ${url.pathname}`);
+          return Promise.resolve(jsonResponse({ detail: "Method Not Allowed" }, 405));
+        }
         if (journalHandler) {
           return Promise.resolve(journalHandler(url, init));
         }
-        throw new Error(`Unexpected request: ${url.pathname}${url.search}`);
+        return Promise.resolve(
+          jsonResponse({
+            items: serverJournalItems,
+            total: serverJournalItems.length,
+            limit: 50,
+            offset: 0,
+          }),
+        );
       }
       throw new Error(`Unexpected request: ${url.pathname}${url.search}`);
     });
@@ -301,41 +373,25 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
     expect(exportRequests).toHaveLength(1);
     expect(exportRequests[0]).toContain("year=2026");
     expect(exportRequests[0]).toContain("status=approved");
-    const journalRaw = window.localStorage.getItem("vacation-planner:reports:export-journal");
-    expect(journalRaw).toContain("vacation-schedule-2026.xlsx");
+    expect(journalPostRequests).toEqual([]);
+    expect(window.localStorage.getItem("vacation-planner:reports:export-journal")).toBeNull();
 
     await userEvent.click(screen.getByRole("button", { name: "Назад к параметрам" }));
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "Отчёты и выгрузка" })).toBeInTheDocument();
     });
     const lastCard = screen.getByRole("region", { name: "Последняя выгрузка" });
-    expect(lastCard).toHaveTextContent("vacation-schedule-2026.xlsx");
+    await waitFor(() => {
+      expect(lastCard).toHaveTextContent("vacation-schedule-2026.xlsx");
+    });
     expect(lastCard).toHaveTextContent("Ярослав Вотинов");
+    expect(lastCard).toHaveTextContent("Серверный журнал");
 
     await userEvent.click(within(lastCard).getByRole("button", { name: "Журнал выгрузок" }));
     const journalDialog = await screen.findByRole("dialog");
     expect(within(journalDialog).getByText("Журнал выгрузок")).toBeInTheDocument();
     expect(within(journalDialog).getByText(/vacation-schedule-2026.xlsx/)).toBeInTheDocument();
   });
-
-  function makeServerJournalEntry(overrides?: Record<string, unknown>) {
-    return {
-      id: 501,
-      created_at: "2026-12-01T12:30:00Z",
-      user_id: 2,
-      user_name: "Ярослав Вотинов",
-      year: 2026,
-      department: "ИТ",
-      control_group_id: 10,
-      control_group_name: "Платёжный контур",
-      status_filter: "approved",
-      template: "1c-zup-3.1",
-      file_name: "server-schedule-2026.xlsx",
-      file_size: 2048,
-      download_url: null,
-      ...overrides,
-    };
-  }
 
   it("показывает сводку «согласовано / не согласовано» и серверный журнал выгрузок (R6)", async () => {
     journalHandler = (url, init) => {
@@ -374,9 +430,8 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
     expect(within(dialog).getByText("server-schedule-2026.xlsx")).toBeInTheDocument();
     expect(within(dialog).getByText("Сервер")).toBeInTheDocument();
     expect(within(dialog).queryByText(/Серверный журнал ещё не подключён/)).not.toBeInTheDocument();
-    expect(
-      within(dialog).getByText(/GET \/api\/v1\/reports\/export-journal/),
-    ).toBeInTheDocument();
+    expect(within(dialog).queryByText(/POST \/api\/v1\/reports\/export-journal/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/Локально/)).not.toBeInTheDocument();
   });
 
   it("показывает загрузку и пустое состояние серверного журнала (R6)", async () => {
@@ -445,52 +500,7 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
     expect(within(dialog).queryByText("Не удалось загрузить журнал выгрузок")).not.toBeInTheDocument();
   });
 
-  it("отправляет POST в серверный журнал после формирования Excel и обновляет журнал (R6)", async () => {
-    const created: Record<string, unknown>[] = [];
-    journalHandler = (url, init) => {
-      const method = init?.method ?? "GET";
-      if (method === "POST") {
-        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
-        created.push(body);
-        return jsonResponse(
-          makeServerJournalEntry({
-            id: 777,
-            created_at: "2026-12-02T09:00:00Z",
-            year: body.year,
-            department: body.department,
-            control_group_id: body.control_group_id,
-            control_group_name: "Все группы",
-            status_filter: body.status_filter,
-            template: body.template,
-            file_name: body.file_name,
-            file_size: body.file_size,
-          }),
-        );
-      }
-      if (method === "GET") {
-        return jsonResponse({
-          items: created.map((body, index) =>
-            makeServerJournalEntry({
-              id: 777 + index,
-              created_at: "2026-12-02T09:00:00Z",
-              year: body.year,
-              department: body.department,
-              control_group_id: body.control_group_id,
-              control_group_name: "Все группы",
-              status_filter: body.status_filter,
-              template: body.template,
-              file_name: body.file_name,
-              file_size: body.file_size,
-            }),
-          ),
-          total: created.length,
-          limit: 50,
-          offset: 0,
-        });
-      }
-      throw new Error(`Unexpected journal request: ${url.pathname}${url.search}`);
-    };
-
+  it("обновляет серверный журнал после формирования Excel без POST и localStorage (R6)", async () => {
     renderReports();
     await waitFor(() => {
       expect(screen.getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
@@ -500,18 +510,8 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
     await waitFor(() => {
       expect(screen.getByText("Excel сформирован")).toBeInTheDocument();
     });
-    await waitFor(() => {
-      expect(created).toHaveLength(1);
-    });
-    expect(created[0]).toEqual({
-      year: 2026,
-      department: null,
-      control_group_id: null,
-      status_filter: "approved",
-      template: "1c-zup-3.1",
-      file_name: "vacation-schedule-2026.xlsx",
-      file_size: expect.any(Number),
-    });
+    expect(journalPostRequests).toEqual([]);
+    expect(window.localStorage.getItem("vacation-planner:reports:export-journal")).toBeNull();
 
     await waitFor(() => {
       const lastCard = screen.getByRole("region", { name: "Последняя выгрузка" });

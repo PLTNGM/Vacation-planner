@@ -5,31 +5,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from src.models.calendar import DaySource, DayType
 
 
-class _HolidayInput(BaseModel):
-    """Общая схема валидации названия праздника."""
-
-    model_config = ConfigDict(str_strip_whitespace=True)
-
-    title: str = Field(min_length=1, max_length=255)
-
-
-class HolidayCreate(_HolidayInput):
-    """Схема создания праздника в справочнике."""
-
-
-class HolidayUpdate(_HolidayInput):
-    """Схема переименования праздника в справочнике."""
-
-
-class HolidayResponse(BaseModel):
-    """Схема праздника в ответе API."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    id: int
-    title: str
-
-
 class CalendarYearMetaResponse(BaseModel):
     """Схема метаданных ревизии календаря года."""
 
@@ -49,7 +24,7 @@ class CalendarDayResponse(BaseModel):
 
     day_date: date
     day_type: DayType
-    holiday: HolidayResponse | None
+    title: str | None
     transferred_from: date | None
     source: DaySource
     note: str | None
@@ -62,7 +37,7 @@ class CalendarDayCreate(BaseModel):
 
     day_date: date
     day_type: DayType
-    holiday_id: int | None = None
+    title: str | None = Field(default=None, max_length=255)
     transferred_from: date | None = None
     note: str | None = Field(default=None, max_length=255)
 
@@ -71,7 +46,7 @@ class CalendarDayUpdate(BaseModel):
     """Схема частичного обновления дня-исключения производственного календаря."""
 
     day_type: DayType | None = None
-    holiday_id: int | None = None
+    title: str | None = Field(default=None, max_length=255)
     transferred_from: date | None = None
     note: str | None = Field(default=None, max_length=255)
 

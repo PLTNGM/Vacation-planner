@@ -161,15 +161,10 @@ export type CalendarYearMetaResponse = {
   imported_at: string;
 };
 
-export type CalendarHolidayBriefResponse = {
-  id: number;
-  title: string;
-};
-
 export type CalendarDayResponse = {
   day_date: string;
   day_type: CalendarDayType;
-  holiday: CalendarHolidayBriefResponse | null;
+  title: string | null;
   transferred_from: string | null;
   source: CalendarDaySource;
   note: string | null;
@@ -198,14 +193,14 @@ export type CalendarQueryParams =
 export type CalendarDayCreate = {
   day_date: string;
   day_type: CalendarDayType;
-  holiday_id?: number | null;
+  title?: string | null;
   transferred_from?: string | null;
   note?: string | null;
 };
 
 export type CalendarDayUpdate = {
   day_type?: CalendarDayType | null;
-  holiday_id?: number | null;
+  title?: string | null;
   transferred_from?: string | null;
   note?: string | null;
 };
@@ -220,14 +215,6 @@ export type CalendarImportResponse = {
   deleted: number;
   skipped_manual: number;
   skipped_manual_dates: string[];
-};
-
-export type CalendarHolidayCreate = {
-  title: string;
-};
-
-export type CalendarHolidayUpdate = {
-  title: string;
 };
 
 export type CollisionNotificationSeverity = "potential" | "confirmed";
@@ -321,16 +308,19 @@ export type UnifiedNotificationType =
   | "import_failed";
 
 /**
- * Контракт workflow-уведомления для backend (#89):
+ * Единая запись ленты уведомлений (#107, #89):
  * GET /api/v1/notifications/feed → { items, total, unread_count, limit, offset }.
- * Поля записи: id, recipient_account_id, type, title, text, link, is_read, created_at, actor.
+ * Идентификатор — составная строка ("col:<id>" | "wf:<id>").
  */
 export type WorkflowNotificationType = Exclude<UnifiedNotificationType, "collision">;
 
+export type NotificationFeedSource = "collision" | "workflow";
+
 export type WorkflowNotificationResponse = {
-  id: number;
-  recipient_account_id: number | null;
-  type: WorkflowNotificationType;
+  id: string;
+  source: NotificationFeedSource;
+  entity_id: number;
+  type: UnifiedNotificationType;
   title: string;
   text: string;
   link: string | null;
@@ -348,11 +338,16 @@ export type WorkflowNotificationListResponse = {
 };
 
 export type WorkflowNotificationFeedParams = {
-  recipient_account_id?: number;
   is_read?: boolean;
-  type?: WorkflowNotificationType;
+  type?: UnifiedNotificationType;
   limit?: number;
   offset?: number;
+};
+
+export type NotificationFeedReadAllResponse = {
+  updated_count: number;
+  collision_updated_count: number;
+  workflow_updated_count: number;
 };
 
 export type EntityStatusFilter = "active" | "archived" | "all";
@@ -394,7 +389,7 @@ export type ControlGroupMemberResponse = {
   first_name: string;
   middle_name: string | null;
   full_name: string;
-  email: string;
+  email?: string | null;
   is_active: boolean;
   roles: RoleBriefResponse[];
 };
@@ -440,6 +435,37 @@ export type EmployeeResponse = {
   is_active: boolean;
   created_at: string;
   updated_at: string;
+};
+
+export type EmployeePublicResponse = {
+  id: number;
+  last_name: string;
+  first_name: string;
+  middle_name: string | null;
+  full_name: string;
+  department_id?: number | null;
+  department: string | null;
+  position_id?: number | null;
+  position: string | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ResponsibleManagerScopeTier = "groups" | "department" | "all" | "admin_fallback";
+
+export type ResponsibleManagerItem = {
+  account_id: number;
+  employee_id: number | null;
+  display_name: string;
+  system_role: SystemRole;
+  responsibility_scope: ResponsibilityScopeKind;
+};
+
+export type ResponsibleManagersResponse = {
+  employee_id: number;
+  scope_tier: ResponsibleManagerScopeTier;
+  items: ResponsibleManagerItem[];
 };
 
 export type EmployeeGroupAssignmentResponse = {
@@ -602,20 +628,41 @@ export type VacationBalanceAdjustmentCreate = {
   created_by_employee_id?: number | null;
 };
 
-export type VacationRequestStatus = "pending" | "approved" | "rejected" | "cancelled";
+export type VacationRequestStatus =
+  | "draft"
+  | "pending"
+  | "revision"
+  | "approved"
+  | "rejected"
+  | "withdrawn"
+  | "cancelled";
+
+export type VacationRequestPeriodResponse = {
+  id: number;
+  start_date: string;
+  end_date: string;
+  calendar_days: number;
+  vacation_days: number;
+  excluded_holidays: number;
+  unverified_years: number[];
+  needs_revision: boolean;
+  revision_note: string | null;
+  sort_order: number;
+};
 
 export type VacationRequestResponse = {
   id: number;
   employee_id: number;
   employee_full_name: string;
-  start_date: string;
-  end_date: string;
+  planning_year: number;
   status: VacationRequestStatus;
-  calendar_days: number;
-  vacation_days: number;
-  excluded_holidays: number;
+  periods: VacationRequestPeriodResponse[];
+  total_calendar_days: number;
+  total_vacation_days: number;
+  total_excluded_holidays: number;
   unverified_years: number[];
   comment: string | null;
+  submitted_at: string | null;
   reviewer_id: number | null;
   reviewer_full_name: string | null;
   reviewed_at: string | null;
@@ -633,6 +680,7 @@ export type VacationRequestListResponse = {
 
 export type VacationRequestListParams = {
   employee_id?: number;
+  planning_year?: number;
   status?: VacationRequestStatus;
   date_from?: string;
   date_to?: string;
@@ -650,69 +698,157 @@ export type VacationRequestApproveRequest = VacationRequestDecisionRequest & {
   force?: boolean;
 };
 
+export type RevisionReasonCode =
+  | "collision"
+  | "forbidden_dates"
+  | "min_continuous"
+  | "other";
+
+export type VacationRequestReturnRequest = {
+  reason: RevisionReasonCode;
+  period_ids: number[];
+  comment?: string | null;
+  reviewer_id?: number | null;
+};
+
+export type VacationRequestWithdrawRequest = {
+  comment?: string | null;
+};
+
 export type VacationRequestCancelRequest = {
   comment?: string | null;
   actor_employee_id?: number | null;
 };
 
-/** Целевой статус заявки сотрудника в multi-period модели (контракт #99). */
-export type EmployeeVacationStatus =
-  | "draft"
-  | "pending"
-  | "revision"
-  | "approved"
-  | "rejected"
-  | "cancelled"
-  | "withdrawn";
+/** Канонический статус заявки сотрудника (алиас VacationRequestStatus). */
+export type EmployeeVacationStatus = VacationRequestStatus;
 
 export type VacationPeriodPayload = {
   start_date: string;
   end_date: string;
 };
 
+export type VacationPeriodPatchPayload = VacationPeriodPayload & {
+  id?: number;
+};
+
 export type VacationRequestSubmitRequest = {
   comment?: string | null;
 };
 
-/** Контракт создания черновика заявки с несколькими периодами (#99). */
+/** Контракт создания черновика заявки с несколькими периодами (#104). */
 export type VacationRequestDraftCreateRequest = {
   employee_id: number;
   periods: VacationPeriodPayload[];
   comment?: string | null;
 };
 
-/** Контракт обновления черновика/заявки на доработке (#99). */
+/** Контракт обновления черновика/заявки на доработке (#104). */
 export type VacationRequestDraftUpdateRequest = {
-  periods?: VacationPeriodPayload[];
+  periods?: VacationPeriodPatchPayload[];
   comment?: string | null;
 };
 
-/** Сообщение ленты по заявке (контракт #99, request_messages). */
+/** Сообщение ленты по заявке (контракт #105, request_messages). */
 export type VacationRequestMessageResponse = {
   id: number;
   request_id: number;
-  author_id: number | null;
+  period_id: number | null;
+  author_account_id: number | null;
   author_name: string;
   author_role: "employee" | "manager" | "admin" | "system";
-  text: string;
   kind: "message" | "revision" | "comment";
+  reason: RevisionReasonCode | null;
+  text: string;
   created_at: string;
 };
 
 export type VacationRequestMessageCreateRequest = {
   text: string;
+  period_id?: number | null;
+  kind?: "message" | "comment";
 };
 
-/** Событие истории заявки (контракт #99 / R7). */
+export type AuditScope = "request" | "group" | "campaign";
+
+export type VacationRequestEventType =
+  | "created"
+  | "submitted"
+  | "resubmitted"
+  | "period_changed"
+  | "message"
+  | "comment"
+  | "returned"
+  | "approved"
+  | "approved_with_reason"
+  | "rejected"
+  | "withdrawn"
+  | "approval_cancelled"
+  | "cancelled";
+
+export type ControlGroupEventType =
+  | "created"
+  | "updated"
+  | "archived"
+  | "member_added"
+  | "member_removed"
+  | "role_changed";
+
+/** Событие истории заявки (контракт #106, vacation_request_events). */
 export type VacationRequestHistoryEventResponse = {
-  id: number | string;
+  id: number;
   request_id: number;
-  event_type: string;
-  author_id: number | null;
-  author_name: string;
+  event_type: VacationRequestEventType;
+  actor_account_id: number | null;
+  actor_display_name: string | null;
   comment: string | null;
   payload: Record<string, unknown>;
+  is_draft_event: boolean;
   created_at: string;
+};
+
+/** Событие истории контрольной группы (контракт #106, control_group_events). */
+export type ControlGroupHistoryEventResponse = {
+  id: number;
+  control_group_id: number;
+  event_type: ControlGroupEventType;
+  actor_account_id: number | null;
+  actor_display_name: string | null;
+  payload: Record<string, unknown>;
+  created_at: string;
+};
+
+export type AuditProtocolItemResponse = {
+  id: number;
+  scope: AuditScope;
+  entity_id: number;
+  entity_title: string | null;
+  event_type: string;
+  actor_account_id: number | null;
+  actor_display_name: string | null;
+  comment: string | null;
+  payload: Record<string, unknown>;
+  is_draft_event: boolean;
+  created_at: string;
+};
+
+export type AuditProtocolParams = {
+  scope?: AuditScope;
+  entity_id?: number;
+  type?: string;
+  author_id?: number;
+  date_from?: string;
+  date_to?: string;
+  limit?: number;
+  offset?: number;
+};
+
+export type AuditProtocolResponse = {
+  schema_version: "1.0";
+  items: AuditProtocolItemResponse[];
+  total: number;
+  limit: number;
+  offset: number;
 };
 
 export type VacationCalculateRequest = {
@@ -739,8 +875,9 @@ export type VacationCalculateResponse = {
   unverified_years: number[];
 };
 
-export type CollisionPreviewRequest = VacationPeriodPayload & {
+export type CollisionPreviewRequest = {
   employee_id: number;
+  periods: VacationPeriodPayload[];
   exclude_request_id?: number | null;
   target_status?: "pending" | "approved";
 };
@@ -786,8 +923,10 @@ export type CollisionSeverity = "potential" | "confirmed" | "warning";
 export type CollisionParticipantResponse = {
   employee_id: number;
   full_name: string;
-  request_id: number;
+  request_id: number | null;
+  period_id?: number | null;
   request_status: VacationRequestStatus;
+  is_read_only?: boolean;
 };
 
 export type CollisionIntervalResponse = {
@@ -805,10 +944,11 @@ export type CollisionIntervalResponse = {
   participants: CollisionParticipantResponse[];
 };
 
-export type GanttVacationStatus = VacationRequestStatus | "revision" | "draft";
+export type GanttVacationStatus = VacationRequestStatus;
 
 export type GanttVacationBarResponse = {
   request_id: number;
+  period_id?: number;
   start_date: string;
   end_date: string;
   display_start_date: string;
@@ -828,7 +968,8 @@ export type GanttMemberResponse = {
   primary_color: string;
   roles: RoleBriefResponse[];
   vacations: GanttVacationBarResponse[];
-  compliance: EmployeeComplianceResponse;
+  compliance: EmployeeComplianceResponse | null;
+  is_read_only?: boolean;
 };
 
 export type ControlGroupGanttResponse = {

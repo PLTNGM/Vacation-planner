@@ -1,8 +1,8 @@
 import type { ExportJournalEntryResponse } from "@/entities/report";
-import { isApiError } from "@/shared/api/errors";
 import type {
   ControlGroupListItemResponse,
   EmployeeResponse,
+  VacationRequestPeriodResponse,
   VacationRequestResponse,
   VacationRequestStatus,
 } from "@/shared/api/types";
@@ -41,6 +41,7 @@ export const DEFAULT_REPORT_FILTERS: Omit<ReportFilters, "year"> = {
 
 export type ReportRow = {
   request: VacationRequestResponse;
+  period: VacationRequestPeriodResponse;
   employee: EmployeeResponse;
 };
 
@@ -57,16 +58,26 @@ export type ReportDataset = {
 };
 
 export function statusesForFilter(
-  filter: ReportStatusFilter,
+  filter: string,
 ): VacationRequestStatus[] {
-  return filter === "approved" ? ["approved"] : ["approved", "pending"];
+  if (filter === "approved") return ["approved"];
+  if (filter === "approved_pending") return ["approved", "pending"];
+  const known = new Set<VacationRequestStatus>(["pending", "approved", "rejected", "cancelled"]);
+  const parsed = filter
+    .split(",")
+    .map((item) => item.trim())
+    .filter((item): item is VacationRequestStatus => known.has(item as VacationRequestStatus));
+  return parsed.length > 0 ? parsed : ["approved"];
 }
 
 export function reportStatusCodeLabel(status: string): string {
   const labels: Record<string, string> = {
-    approved: "Согласован",
+    draft: "Черновик",
     pending: "На согласовании",
+    revision: "На доработке",
+    approved: "Согласован",
     rejected: "Отклонён",
+    withdrawn: "Отозван",
     cancelled: "Отменён",
   };
   return labels[status] ?? status;
@@ -98,14 +109,16 @@ export function buildReportDataset(params: {
   const scopedRequests: ReportRow[] = [];
 
   for (const request of requests) {
-    if (request.start_date > yearEnd || request.end_date < yearStart) continue;
     const employee = employeeById.get(request.employee_id);
     if (!employee) continue;
     if (departmentFilter && normalize(employee.department) !== departmentFilter) continue;
     if (filters.controlGroupId != null) {
       if (!groupMemberIds || !groupMemberIds.has(employee.id)) continue;
     }
-    scopedRequests.push({ request, employee });
+    for (const period of request.periods) {
+      if (period.start_date > yearEnd || period.end_date < yearStart) continue;
+      scopedRequests.push({ request, period, employee });
+    }
   }
 
   const sortRows = (left: ReportRow, right: ReportRow): number => {
@@ -126,10 +139,11 @@ export function buildReportDataset(params: {
     );
     if (byMiddle !== 0) return byMiddle;
     if (left.employee.id !== right.employee.id) return left.employee.id - right.employee.id;
-    if (left.request.start_date !== right.request.start_date) {
-      return left.request.start_date < right.request.start_date ? -1 : 1;
+    if (left.period.start_date !== right.period.start_date) {
+      return left.period.start_date < right.period.start_date ? -1 : 1;
     }
-    return left.request.id - right.request.id;
+    if (left.request.id !== right.request.id) return left.request.id - right.request.id;
+    return left.period.id - right.period.id;
   };
 
   scopedRequests.sort(sortRows);
@@ -213,8 +227,6 @@ export function formatFileSize(bytes: number): string {
   return `${(kb / 1024).toFixed(1)} МБ`;
 }
 
-export type ExportJournalSource = "server" | "local";
-
 export type ExportJournalEntry = {
   id: string;
   createdAt: string;
@@ -223,56 +235,14 @@ export type ExportJournalEntry = {
   department: string;
   controlGroupId: number | null;
   controlGroupName: string;
-  statusFilter: ReportStatusFilter;
+  statusFilter: string;
   template: string;
   fileName: string;
   fileSize: number;
-  /** Откуда получена запись: серверный журнал или локальный fallback. */
-  source: ExportJournalSource;
+  downloadUrl: string | null;
 };
 
-export const LOCAL_JOURNAL_NOTE =
-  "Локальный журнал (временно): серверный журнал выгрузок ещё не подключён, записи хранятся только на этом устройстве.";
-
-const JOURNAL_KEY = "vacation-planner:reports:export-journal";
-const JOURNAL_LIMIT = 50;
-
-export function readExportJournal(): ExportJournalEntry[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = window.localStorage.getItem(JOURNAL_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter(
-        (item): item is Omit<ExportJournalEntry, "source"> =>
-          Boolean(item) &&
-          typeof item === "object" &&
-          typeof (item as ExportJournalEntry).fileName === "string" &&
-          typeof (item as ExportJournalEntry).createdAt === "string",
-      )
-      .map((item) => ({ ...item, source: "local" as const }));
-  } catch {
-    return [];
-  }
-}
-
-export function appendExportJournal(
-  entry: ExportJournalEntry,
-): ExportJournalEntry[] {
-  const current = readExportJournal();
-  const normalized: ExportJournalEntry = { ...entry, source: "local" };
-  const next = [normalized, ...current].slice(0, JOURNAL_LIMIT);
-  try {
-    window.localStorage.setItem(JOURNAL_KEY, JSON.stringify(next));
-  } catch {
-    // localStorage может быть недоступен — журнал остаётся в памяти страницы.
-  }
-  return next;
-}
-
-/** Преобразует запись серверного журнала (контракт R6) в модель UI. */
+/** Преобразует запись серверного журнала (R6) в модель UI. */
 export function mapServerJournalEntry(entry: ExportJournalEntryResponse): ExportJournalEntry {
   return {
     id: String(entry.id),
@@ -282,22 +252,12 @@ export function mapServerJournalEntry(entry: ExportJournalEntryResponse): Export
     department: entry.department ?? "",
     controlGroupId: entry.control_group_id,
     controlGroupName: entry.control_group_name ?? "Все группы",
-    statusFilter:
-      entry.status_filter === "approved_pending" ? "approved_pending" : "approved",
+    statusFilter: entry.status_filter,
     template: entry.template,
     fileName: entry.file_name,
     fileSize: entry.file_size,
-    source: "server",
+    downloadUrl: entry.download_url,
   };
-}
-
-/**
- * Серверный журнал ещё не реализован (404/405/501 или сетевой сбой без ответа API) —
- * в этом случае показываем локальный fallback с явной пометкой.
- */
-export function isExportJournalUnavailableError(error: unknown): boolean {
-  if (!isApiError(error)) return true;
-  return error.status === 404 || error.status === 405 || error.status === 501;
 }
 
 export function buildReportQueryString(filters: ReportFilters): string {
@@ -351,11 +311,15 @@ export function groupNameFor(
   );
 }
 
-export function statusLabelFor(filter: ReportStatusFilter): string {
-  return (
-    REPORT_STATUS_OPTIONS.find((option) => option.value === filter)?.label ??
-    "Только согласованные"
-  );
+export function statusLabelFor(filter: string): string {
+  const matched = REPORT_STATUS_OPTIONS.find((option) => option.value === filter);
+  if (matched) return matched.label;
+  const labels = filter
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .map(reportStatusCodeLabel);
+  return labels.length > 0 ? labels.join(", ") : "Только согласованные";
 }
 
 export function templateLabelFor(template: string): string {
@@ -367,5 +331,5 @@ export function formatReportGeneratedAt(iso: string): string {
 }
 
 export function formatPendingDateRange(row: ReportRow): string {
-  return `${formatDateRu(row.request.start_date)} — ${formatDateRu(row.request.end_date)}`;
+  return `${formatDateRu(row.period.start_date)} — ${formatDateRu(row.period.end_date)}`;
 }

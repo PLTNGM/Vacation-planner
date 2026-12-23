@@ -1,41 +1,46 @@
 import { getCampaignTrackedFieldLabel } from "@/entities/campaign";
-import type { AuditEvent } from "@/features/manager-workflow";
 import type {
+  AuditProtocolItemResponse,
+  AuditScope,
   CampaignDetailResponse,
-  ControlGroupListItemResponse,
-  VacationRequestResponse,
+  ControlGroupHistoryEventResponse,
+  VacationRequestHistoryEventResponse,
 } from "@/shared/api/types";
 import { formatDateRu } from "@/shared/lib/date";
 
-export type HistoryScope = "request" | "group" | "campaign";
+export type HistoryScope = AuditScope;
 
 export type HistoryEventType =
   | "created"
   | "submitted"
-  | "comment"
-  | "message"
-  | "period_changed"
-  | "returned"
   | "resubmitted"
+  | "period_changed"
+  | "message"
+  | "comment"
+  | "returned"
   | "approved"
   | "approved_with_reason"
   | "rejected"
+  | "withdrawn"
   | "approval_cancelled"
-  | "status_changed"
-  | "group_created"
-  | "group_updated"
-  | "campaign_created"
-  | "campaign_updated"
-  | "campaign_published"
-  | "campaign_completed";
+  | "cancelled"
+  | "updated"
+  | "archived"
+  | "member_added"
+  | "member_removed"
+  | "role_changed"
+  | "published"
+  | "completed";
 
-export type HistoryEventSource = "api" | "mock" | "demo";
+export type HistoryEventSource = "api";
 
 export type HistoryEvent = {
   id: string;
+  scope: HistoryScope;
   type: HistoryEventType;
   title: string;
   description: string | null;
+  authorId: number | null;
   authorName: string;
   createdAt: string;
   source: HistoryEventSource;
@@ -44,16 +49,21 @@ export type HistoryEvent = {
   campaignId?: number | null;
 };
 
+export type HistoryAuthorOption = {
+  id: string;
+  name: string;
+};
+
 export type HistoryFilters = {
   type: HistoryEventType | "all";
-  author: string;
+  authorId: string;
   dateFrom: string;
   dateTo: string;
 };
 
 export const DEFAULT_HISTORY_FILTERS: HistoryFilters = {
   type: "all",
-  author: "all",
+  authorId: "all",
   dateFrom: "",
   dateTo: "",
 };
@@ -65,24 +75,26 @@ export const HISTORY_SCOPE_LABELS: Record<HistoryScope, string> = {
 };
 
 export const HISTORY_EVENT_TYPE_LABELS: Record<HistoryEventType, string> = {
-  created: "Создание заявки",
+  created: "Создание",
   submitted: "Отправка заявки",
-  comment: "Комментарий",
-  message: "Сообщение руководителя",
-  period_changed: "Изменение периода",
-  returned: "Возврат на доработку",
   resubmitted: "Повторная отправка заявки",
+  period_changed: "Изменение периода",
+  message: "Сообщение",
+  comment: "Комментарий",
+  returned: "Возврат на доработку",
   approved: "Согласование",
   approved_with_reason: "Согласование с обоснованием",
   rejected: "Отказ",
+  withdrawn: "Отзыв заявки",
   approval_cancelled: "Отмена согласования",
-  status_changed: "Изменение статуса",
-  group_created: "Создание группы",
-  group_updated: "Изменение группы",
-  campaign_created: "Создание кампании",
-  campaign_updated: "Изменение кампании",
-  campaign_published: "Публикация кампании",
-  campaign_completed: "Завершение кампании",
+  cancelled: "Отмена",
+  updated: "Обновление",
+  archived: "Архивация",
+  member_added: "Добавление участника",
+  member_removed: "Исключение участника",
+  role_changed: "Изменение ролей",
+  published: "Публикация кампании",
+  completed: "Завершение кампании",
 };
 
 export const HISTORY_TYPE_FILTER_OPTIONS: {
@@ -95,25 +107,13 @@ export const HISTORY_TYPE_FILTER_OPTIONS: {
 
 export const HISTORY_SOURCE_LABELS: Record<HistoryEventSource, string> = {
   api: "API",
-  mock: "Демо (mock-сессия)",
-  demo: "Макет (нужен backend)",
 };
 
-/**
- * Явные требования к backend для полноценного журнала аудита (R7).
- * Отображаются на странице истории и фиксируются в PR.
- */
-export const HISTORY_BACKEND_REQUIREMENTS: Record<HistoryScope, string> = {
-  request:
-    "Backend: добавить GET /api/v1/vacation-requests/{id}/history с полями id, request_id, event_type, author_id, author_name, comment, payload, created_at, а также поля submitted_at, period_changes, workflow_status. Сейчас события строятся из created_at, reviewer/reviewed_at/decision_comment и локального mock-слоя текущей сессии.",
-  group:
-    "Backend: добавить GET /api/v1/control-groups/{id}/history с полями id, control_group_id, event_type (created/updated/member_added/member_removed/role_changed), author_id, author_name, payload, created_at. Сейчас доступны только created_at/updated_at группы, mock-события текущей сессии и макетные события.",
-  campaign:
-    "Backend: кампания уже отдаёт реальные события GET /api/v1/campaigns/{id} (events[]: id, event_type, actor_account_id, actor_display_name, comment, changes, created_at). Для единого протокола потребуется общий эндпоинт GET /api/v1/audit/protocol?scope=&entity_id=&type=&author=&date_from=&date_to=.",
+const GROUP_FIELD_LABELS: Record<string, string> = {
+  name: "Название",
+  description: "Описание",
+  is_active: "Активность",
 };
-
-export const HISTORY_PROTOCOL_CONTRACT_NOTE =
-  "Выгрузка протокола формируется на клиенте в JSON (schema_version 1.0). Ожидаемый серверный контракт: GET /api/v1/audit/protocol с фильтрами scope, entity_id, type, author, date_from, date_to и тем же форматом ответа.";
 
 function eventTimestamp(iso: string): number {
   const timestamp = Date.parse(iso);
@@ -121,198 +121,243 @@ function eventTimestamp(iso: string): number {
 }
 
 function sortHistoryEvents(events: HistoryEvent[]): HistoryEvent[] {
-  return events
-    .map((event, index) => ({ event, index }))
-    .sort((left, right) => {
-      const diff = eventTimestamp(right.event.createdAt) - eventTimestamp(left.event.createdAt);
-      if (diff !== 0) return diff;
-      return left.index - right.index;
+  return [...events].sort((left, right) => {
+    const diff = eventTimestamp(right.createdAt) - eventTimestamp(left.createdAt);
+    if (diff !== 0) return diff;
+    const scopeCmp = left.scope.localeCompare(right.scope);
+    if (scopeCmp !== 0) return scopeCmp;
+    return right.id.localeCompare(left.id);
+  });
+}
+
+function normalizeEventType(rawType: string): HistoryEventType {
+  return rawType in HISTORY_EVENT_TYPE_LABELS ? (rawType as HistoryEventType) : "updated";
+}
+
+function formatEventTitle(scope: HistoryScope, type: HistoryEventType): string {
+  if (scope === "request") {
+    switch (type) {
+      case "created":
+        return "Заявка создана";
+      case "submitted":
+        return "Заявка отправлена на согласование";
+      case "resubmitted":
+        return "Заявка отправлена повторно";
+      case "period_changed":
+        return "Периоды заявки изменены";
+      case "message":
+        return "Сообщение по заявке";
+      case "comment":
+        return "Комментарий к заявке";
+      case "returned":
+        return "Заявка возвращена на доработку";
+      case "approved":
+        return "Заявка согласована";
+      case "approved_with_reason":
+        return "Согласовано с обоснованием";
+      case "rejected":
+        return "Заявка отклонена";
+      case "withdrawn":
+        return "Заявка отозвана";
+      case "approval_cancelled":
+        return "Согласование отменено";
+      case "cancelled":
+        return "Заявка отменена";
+      default:
+        return HISTORY_EVENT_TYPE_LABELS[type];
+    }
+  }
+  if (scope === "group") {
+    switch (type) {
+      case "created":
+        return "Контрольная группа создана";
+      case "updated":
+        return "Контрольная группа обновлена";
+      case "archived":
+        return "Контрольная группа архивирована";
+      case "member_added":
+        return "Добавлен участник";
+      case "member_removed":
+        return "Участник исключён";
+      case "role_changed":
+        return "Изменены роли участника";
+      default:
+        return HISTORY_EVENT_TYPE_LABELS[type];
+    }
+  }
+  switch (type) {
+    case "created":
+      return "Кампания создана";
+    case "updated":
+      return "Параметры кампании изменены";
+    case "published":
+      return "Кампания опубликована";
+    case "completed":
+      return "Кампания завершена";
+    default:
+      return HISTORY_EVENT_TYPE_LABELS[type];
+  }
+}
+
+function formatPeriodsSummary(rawPeriods: unknown): string | null {
+  if (!Array.isArray(rawPeriods) || rawPeriods.length === 0) return null;
+  const formatted = rawPeriods
+    .map((item) => {
+      if (!item || typeof item !== "object") return null;
+      const start = (item as Record<string, unknown>).start_date;
+      const end = (item as Record<string, unknown>).end_date;
+      if (typeof start !== "string" || typeof end !== "string") return null;
+      return start === end
+        ? formatDateRu(start)
+        : `${formatDateRu(start)} — ${formatDateRu(end)}`;
     })
-    .map(({ event }) => event);
+    .filter((value): value is string => value !== null);
+  return formatted.length > 0 ? `Периоды: ${formatted.join("; ")}` : null;
 }
 
-function periodDescription(startDate?: string, endDate?: string): string {
-  if (!startDate || !endDate) return "";
-  return startDate === endDate
-    ? `Период: ${formatDateRu(startDate)}`
-    : `Период: ${formatDateRu(startDate)} — ${formatDateRu(endDate)}`;
+function formatChangesDiff(
+  rawChanges: unknown,
+  labelResolver: (field: string) => string,
+): string | null {
+  if (!rawChanges || typeof rawChanges !== "object") return null;
+  const entries = Object.entries(rawChanges as Record<string, unknown>);
+  if (entries.length === 0) return null;
+  const lines = entries
+    .map(([field, diff]) => {
+      if (!diff || typeof diff !== "object") return null;
+      const oldVal = (diff as Record<string, unknown>).old;
+      const newVal = (diff as Record<string, unknown>).new;
+      return `${labelResolver(field)}: ${String(oldVal ?? "—")} → ${String(newVal ?? "—")}`;
+    })
+    .filter((value): value is string => value !== null);
+  return lines.length > 0 ? lines.join("; ") : null;
 }
 
-function mapAuditEvent(event: AuditEvent, source: HistoryEventSource = "mock"): HistoryEvent {
-  const type = (event.type in HISTORY_EVENT_TYPE_LABELS
-    ? event.type
-    : "status_changed") as HistoryEventType;
-  return {
-    id: event.id,
-    type,
-    title: event.title,
-    description: event.description,
-    authorName: event.authorName,
-    createdAt: event.createdAt,
-    source,
-    requestId: event.requestId,
-    groupId: event.groupId,
-  };
-}
-
-export function buildRequestHistoryEvents(input: {
-  requestId: number | null;
-  request: VacationRequestResponse | null;
-  employeeName: string | null;
-  mockEvents: readonly AuditEvent[];
-}): HistoryEvent[] {
-  const { requestId, request, employeeName, mockEvents } = input;
-  const events: HistoryEvent[] = [];
-
-  if (request) {
-    const name = employeeName ?? request.employee_full_name;
-    const period = periodDescription(request.start_date, request.end_date);
-
-    events.push({
-      id: `api-request-${request.id}-created`,
-      type: "created",
-      title: "Заявка создана",
-      description: period || null,
-      authorName: name,
-      createdAt: request.created_at,
-      source: "api",
-      requestId: request.id,
-    });
-
-    events.push({
-      id: `demo-request-${request.id}-submitted`,
-      type: "submitted",
-      title: "Заявка отправлена на согласование",
-      description:
-        "Поле submitted_at отсутствует в API — показана дата создания заявки. Требуется поле submitted_at в контракте заявки.",
-      authorName: name,
-      createdAt: request.created_at,
-      source: "demo",
-      requestId: request.id,
-    });
-
-    if (request.comment) {
-      events.push({
-        id: `api-request-${request.id}-comment`,
-        type: "comment",
-        title: "Комментарий сотрудника",
-        description: request.comment,
-        authorName: name,
-        createdAt: request.created_at,
-        source: "api",
-        requestId: request.id,
-      });
-    }
-
-    if (request.reviewed_at) {
-      const reviewer = request.reviewer_full_name ?? "Руководитель";
-      const decisionDescription = request.decision_comment
-        ? `Комментарий: ${request.decision_comment}`
-        : null;
-      if (request.status === "approved") {
-        const withReason = Boolean(request.decision_comment?.trim());
-        events.push({
-          id: `api-request-${request.id}-approved`,
-          type: withReason ? "approved_with_reason" : "approved",
-          title: withReason ? "Согласовано с обоснованием" : "Заявка согласована",
-          description: decisionDescription,
-          authorName: reviewer,
-          createdAt: request.reviewed_at,
-          source: "api",
-          requestId: request.id,
-        });
-      } else if (request.status === "rejected") {
-        events.push({
-          id: `api-request-${request.id}-rejected`,
-          type: "rejected",
-          title: "Заявка отклонена",
-          description: decisionDescription,
-          authorName: reviewer,
-          createdAt: request.reviewed_at,
-          source: "api",
-          requestId: request.id,
-        });
-      } else if (request.status === "cancelled") {
-        events.push({
-          id: `api-request-${request.id}-cancelled`,
-          type: "approval_cancelled",
-          title: "Заявка отозвана",
-          description: decisionDescription,
-          authorName: reviewer,
-          createdAt: request.reviewed_at,
-          source: "api",
-          requestId: request.id,
-        });
-      }
-    }
-  }
-
-  for (const auditEvent of mockEvents) {
-    if (requestId != null && auditEvent.requestId !== requestId) continue;
-    if (requestId == null) continue;
-    events.push(mapAuditEvent(auditEvent));
-  }
-
-  return sortHistoryEvents(events);
-}
-
-export function buildGroupHistoryEvents(input: {
-  group: ControlGroupListItemResponse | null;
-  mockEvents: readonly AuditEvent[];
-}): HistoryEvent[] {
-  const { group, mockEvents } = input;
-  const events: HistoryEvent[] = [];
-
-  if (group) {
-    events.push({
-      id: `demo-group-${group.id}-created`,
-      type: "group_created",
-      title: `Контрольная группа «${group.name}» создана`,
-      description:
-        "Событие восстановлено по полю created_at группы. Состав участников и роли в событии недоступны — требуется журнал аудита контрольной группы.",
-      authorName: "Система",
-      createdAt: group.created_at,
-      source: "demo",
-      groupId: group.id,
-    });
-
-    if (group.updated_at && group.updated_at !== group.created_at) {
-      events.push({
-        id: `demo-group-${group.id}-updated`,
-        type: "group_updated",
-        title: `Контрольная группа «${group.name}» обновлена`,
-        description:
-          "Доступно только поле updated_at без перечня изменений. Требуется GET /api/v1/control-groups/{id}/history.",
-        authorName: "Система",
-        createdAt: group.updated_at,
-        source: "demo",
-        groupId: group.id,
-      });
-    }
-
-    for (const auditEvent of mockEvents) {
-      if (auditEvent.groupId !== group.id) continue;
-      events.push(mapAuditEvent(auditEvent));
-    }
-  }
-
-  return sortHistoryEvents(events);
-}
-
-function campaignEventDescription(event: CampaignDetailResponse["events"][number]): string | null {
+function formatRequestDescription(
+  eventType: HistoryEventType,
+  comment: string | null,
+  payload: Record<string, unknown>,
+): string | null {
   const parts: string[] = [];
-  if (event.comment?.trim()) {
-    parts.push(event.comment.trim());
+  if (comment?.trim()) parts.push(comment.trim());
+  if (eventType === "returned" && Array.isArray(payload.period_ids) && payload.period_ids.length > 0) {
+    parts.push(`Периоды (ID): ${payload.period_ids.join(", ")}`);
   }
-  const changes = Object.entries(event.changes ?? {});
-  if (changes.length > 0) {
-    const lines = changes.map(([field, diff]) => {
-      const label = getCampaignTrackedFieldLabel(field);
-      return `${label}: ${String(diff.old)} → ${String(diff.new)}`;
-    });
-    parts.push(lines.join("; "));
+  const newPeriods = formatPeriodsSummary(payload.new_periods ?? payload.periods);
+  if (newPeriods && (eventType === "created" || eventType === "period_changed")) {
+    parts.push(newPeriods);
   }
   return parts.length > 0 ? parts.join(". ") : null;
+}
+
+function formatGroupDescription(
+  eventType: HistoryEventType,
+  payload: Record<string, unknown>,
+): string | null {
+  const parts: string[] = [];
+  const employeeName = payload.employee_full_name;
+  if (typeof employeeName === "string" && employeeName.trim()) {
+    parts.push(`Сотрудник: ${employeeName.trim()}`);
+  }
+  if (eventType === "member_added" && Array.isArray(payload.role_names) && payload.role_names.length > 0) {
+    parts.push(`Роли: ${payload.role_names.join(", ")}`);
+  }
+  if (eventType === "role_changed") {
+    const oldRoles = Array.isArray(payload.old_role_names) ? payload.old_role_names.join(", ") : "";
+    const newRoles = Array.isArray(payload.new_role_names) ? payload.new_role_names.join(", ") : "";
+    if (oldRoles || newRoles) {
+      parts.push(`Роли: ${oldRoles || "—"} → ${newRoles || "—"}`);
+    }
+  }
+  if (eventType === "created" && typeof payload.name === "string" && payload.name.trim()) {
+    parts.push(`Название: ${payload.name.trim()}`);
+  }
+  const diff = formatChangesDiff(payload.changes, (field) => GROUP_FIELD_LABELS[field] ?? field);
+  if (diff) parts.push(diff);
+  return parts.length > 0 ? parts.join(". ") : null;
+}
+
+function formatCampaignDescription(
+  comment: string | null,
+  changes: Record<string, unknown>,
+): string | null {
+  const parts: string[] = [];
+  if (comment?.trim()) parts.push(comment.trim());
+  const diff = formatChangesDiff(changes, getCampaignTrackedFieldLabel);
+  if (diff) parts.push(diff);
+  return parts.length > 0 ? parts.join(". ") : null;
+}
+
+export function mapRequestHistoryEvents(
+  events: readonly VacationRequestHistoryEventResponse[],
+): HistoryEvent[] {
+  const mapped: HistoryEvent[] = events.map((event) => {
+    const type = normalizeEventType(event.event_type);
+    return {
+      id: `request-${event.id}`,
+      scope: "request",
+      type,
+      title: formatEventTitle("request", type),
+      description: formatRequestDescription(type, event.comment, event.payload),
+      authorId: event.actor_account_id,
+      authorName: event.actor_display_name ?? "Система",
+      createdAt: event.created_at,
+      source: "api",
+      requestId: event.request_id,
+    };
+  });
+  return sortHistoryEvents(mapped);
+}
+
+export function mapGroupHistoryEvents(
+  events: readonly ControlGroupHistoryEventResponse[],
+): HistoryEvent[] {
+  const mapped: HistoryEvent[] = events.map((event) => {
+    const type = normalizeEventType(event.event_type);
+    return {
+      id: `group-${event.id}`,
+      scope: "group",
+      type,
+      title: formatEventTitle("group", type),
+      description: formatGroupDescription(type, event.payload),
+      authorId: event.actor_account_id,
+      authorName: event.actor_display_name ?? "Система",
+      createdAt: event.created_at,
+      source: "api",
+      groupId: event.control_group_id,
+    };
+  });
+  return sortHistoryEvents(mapped);
+}
+
+export function mapAuditProtocolItems(
+  items: readonly AuditProtocolItemResponse[],
+): HistoryEvent[] {
+  return items.map((item) => {
+    const type = normalizeEventType(item.event_type);
+    let description: string | null = null;
+    if (item.scope === "request") {
+      description = formatRequestDescription(type, item.comment, item.payload);
+    } else if (item.scope === "group") {
+      description = formatGroupDescription(type, item.payload);
+    } else {
+      description = formatCampaignDescription(item.comment, item.payload);
+    }
+    return {
+      id: `${item.scope}-${item.id}`,
+      scope: item.scope,
+      type,
+      title: formatEventTitle(item.scope, type),
+      description,
+      authorId: item.actor_account_id,
+      authorName: item.actor_display_name ?? "Система",
+      createdAt: item.created_at,
+      source: "api",
+      requestId: item.scope === "request" ? item.entity_id : null,
+      groupId: item.scope === "group" ? item.entity_id : null,
+      campaignId: item.scope === "campaign" ? item.entity_id : null,
+    };
+  });
 }
 
 export function buildCampaignHistoryEvents(
@@ -320,18 +365,14 @@ export function buildCampaignHistoryEvents(
 ): HistoryEvent[] {
   if (!campaign) return [];
   const events: HistoryEvent[] = campaign.events.map((event) => {
-    const typeByEvent = {
-      created: "campaign_created",
-      updated: "campaign_updated",
-      published: "campaign_published",
-      completed: "campaign_completed",
-    } as const;
-    const type = typeByEvent[event.event_type] ?? "campaign_updated";
+    const type = normalizeEventType(event.event_type);
     return {
-      id: `campaign-${campaign.id}-event-${event.id}`,
+      id: `campaign-${event.id}`,
+      scope: "campaign",
       type,
-      title: eventTitleForCampaign(type),
-      description: campaignEventDescription(event),
+      title: formatEventTitle("campaign", type),
+      description: formatCampaignDescription(event.comment, event.changes),
+      authorId: event.actor_account_id,
       authorName: event.actor_display_name ?? "Система",
       createdAt: event.created_at,
       source: "api",
@@ -341,45 +382,17 @@ export function buildCampaignHistoryEvents(
   return sortHistoryEvents(events);
 }
 
-function eventTitleForCampaign(type: HistoryEvent["type"]): string {
-  switch (type) {
-    case "campaign_created":
-      return "Кампания создана";
-    case "campaign_published":
-      return "Кампания опубликована";
-    case "campaign_completed":
-      return "Кампания завершена";
-    default:
-      return "Параметры кампании изменены";
+export function getHistoryAuthorOptions(events: readonly HistoryEvent[]): HistoryAuthorOption[] {
+  const byId = new Map<string, string>();
+  for (const event of events) {
+    if (event.authorId != null) {
+      const key = String(event.authorId);
+      if (!byId.has(key)) byId.set(key, event.authorName);
+    }
   }
-}
-
-function localDatePart(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso.slice(0, 10);
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${date.getFullYear()}-${month}-${day}`;
-}
-
-export function filterHistoryEvents(
-  events: readonly HistoryEvent[],
-  filters: HistoryFilters,
-): HistoryEvent[] {
-  return events.filter((event) => {
-    if (filters.type !== "all" && event.type !== filters.type) return false;
-    if (filters.author !== "all" && event.authorName !== filters.author) return false;
-    const date = localDatePart(event.createdAt);
-    if (filters.dateFrom && date < filters.dateFrom) return false;
-    if (filters.dateTo && date > filters.dateTo) return false;
-    return true;
-  });
-}
-
-export function getHistoryAuthors(events: readonly HistoryEvent[]): string[] {
-  return Array.from(new Set(events.map((event) => event.authorName))).sort((left, right) =>
-    left.localeCompare(right, "ru"),
-  );
+  return Array.from(byId.entries())
+    .map(([id, name]) => ({ id, name }))
+    .sort((left, right) => left.name.localeCompare(right.name, "ru"));
 }
 
 export type HistoryProtocol = {
@@ -387,8 +400,14 @@ export type HistoryProtocol = {
   generated_at: string;
   scope: HistoryScope;
   entity: { id: number | null; title: string };
-  filters: HistoryFilters;
-  events: HistoryEvent[];
+  filters: {
+    type: HistoryEventType | "all";
+    author_id: number | null;
+    date_from: string;
+    date_to: string;
+  };
+  total: number;
+  items: AuditProtocolItemResponse[];
 };
 
 export function buildHistoryProtocol(input: {
@@ -396,15 +415,26 @@ export function buildHistoryProtocol(input: {
   scope: HistoryScope;
   entity: { id: number | null; title: string };
   filters: HistoryFilters;
-  events: readonly HistoryEvent[];
+  total: number;
+  items: readonly AuditProtocolItemResponse[];
 }): HistoryProtocol {
+  const authorId =
+    input.filters.authorId !== "all" && /^\d+$/.test(input.filters.authorId)
+      ? Number(input.filters.authorId)
+      : null;
   return {
     schema_version: "1.0",
     generated_at: input.generatedAt ?? new Date().toISOString(),
     scope: input.scope,
     entity: input.entity,
-    filters: input.filters,
-    events: [...input.events],
+    filters: {
+      type: input.filters.type,
+      author_id: authorId,
+      date_from: input.filters.dateFrom,
+      date_to: input.filters.dateTo,
+    },
+    total: input.total,
+    items: [...input.items],
   };
 }
 

@@ -6,11 +6,12 @@ import { useSelectedYear } from "@/app/providers/useSelectedYear";
 import { useToast } from "@/app/providers/useToast";
 import {
   RequestChangeModal,
-  useMockWorkflow,
+  type ChangeRequestModalMode,
   type ChangeRequestTarget,
 } from "@/features/manager-workflow";
 import {
   createReturnTargetFromPeriod,
+  createRevisionPeriod,
   ReturnForRevisionModal,
   type ReturnForRevisionMode,
   type ReturnForRevisionResult,
@@ -33,12 +34,15 @@ function buildChangeTarget(context: GanttRequestChangeContext): ChangeRequestTar
       dateFrom: collision.start_date,
       dateTo: collision.end_date,
       source: "collision",
-      recipients: collision.participants.map((participant) => ({
-        employeeId: participant.employee_id,
-        fullName: participant.full_name,
-        requestId: participant.request_id,
-        requestStatus: participant.request_status,
-      })),
+      recipients: collision.participants
+        .filter((participant) => !participant.is_read_only && participant.request_id != null)
+        .map((participant) => ({
+          employeeId: participant.employee_id,
+          fullName: participant.full_name,
+          requestId: participant.request_id,
+          requestStatus: participant.request_status,
+          periodId: participant.period_id ?? null,
+        })),
     };
   }
 
@@ -57,10 +61,8 @@ function buildChangeTarget(context: GanttRequestChangeContext): ChangeRequestTar
         employeeId: member.employee_id,
         fullName: member.full_name,
         requestId: vacation.request_id,
-        requestStatus:
-          vacation.status === "draft" || vacation.status === "revision"
-            ? "pending"
-            : vacation.status,
+        requestStatus: vacation.status,
+        periodId: vacation.period_id ?? null,
       },
     ],
   };
@@ -72,7 +74,7 @@ function getTargetKey(target: ChangeRequestTarget): string {
     target.groupId,
     target.dateFrom,
     target.dateTo,
-    ...target.recipients.map((recipient) => recipient.employeeId),
+    ...target.recipients.map((recipient) => `${recipient.employeeId}:${recipient.periodId ?? ""}`),
   ].join("-");
 }
 
@@ -84,38 +86,57 @@ export function VacationGraphicsPage() {
   const navigate = useNavigate();
   const { notify } = useToast();
   const { selectedYear } = useSelectedYear();
-  const workflow = useMockWorkflow();
   const auth = useContext(AuthContext);
-  const [changeTarget, setChangeTarget] = useState<ChangeRequestTarget | null>(null);
+  const [changeTarget, setChangeTarget] = useState<{
+    mode: ChangeRequestModalMode;
+    target: ChangeRequestTarget;
+  } | null>(null);
   const [revisionRequest, setRevisionRequest] = useState<{
     mode: ReturnForRevisionMode;
     target: ReturnForRevisionTarget;
   } | null>(null);
 
   const targetKey = useMemo(
-    () => (changeTarget ? getTargetKey(changeTarget) : ""),
+    () => (changeTarget ? `${changeTarget.mode}-${getTargetKey(changeTarget.target)}` : ""),
     [changeTarget],
   );
 
-  const openChangeRequest = (context: GanttRequestChangeContext) => {
-    setChangeTarget(buildChangeTarget(context));
+  const openChangeRequest = (
+    context: GanttRequestChangeContext,
+    mode: ChangeRequestModalMode = "change",
+  ) => {
+    setChangeTarget({ mode, target: buildChangeTarget(context) });
   };
 
   const handleMessageEmployee = (context: GanttVacationActionContext) => {
-    openChangeRequest({ kind: "vacation", ...context });
+    openChangeRequest({ kind: "vacation", ...context }, "message");
   };
 
   const handleReturnForRevision = (context: GanttVacationActionContext) => {
     const { group, member, vacation } = context;
-    const effectiveStatus = workflow.statusOverrides[vacation.request_id] ?? vacation.status;
+    const effectiveStatus = vacation.status;
+    const seenPeriodIds = new Set<number>();
+    const requestPeriods = member.vacations
+      .filter((item) => item.request_id === vacation.request_id)
+      .filter((item) => {
+        const key = item.period_id ?? item.request_id;
+        if (seenPeriodIds.has(key)) return false;
+        seenPeriodIds.add(key);
+        return true;
+      })
+      .map((item) =>
+        createRevisionPeriod(item.period_id ?? item.request_id, item.start_date, item.end_date),
+      );
     const target = createReturnTargetFromPeriod({
       requestId: vacation.request_id,
+      periodId: vacation.period_id,
       groupId: group.control_group_id,
       groupName: group.control_group_name,
       employeeId: member.employee_id,
       employeeName: member.full_name,
       startDate: vacation.start_date,
       endDate: vacation.end_date,
+      periods: requestPeriods,
       status: effectiveStatus,
       source: "gantt",
     });
@@ -186,12 +207,19 @@ export function VacationGraphicsPage() {
         <RequestChangeModal
           key={targetKey}
           open
-          target={changeTarget}
+          mode={changeTarget.mode}
+          target={changeTarget.target}
           onClose={() => setChangeTarget(null)}
           onSent={(response) => {
             notify({
-              title: "Запрос на изменение отправлен",
-              description: `Создано уведомлений: ${response.created}, обновлено: ${response.updated}, пропущено: ${response.skipped}.`,
+              title:
+                changeTarget.mode === "change"
+                  ? "Запрос на изменение отправлен"
+                  : "Сообщение сотруднику отправлено",
+              description:
+                changeTarget.mode === "change"
+                  ? `Заявка переведена в статус «На доработке». Создано уведомлений: ${response.created}, обновлено: ${response.updated}, пропущено: ${response.skipped}.`
+                  : `Сообщение сохранено в ленте заявки. Создано уведомлений: ${response.created}, обновлено: ${response.updated}, пропущено: ${response.skipped}.`,
               tone: "success",
             });
           }}

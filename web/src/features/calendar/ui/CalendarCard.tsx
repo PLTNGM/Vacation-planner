@@ -45,7 +45,7 @@ export function CalendarCard({
   return (
     <section
       aria-label={`Производственный календарь ${year}`}
-      className="flex h-full min-h-0 w-full max-w-[1010px] flex-col overflow-y-auto rounded-card border border-line bg-surface px-6 pt-5 pb-5"
+      className="flex h-full min-h-0 w-full flex-col overflow-y-auto rounded-card border border-line bg-surface px-6 pt-5 pb-5"
     >
       <div className="grid shrink-0 grid-cols-4 gap-4">
         {stats.map((stat) => (
@@ -97,7 +97,9 @@ export function CalendarCard({
           Календарь по месяцам
         </h3>
         <p className="mt-1 text-[10.5px] leading-[13px] text-faint">
-          Выберите месяц, чтобы изменить дни-исключения
+          {canEdit
+            ? "Выберите месяц, чтобы изменить дни-исключения"
+            : "Выберите месяц, чтобы посмотреть календарь"}
         </p>
 
         <div className="mt-3 grid grid-cols-4 gap-x-[14px] gap-y-3">

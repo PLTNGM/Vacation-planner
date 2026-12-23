@@ -13,8 +13,6 @@ export const endpoints = {
     days: "/calendar/days",
     day: (date: string) => `/calendar/days/${date}`,
     import: "/calendar/import",
-    holidays: "/calendar/holidays",
-    holiday: (id: number | string) => `/calendar/holidays/${id}`,
     year: (year: number | string) => `/calendar/years/${year}`,
   },
   vacations: {
@@ -24,12 +22,13 @@ export const endpoints = {
     list: "/vacation-requests",
     detail: (id: number | string) => `/vacation-requests/${id}`,
     approve: (id: number | string) => `/vacation-requests/${id}/approve`,
+    return: (id: number | string) => `/vacation-requests/${id}/return`,
     reject: (id: number | string) => `/vacation-requests/${id}/reject`,
     cancel: (id: number | string) => `/vacation-requests/${id}/cancel`,
-    /** Контракты сценариев сотрудника (#99, ожидают backend-реализации). */
     submit: (id: number | string) => `/vacation-requests/${id}/submit`,
     withdraw: (id: number | string) => `/vacation-requests/${id}/withdraw`,
     messages: (id: number | string) => `/vacation-requests/${id}/messages`,
+    /** Контракт истории заявки (#106). */
     history: (id: number | string) => `/vacation-requests/${id}/history`,
     previewCollisions: "/vacation-requests/preview-collisions",
   },
@@ -38,8 +37,10 @@ export const endpoints = {
     read: (id: number | string) => `/notifications/${id}/read`,
     readAll: "/notifications/read-all",
     dispatchCollisions: "/notifications/collisions",
-    /** Контракт единой ленты workflow-уведомлений (issue #89, ожидает backend-реализации). */
+    /** Единая лента уведомлений (#107, #89): collision_notifications + workflow_notifications. */
     feed: "/notifications/feed",
+    feedRead: (feedId: string) => `/notifications/feed/${encodeURIComponent(feedId)}/read`,
+    feedReadAll: "/notifications/feed/read-all",
   },
   roles: {
     list: "/roles",
@@ -56,15 +57,20 @@ export const endpoints = {
   controlGroups: {
     list: "/control-groups",
     detail: (id: number | string) => `/control-groups/${id}`,
+    history: (id: number | string) => `/control-groups/${id}/history`,
     gantt: (id: number | string) => `/control-groups/${id}/gantt`,
     memberRoles: (groupId: number | string, employeeId: number | string) =>
       `/control-groups/${groupId}/members/${employeeId}/roles`,
     member: (groupId: number | string, employeeId: number | string) =>
       `/control-groups/${groupId}/members/${employeeId}`,
   },
+  audit: {
+    protocol: "/audit/protocol",
+  },
   employees: {
     list: "/employees",
     detail: (id: number | string) => `/employees/${id}`,
+    responsibleManagers: (id: number | string) => `/employees/${id}/responsible-managers`,
   },
   accounts: {
     list: "/accounts",

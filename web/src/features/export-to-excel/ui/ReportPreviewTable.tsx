@@ -134,9 +134,9 @@ export function ReportPreviewTable({
           <EmptyState title={emptyTitle} description={emptyDescription} />
         ) : (
           <ul>
-            {pageRows.map(({ request, employee }) => (
+            {pageRows.map(({ request, period, employee }) => (
               <li
-                key={request.id}
+                key={`${request.id}-${period.id}`}
                 className={cn(
                   "grid h-[52px] items-center border-b border-line-soft text-[11.5px] leading-[14px]",
                   LIST_GRID,
@@ -155,16 +155,16 @@ export function ReportPreviewTable({
                   {employee.position?.trim() || "—"}
                 </span>
                 <span className="truncate pr-3 font-medium text-ink">
-                  {formatPeriodShort(request.start_date, request.end_date)}
+                  {formatPeriodShort(period.start_date, period.end_date)}
                 </span>
                 <span className="text-center font-medium text-ink-soft">
-                  {request.calendar_days}
+                  {period.calendar_days}
                 </span>
                 <span className="text-center font-medium text-ink-soft">
-                  {request.vacation_days}
+                  {period.vacation_days}
                 </span>
                 <span className="text-center font-medium text-ink-soft">
-                  {request.excluded_holidays}
+                  {period.excluded_holidays}
                 </span>
                 <span>
                   <StatusChip status={request.status} />

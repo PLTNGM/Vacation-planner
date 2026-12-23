@@ -9,14 +9,12 @@ import {
   ExportJournalModal,
   formatPendingDateRange,
   LastExportCard,
-  readExportJournal,
   ReportFiltersCard,
   ReportPreviewTable,
   statusLabelFor,
   useExportJournal,
   useReportData,
   useReportExport,
-  type ExportJournalEntry,
   type ReportFilters,
 } from "@/features/export-to-excel";
 import { pluralize } from "@/shared/lib/format";
@@ -42,17 +40,12 @@ export function ReportsPage() {
   const [page, setPage] = useState(1);
   const [pendingModalOpen, setPendingModalOpen] = useState(false);
   const [journalOpen, setJournalOpen] = useState(false);
-  const [journal, setJournal] = useState<ExportJournalEntry[]>(() =>
-    readExportJournal(),
-  );
-  const exportJournal = useExportJournal(journal);
+  const exportJournal = useExportJournal();
 
   const { groups, departments, dataset, isLoading, isError, errorMessage, retry } =
     useReportData(filters);
   const { isExporting, error, clearError, retry: retryExport, exportForFilters, redownloadEntry } =
-    useReportExport({
-      onExported: (entries) => setJournal(entries),
-    });
+    useReportExport();
 
   const lastEntry =
     exportJournal.isLoading && exportJournal.entries.length === 0
@@ -218,7 +211,6 @@ export function ReportsPage() {
       <LastExportCard
         entry={lastEntry}
         isDownloading={isExporting}
-        journalSource={exportJournal.source}
         onDownload={() => {
           if (lastEntry) void redownloadEntry(lastEntry);
         }}
@@ -244,9 +236,9 @@ export function ReportsPage() {
             <span>Статус</span>
           </div>
           <ul>
-            {dataset.pendingRows.map(({ request, employee }) => (
+            {dataset.pendingRows.map(({ request, period, employee }) => (
               <li
-                key={request.id}
+                key={`${request.id}-${period.id}`}
                 className="grid grid-cols-[minmax(0,1.4fr)_160px_130px] items-center gap-3 border-b border-line-soft py-2.5 text-[11.5px] leading-[15px] last:border-b-0"
               >
                 <span className="min-w-0">
@@ -258,7 +250,7 @@ export function ReportsPage() {
                     {employee.tab_number ?? "—"}
                   </span>
                 </span>
-                <span className="text-ink-soft">{formatPendingDateRange({ request, employee })}</span>
+                <span className="text-ink-soft">{formatPendingDateRange({ request, period, employee })}</span>
                 <span>
                   <span className="inline-flex h-6 items-center rounded-[12px] border border-accent-border bg-accent-soft px-2.5 text-[10px] font-medium text-ink">
                     На согласовании
@@ -273,13 +265,9 @@ export function ReportsPage() {
       <ExportJournalModal
         open={journalOpen}
         entries={exportJournal.entries}
-        source={exportJournal.source}
         isLoading={exportJournal.isLoading}
         isError={exportJournal.isError}
         errorMessage={exportJournal.errorMessage}
-        isFallback={exportJournal.isFallback}
-        fallbackNote={exportJournal.fallbackNote}
-        contractNote={exportJournal.contractNote}
         onRetry={exportJournal.retry}
         onClose={() => setJournalOpen(false)}
       />

@@ -1,7 +1,10 @@
 from datetime import date, timedelta
 
 from httpx import AsyncClient
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.models.vacation_request import VacationRequest, VacationRequestStatus
 from tests.vacation_collisions_gantt_and_notifications._helpers import (
     accrue_year,
     add_calendar_day,
@@ -396,7 +399,10 @@ async def test_list_and_read_notifications(client: AsyncClient) -> None:
     assert emp2_list.json()["unread_count"] == 4
 
 
-async def test_reconcile_on_vacation_request_mutations(client: AsyncClient) -> None:
+async def test_reconcile_on_vacation_request_mutations(
+    client: AsyncClient,
+    db_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
     """Проверяет обновление дат/severity и автозакрытие при update, approve, cancel и reject заявок."""
     today = date.today()
     mon = next_monday(today + timedelta(days=14))
@@ -427,10 +433,15 @@ async def test_reconcile_on_vacation_request_mutations(client: AsyncClient) -> N
     d1 = await client.post("/api/v1/notifications/collisions", json={"control_group_id": group["id"]})
     assert d1.status_code == 200 and d1.json()["created"] == 2
 
-    # 1. Частичный сдвиг дат в PATCH обновляет интервал активного уведомления
+    # 1. Частичный сдвиг дат в PATCH (в статусе revision) обновляет интервал активного уведомления
+    async with db_session_factory() as session:
+        await session.execute(
+            update(VacationRequest).where(VacationRequest.id == r2["id"]).values(status=VacationRequestStatus.REVISION)
+        )
+        await session.commit()
     patch_resp = await client.patch(
         f"/api/v1/vacation-requests/{r2['id']}",
-        json={"start_date": wed.isoformat(), "end_date": next_fri.isoformat()},
+        json={"periods": [{"id": r2["periods"][0]["id"], "start_date": wed.isoformat(), "end_date": next_fri.isoformat()}]},
     )
     assert patch_resp.status_code == 200, patch_resp.text
     after_patch = (await client.get("/api/v1/notifications", params={"control_group_id": group["id"]})).json()
@@ -442,7 +453,8 @@ async def test_reconcile_on_vacation_request_mutations(client: AsyncClient) -> N
         assert item["collision_start_date"] == wed.isoformat()
         assert item["collision_end_date"] == fri.isoformat()
 
-    # 2. Утверждение заявки меняет severity на confirmed
+    # 2. Повторный submit и утверждение заявки меняют severity на confirmed
+    assert (await client.post(f"/api/v1/vacation-requests/{r2['id']}/submit")).status_code == 200
     approve_resp = await client.post(
         f"/api/v1/vacation-requests/{r2['id']}/approve",
         json={"reviewer_id": reviewer["id"], "force": True},
@@ -474,9 +486,14 @@ async def test_reconcile_on_vacation_request_mutations(client: AsyncClient) -> N
     mixed_list = (await client.get("/api/v1/notifications", params={"recipient_employee_id": emp1["id"]})).json()
     assert [item["status"] for item in mixed_list["items"]] == ["active", "resolved"]
 
+    async with db_session_factory() as session:
+        await session.execute(
+            update(VacationRequest).where(VacationRequest.id == r3["id"]).values(status=VacationRequestStatus.REVISION)
+        )
+        await session.commit()
     shift_away = await client.patch(
         f"/api/v1/vacation-requests/{r3['id']}",
-        json={"start_date": next_mon.isoformat(), "end_date": next_fri.isoformat()},
+        json={"periods": [{"id": r3["periods"][0]["id"], "start_date": next_mon.isoformat(), "end_date": next_fri.isoformat()}]},
     )
     assert shift_away.status_code == 200
     after_shift = (await client.get("/api/v1/notifications", params={"status": "resolved"})).json()
@@ -660,7 +677,7 @@ async def test_reconcile_on_production_calendar_mutations(client: AsyncClient) -
     # 2. PATCH calendar/days (смена holiday -> shortened) снова делает понедельник рабочим [mon..fri]
     patch_day = await client.patch(
         f"/api/v1/calendar/days/{mon.isoformat()}",
-        json={"day_type": "shortened", "holiday_id": None},
+        json={"day_type": "shortened"},
     )
     assert patch_day.status_code == 200, patch_day.text
     after_patch_day = (
@@ -750,12 +767,10 @@ async def test_reconcile_on_production_calendar_mutations(client: AsyncClient) -
 
         for idx, d in enumerate((today, tomorrow), start=10):
             if d.weekday() >= 5:
-                hol_resp = await client.post("/api/v1/calendar/holidays", json={"title": f"Праздник {d.isoformat()}"})
-                assert hol_resp.status_code == 201
                 assert (
                     await client.patch(
                         f"/api/v1/calendar/days/{d.isoformat()}",
-                        json={"day_type": "holiday", "holiday_id": hol_resp.json()["id"]},
+                        json={"day_type": "holiday", "title": f"Праздник {d.isoformat()}"},
                     )
                 ).status_code == 200
             else:

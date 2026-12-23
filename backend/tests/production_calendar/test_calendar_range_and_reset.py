@@ -172,10 +172,10 @@ async def test_get_calendar_filters_by_day_type_and_source(client: AsyncClient) 
     assert bad_source.status_code == 422
 
 
-async def test_delete_calendar_year_removes_meta_and_days_preserving_other_years_and_holidays(
+async def test_delete_calendar_year_removes_meta_and_days_preserving_other_years_and_holiday_days(
     client: AsyncClient,
 ) -> None:
-    """DELETE /years/{year} удаляет ревизию и все дни (xml + manual) года, не затрагивая другие годы и праздники."""
+    """DELETE /years/{year} удаляет ревизию и все дни (xml + manual) года, не затрагивая другие годы."""
     xml_2026 = """<?xml version="1.0" encoding="UTF-8"?>
 <calendar year="2026" lang="ru" date="2025.10.01" country="ru">
     <holidays>
@@ -214,13 +214,11 @@ async def test_delete_calendar_year_removes_meta_and_days_preserving_other_years
     cal_2027 = (await client.get("/api/v1/calendar", params={"year": 2027})).json()
     assert cal_2027 == {"years": [], "days": []}
 
-    # 2026 и справочник праздников не затронуты
+    # 2026 и его праздничный день не затронуты
     cal_2026 = (await client.get("/api/v1/calendar", params={"year": 2026})).json()
     assert len(cal_2026["years"]) == 1
     assert [day["day_date"] for day in cal_2026["days"]] == ["2026-05-09"]
-
-    holidays = (await client.get("/api/v1/calendar/holidays")).json()
-    assert [h["title"] for h in holidays] == ["День Победы"]
+    assert cal_2026["days"][0]["title"] == "День Победы"
 
     # Повторное удаление уже пустого года -> 404
     second_delete = await client.delete("/api/v1/calendar/years/2027")

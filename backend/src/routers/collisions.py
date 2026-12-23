@@ -7,15 +7,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth import SystemRole, require_role
 from src.db import get_db
+from src.models.account import Account
 from src.models.calendar import MAX_YEAR, MIN_YEAR
+from src.models.control_group import ControlGroup
+from src.routers._helpers import get_entity_or_404
 from src.schemas.collisions import (
-    ActiveVacationStatus,
     CollisionIntervalResponse,
     CollisionKind,
     CollisionSeverity,
+    QueryActiveVacationStatus,
 )
 from src.schemas.errors import validation_error_item
 from src.services.collisions import get_group_collisions, list_summary_collisions, normalize_active_statuses
+from src.services.scope import (
+    ensure_employee_in_strict_scope,
+    ensure_group_in_scope,
+    resolve_access_scope,
+)
 
 router = APIRouter(
     prefix="/api/v1",
@@ -66,15 +74,19 @@ def _resolve_period_bounds(
 @router.get("/control-groups/{group_id}/collisions", response_model=list[CollisionIntervalResponse])
 async def get_control_group_collisions_endpoint(
     group_id: Annotated[int, Path(ge=1)],
+    current_account: Annotated[Account, Depends(require_role(SystemRole.MANAGER))],
     db: Annotated[AsyncSession, Depends(get_db)],
     year: Annotated[int | None, Query(ge=MIN_YEAR, le=MAX_YEAR)] = None,
     date_from: Annotated[date | None, Query()] = None,
     date_to: Annotated[date | None, Query()] = None,
-    statuses: Annotated[list[ActiveVacationStatus] | None, Query(alias="status")] = None,
+    statuses: Annotated[list[QueryActiveVacationStatus] | None, Query(alias="status")] = None,
     kind: Annotated[CollisionKind | None, Query()] = None,
     severity: Annotated[CollisionSeverity | None, Query()] = None,
 ) -> list[CollisionIntervalResponse]:
-    """Возвращает коллизии взаимозаменяемости и предупреждения для указанной контрольной группы."""
+    """Возвращает коллизии взаимозаменяемости и предупреждения для указанной контрольной группы в области ответственности."""
+    await get_entity_or_404(db, ControlGroup, group_id, f"Контрольная группа с id={group_id} не найдена")
+    scope = await resolve_access_scope(db, current_account)
+    ensure_group_in_scope(scope, group_id)
     range_start, range_end = _resolve_period_bounds(year, date_from, date_to)
     return await get_group_collisions(
         db,
@@ -84,11 +96,13 @@ async def get_control_group_collisions_endpoint(
         statuses=normalize_active_statuses(statuses),
         kind=kind,
         severity=severity,
+        scope=scope,
     )
 
 
 @router.get("/collisions", response_model=list[CollisionIntervalResponse])
 async def list_collisions_endpoint(
+    current_account: Annotated[Account, Depends(require_role(SystemRole.MANAGER))],
     db: Annotated[AsyncSession, Depends(get_db)],
     year: Annotated[int | None, Query(ge=MIN_YEAR, le=MAX_YEAR)] = None,
     date_from: Annotated[date | None, Query()] = None,
@@ -98,14 +112,31 @@ async def list_collisions_endpoint(
     kind: Annotated[CollisionKind | None, Query()] = None,
     severity: Annotated[CollisionSeverity | None, Query()] = None,
 ) -> list[CollisionIntervalResponse]:
-    """Возвращает сводный список коллизий и предупреждений по всем активным контрольным группам."""
+    """Возвращает сводный список коллизий и предупреждений по контрольным группам области ответственности."""
+    scope = await resolve_access_scope(db, current_account)
+    if control_group_id is not None:
+        if await db.get(ControlGroup, control_group_id) is not None:
+            ensure_group_in_scope(scope, control_group_id)
+        else:
+            return []
+    if employee_id is not None:
+        ensure_employee_in_strict_scope(scope, employee_id)
     range_start, range_end = _resolve_period_bounds(year, date_from, date_to)
+    allowed_group_ids = (
+        (control_group_id,)
+        if control_group_id is not None
+        else (sorted(scope.group_ids) if scope.group_ids is not None else None)
+    )
+    if allowed_group_ids is not None and len(allowed_group_ids) == 0:
+        return []
     return await list_summary_collisions(
         db,
         range_start=range_start,
         range_end=range_end,
         control_group_id=control_group_id,
+        allowed_control_group_ids=allowed_group_ids,
         employee_id=employee_id,
         kind=kind,
         severity=severity,
+        scope=scope,
     )

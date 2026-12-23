@@ -6,6 +6,7 @@ import type {
   ControlGroupCreate,
   ControlGroupDetailParams,
   ControlGroupDetailResponse,
+  ControlGroupHistoryEventResponse,
   ControlGroupListItemResponse,
   ControlGroupListParams,
   ControlGroupListResponse,
@@ -81,4 +82,14 @@ export function setGroupMemberRoles(
 /** Исключает сотрудника из контрольной группы. */
 export function removeGroupMember(groupId: number, employeeId: number): Promise<void> {
   return api.delete<void>(endpoints.controlGroups.member(groupId, employeeId));
+}
+
+/** Загружает историю событий контрольной группы (#106). */
+export function listControlGroupHistory(
+  groupId: number,
+  signal?: AbortSignal,
+): Promise<ControlGroupHistoryEventResponse[]> {
+  return api.get<ControlGroupHistoryEventResponse[]>(endpoints.controlGroups.history(groupId), {
+    signal,
+  });
 }

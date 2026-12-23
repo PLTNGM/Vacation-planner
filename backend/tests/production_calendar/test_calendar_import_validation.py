@@ -378,7 +378,7 @@ async def test_import_validation_error_rolls_back_years_holidays_and_days(client
     assert len(body["years"]) == 1
     assert body["years"][0]["xml_date"] == "2026-10-01"
     assert len(body["days"]) == 1
-    assert body["days"][0]["holiday"]["title"] == "Праздник Из Откатившегося Импорта"
+    assert body["days"][0]["title"] == "Праздник Из Откатившегося Импорта"
 
 
 async def test_failed_reimport_does_not_corrupt_previously_imported_year(client: AsyncClient) -> None:

@@ -7,11 +7,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@/app/providers/ToastProvider";
 import { YearProvider } from "@/app/providers/YearProvider";
 
-import {
-  getMockWorkflowSnapshot,
-  resetMockWorkflowStore,
-} from "@/features/manager-workflow";
-
 import { VacationGraphicsPage } from "./VacationGraphicsPage";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -71,6 +66,7 @@ const ganttGroup10 = {
       vacations: [
         {
           request_id: 101,
+          period_id: 1011,
           start_date: "2026-06-01",
           end_date: "2026-06-14",
           display_start_date: "2026-06-01",
@@ -94,6 +90,7 @@ const ganttGroup10 = {
       vacations: [
         {
           request_id: 103,
+          period_id: 1031,
           start_date: "2026-07-06",
           end_date: "2026-07-19",
           display_start_date: "2026-07-06",
@@ -163,7 +160,6 @@ describe("VacationGraphicsPage", () => {
   const fetchMock = vi.fn<typeof fetch>();
 
   beforeEach(() => {
-    resetMockWorkflowStore();
     vi.stubGlobal("fetch", fetchMock);
     fetchMock.mockImplementation((input) => {
       const url = new URL(String(input), "http://localhost");
@@ -180,7 +176,7 @@ describe("VacationGraphicsPage", () => {
               {
                 day_date: "2026-06-12",
                 day_type: "holiday",
-                holiday: { id: 1, title: "День России" },
+                title: "День России",
                 transferred_from: null,
                 source: "manual",
                 note: null,
@@ -269,7 +265,7 @@ describe("VacationGraphicsPage", () => {
     expect(requestChangeButton).toBeEnabled();
 
     await userEvent.click(messageButton);
-    const modal = await screen.findByRole("dialog", { name: "Запросить изменение" });
+    const modal = await screen.findByRole("dialog", { name: "Написать сотруднику" });
     expect(
       within(modal).getAllByText("6 июля 2026 — 19 июля 2026").length,
     ).toBeGreaterThan(0);
@@ -281,24 +277,27 @@ describe("VacationGraphicsPage", () => {
     ).toBeInTheDocument();
   });
 
-  it("возвращает период на доработку через reject API с причиной и периодами (R5)", async () => {
-    const rejectBodies: Record<string, unknown>[] = [];
+  it("возвращает период на доработку через return API с причиной и period_ids (R5)", async () => {
+    const returnBodies: Record<string, unknown>[] = [];
     fetchMock.mockImplementation((input, init) => {
       const url = new URL(String(input), "http://localhost");
       if (
-        url.pathname === "/api/v1/vacation-requests/103/reject" &&
+        url.pathname === "/api/v1/vacation-requests/103/return" &&
         init?.method === "POST"
       ) {
-        rejectBodies.push(JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>);
+        returnBodies.push(JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>);
         return Promise.resolve(
           jsonResponse({
             ...ganttGroup10.members[1].vacations[0],
             id: 103,
             employee_id: 2,
             employee_full_name: "Соколов Дмитрий",
-            status: "rejected",
+            status: "revision",
           }),
         );
+      }
+      if (/^\/api\/v1\/vacation-requests\/\d+\/messages$/.test(url.pathname)) {
+        return Promise.resolve(jsonResponse([]));
       }
       if (url.pathname === "/api/v1/control-groups") {
         return Promise.resolve(
@@ -335,16 +334,13 @@ describe("VacationGraphicsPage", () => {
     );
 
     const modal = await screen.findByRole("dialog", { name: "Вернуть заявку на доработку" });
-    expect(
-      within(modal).getByText(/Уведомление сотруднику «Заявка возвращена на доработку»/),
-    ).toBeInTheDocument();
 
     // Без причины отправить нельзя
     await userEvent.click(within(modal).getByRole("button", { name: "Отправить" }));
     expect(
       within(modal).getByText("Укажите причину возврата заявки."),
     ).toBeInTheDocument();
-    expect(rejectBodies).toHaveLength(0);
+    expect(returnBodies).toHaveLength(0);
 
     await userEvent.click(within(modal).getByLabelText(/Коллизия взаимозаменяемости/));
     await userEvent.type(
@@ -357,19 +353,19 @@ describe("VacationGraphicsPage", () => {
       expect(screen.queryByRole("dialog", { name: "Вернуть заявку на доработку" })).not.toBeInTheDocument();
     });
 
-    expect(rejectBodies).toHaveLength(1);
-    expect(String(rejectBodies[0].comment)).toContain("Причина возврата: Коллизия взаимозаменяемости");
-    expect(String(rejectBodies[0].comment)).toContain("Периоды к изменению: 6 июля 2026 — 19 июля 2026");
-    expect(String(rejectBodies[0].comment)).toContain("Выберите другие даты");
+    expect(returnBodies).toHaveLength(1);
+    expect(returnBodies[0]).toEqual({
+      reason: "collision",
+      period_ids: [1031],
+      comment: "Выберите другие даты или согласуйте замену",
+    });
 
     expect(await screen.findByText("Заявка возвращена на доработку")).toBeInTheDocument();
-    const snapshot = getMockWorkflowSnapshot();
-    expect(snapshot.statusOverrides[103]).toBe("revision");
-    expect(snapshot.messagesByRequest[103]?.some((message) => message.kind === "revision")).toBe(true);
-    expect(snapshot.auditEvents.some((event) => event.type === "returned" && event.requestId === 103)).toBe(true);
   });
 
-  it("отправляет запрос изменения через API уведомлений и обновляет демо-статус периода", async () => {
+  it("переводит заявку в «На доработке» через return API и сохраняет сообщение в request_messages", async () => {
+    const messages: Record<string, unknown>[] = [];
+    const returnBodies: Record<string, unknown>[] = [];
     fetchMock.mockImplementation((input, init) => {
       const url = new URL(String(input), "http://localhost");
       if (url.pathname === "/api/v1/notifications/collisions" && init?.method === "POST") {
@@ -381,6 +377,40 @@ describe("VacationGraphicsPage", () => {
             items: [],
           }),
         );
+      }
+      if (
+        url.pathname === "/api/v1/vacation-requests/103/return" &&
+        init?.method === "POST"
+      ) {
+        const body = JSON.parse(String(init.body ?? "{}")) as {
+          reason: string;
+          period_ids: number[];
+          comment: string;
+        };
+        returnBodies.push(body);
+        const created = {
+          id: 1,
+          request_id: 103,
+          period_id: 1031,
+          author_account_id: 1,
+          author_name: "Руководитель",
+          author_role: "manager",
+          kind: "revision",
+          reason: body.reason,
+          text: body.comment,
+          created_at: "2026-02-01T10:00:00Z",
+        };
+        messages.push(created);
+        return Promise.resolve(
+          jsonResponse({
+            id: 103,
+            status: "revision",
+            periods: [{ id: 1031, needs_revision: true, revision_note: body.comment }],
+          }),
+        );
+      }
+      if (url.pathname === "/api/v1/vacation-requests/103/messages") {
+        return Promise.resolve(jsonResponse(messages));
       }
       if (url.pathname === "/api/v1/control-groups") {
         return Promise.resolve(
@@ -423,25 +453,25 @@ describe("VacationGraphicsPage", () => {
       expect(screen.queryByRole("dialog", { name: "Запросить изменение" })).not.toBeInTheDocument();
     });
 
-    const postCall = fetchMock.mock.calls.find(
+    const collisionCall = fetchMock.mock.calls.find(
       ([input, init]) =>
         new URL(String(input), "http://localhost").pathname === "/api/v1/notifications/collisions" &&
         init?.method === "POST",
     );
-    expect(postCall).toBeDefined();
-    const payload = JSON.parse(String(postCall?.[1]?.body)) as Record<string, unknown>;
-    expect(payload).toMatchObject({
-      control_group_id: 10,
-      role_id: 2,
-      date_from: "2026-07-06",
-      date_to: "2026-07-19",
-      recipient_employee_ids: [2],
-    });
-    expect(String(payload.message)).toContain("Просим изменить период отпуска");
+    expect(collisionCall).toBeUndefined();
+
+    const messageCall = fetchMock.mock.calls.find(
+      ([input, init]) =>
+        new URL(String(input), "http://localhost").pathname ===
+          "/api/v1/vacation-requests/103/messages" && init?.method === "POST",
+    );
+    expect(messageCall).toBeUndefined();
+    expect(returnBodies).toHaveLength(1);
+    expect(returnBodies[0]).toMatchObject({ reason: "collision", period_ids: [1031] });
+    expect(String(returnBodies[0].comment)).toContain("Просим изменить период отпуска");
 
     expect(await screen.findByText("Запрос на изменение отправлен")).toBeInTheDocument();
-    expect(await screen.findByText("На доработке")).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Сообщения по заявке" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Сообщения по заявке" })).toBeInTheDocument();
   });
 
   it("показывает пустое состояние «Нет данных за год» и ведёт на проверку заполнения", async () => {
@@ -536,5 +566,132 @@ describe("VacationGraphicsPage", () => {
       expect(within(ganttRegion).getByText("Сотрудник 60")).toBeInTheDocument();
     });
     expect(within(ganttRegion).queryByText("Сотрудник 01")).not.toBeInTheDocument();
+  });
+
+  it("скрывает действия и переписку для read-only участников коллизий", async () => {
+    const requestedMessageUrls: string[] = [];
+    const crossGroupGantt = {
+      ...ganttGroup10,
+      collisions: [
+        {
+          control_group_id: 10,
+          control_group_name: "Платёжный контур",
+          role_id: 1,
+          role_name: "Аналитик",
+          role_color: "#2D6BFF",
+          kind: "collision",
+          severity: "confirmed",
+          start_date: "2026-06-01",
+          end_date: "2026-06-05",
+          working_days_count: 5,
+          active_role_members_count: 2,
+          participants: [
+            {
+              employee_id: 91,
+              full_name: "Чужой Сотрудник Первый",
+              request_id: null,
+              period_id: null,
+              request_status: "approved",
+              is_read_only: true,
+            },
+            {
+              employee_id: 92,
+              full_name: "Чужой Сотрудник Второй",
+              request_id: null,
+              period_id: null,
+              request_status: "pending",
+              is_read_only: true,
+            },
+          ],
+        },
+        {
+          control_group_id: 10,
+          control_group_name: "Платёжный контур",
+          role_id: 2,
+          role_name: "Программист",
+          role_color: "#C9A227",
+          kind: "collision",
+          severity: "potential",
+          start_date: "2026-07-06",
+          end_date: "2026-07-10",
+          working_days_count: 5,
+          active_role_members_count: 2,
+          participants: [
+            {
+              employee_id: 2,
+              full_name: "Соколов Дмитрий",
+              request_id: 103,
+              period_id: 1031,
+              request_status: "pending",
+              is_read_only: false,
+            },
+            {
+              employee_id: 93,
+              full_name: "Чужой Программист",
+              request_id: null,
+              period_id: null,
+              request_status: "approved",
+              is_read_only: true,
+            },
+          ],
+        },
+      ],
+    };
+
+    fetchMock.mockImplementation((input) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/v1/control-groups") {
+        return Promise.resolve(
+          jsonResponse({ items: groups.slice(0, 1), total: 1, limit: 200, offset: 0 }),
+        );
+      }
+      if (url.pathname === "/api/v1/calendar") {
+        return Promise.resolve(jsonResponse({ years: [], days: [] }));
+      }
+      if (url.pathname === "/api/v1/control-groups/10/gantt") {
+        return Promise.resolve(jsonResponse(crossGroupGantt));
+      }
+      if (/^\/api\/v1\/vacation-requests\/\d+\/messages$/.test(url.pathname)) {
+        requestedMessageUrls.push(url.pathname);
+        return Promise.resolve(jsonResponse([]));
+      }
+      throw new Error(`Unexpected request: ${url.pathname}${url.search}`);
+    });
+
+    renderPage();
+
+    const ganttRegion = await screen.findByRole("region", { name: "Диаграмма Ганта" });
+    await waitFor(() => {
+      expect(within(ganttRegion).getByText("Соколов Дмитрий")).toBeInTheDocument();
+    });
+
+    // Полностью read-only коллизия: нет кнопки «Запросить изменение» и нет RequestMessageFeed
+    await userEvent.click(
+      within(ganttRegion).getByRole("button", { name: /Коллизия.*Аналитик/i }),
+    );
+    const detailsPanel = screen.getByRole("complementary", { name: "Детали диаграммы" });
+    expect(within(detailsPanel).getByText("Чужой Сотрудник Первый")).toBeInTheDocument();
+    expect(
+      within(detailsPanel).queryByRole("button", { name: "Запросить изменение" }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(detailsPanel).queryByRole("region", { name: "Сообщения по заявке" }),
+    ).not.toBeInTheDocument();
+    expect(requestedMessageUrls).toEqual([]);
+
+    // Смешанная коллизия: действия и лента только для редактируемого участника
+    await userEvent.click(
+      within(ganttRegion).getByRole("button", { name: /Коллизия.*Программист/i }),
+    );
+    expect(within(detailsPanel).getByText("Чужой Программист")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(requestedMessageUrls).toEqual(["/api/v1/vacation-requests/103/messages"]);
+    });
+    await userEvent.click(
+      within(detailsPanel).getByRole("button", { name: "Запросить изменение" }),
+    );
+    const modal = await screen.findByRole("dialog", { name: "Запросить изменение" });
+    expect(within(modal).getAllByText("Соколов Дмитрий").length).toBeGreaterThan(0);
+    expect(within(modal).queryByText("Чужой Программист")).not.toBeInTheDocument();
   });
 });

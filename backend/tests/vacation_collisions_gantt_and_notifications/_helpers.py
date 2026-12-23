@@ -111,14 +111,23 @@ async def create_vacation_request(
     employee_id: object,
     start_date: str,
     end_date: str,
+    *,
+    submit: bool = True,
 ) -> dict[str, Any]:
-    """Создаёт заявку на отпуск в статусе pending через публичный HTTP API."""
+    """Создаёт заявку на отпуск и при submit=True отправляет её в статус pending через HTTP API."""
     response = await client.post(
         "/api/v1/vacation-requests",
-        json={"employee_id": employee_id, "start_date": start_date, "end_date": end_date},
+        json={
+            "employee_id": employee_id,
+            "periods": [{"start_date": start_date, "end_date": end_date}],
+        },
     )
     assert response.status_code == 201, response.text
     result: dict[str, Any] = response.json()
+    if submit:
+        submit_response = await client.post(f"/api/v1/vacation-requests/{result['id']}/submit")
+        assert submit_response.status_code == 200, submit_response.text
+        result = submit_response.json()
     return result
 
 
@@ -151,11 +160,6 @@ async def add_calendar_day(
     """Добавляет исключение производственного календаря через публичный HTTP API."""
     payload: dict[str, object] = {"day_date": day_date, "day_type": day_type}
     if day_type == "holiday":
-        holiday_resp = await client.post(
-            "/api/v1/calendar/holidays",
-            json={"title": holiday_title or f"Праздник {day_date}"},
-        )
-        assert holiday_resp.status_code == 201, holiday_resp.text
-        payload["holiday_id"] = holiday_resp.json()["id"]
+        payload["title"] = holiday_title or f"Праздник {day_date}"
     day_resp = await client.post("/api/v1/calendar/days", json=payload)
     assert day_resp.status_code == 201, day_resp.text

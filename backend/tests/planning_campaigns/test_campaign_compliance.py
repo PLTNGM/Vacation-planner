@@ -269,7 +269,7 @@ async def test_preview_collisions_applies_campaign_rules_and_exclude_request(cli
     # 1. Предпросмотр с нуля (без заявок в БД): виртуальная заявка на 10 дней проходит tk_125 и max_vacation_periods
     zero_preview = await client.post(
         "/api/v1/vacation-requests/preview-collisions",
-        json={"employee_id": emp["id"], "start_date": "2027-03-15", "end_date": "2027-03-24"},
+        json={"employee_id": emp["id"], "periods": [{"start_date": "2027-03-15", "end_date": "2027-03-24"}]},
     )
     assert zero_preview.status_code == 200, zero_preview.text
     zero_2027 = zero_preview.json()["compliance_by_year"][0]
@@ -295,7 +295,7 @@ async def test_preview_collisions_applies_campaign_rules_and_exclude_request(cli
     # 2. Предпросмотр 3-й заявки в 2027 без exclude_request_id -> max_vacation_periods == violation (3 > 2)
     third_preview = await client.post(
         "/api/v1/vacation-requests/preview-collisions",
-        json={"employee_id": emp["id"], "start_date": "2027-08-02", "end_date": "2027-08-08"},
+        json={"employee_id": emp["id"], "periods": [{"start_date": "2027-08-02", "end_date": "2027-08-08"}]},
     )
     assert third_preview.status_code == 200, third_preview.text
     third_2027 = third_preview.json()["compliance_by_year"][0]
@@ -319,8 +319,7 @@ async def test_preview_collisions_applies_campaign_rules_and_exclude_request(cli
         "/api/v1/vacation-requests/preview-collisions",
         json={
             "employee_id": emp["id"],
-            "start_date": "2027-12-27",
-            "end_date": "2028-01-09",
+            "periods": [{"start_date": "2027-12-27", "end_date": "2028-01-09"}],
             "exclude_request_id": req2["id"],
             "target_status": "approved",
         },

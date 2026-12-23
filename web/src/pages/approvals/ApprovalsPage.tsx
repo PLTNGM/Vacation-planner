@@ -12,7 +12,7 @@ import {
   ApprovalResultModal,
   buildApprovalItems,
   filterApprovalItems,
-  formatApprovalPeriod,
+  formatRequestPeriodsSummary,
   getApprovableItems,
   isForceableCollisionError,
   type ApprovalRequestItem,
@@ -21,6 +21,7 @@ import {
 } from "@/features/approval";
 import {
   createReturnTargetFromPeriod,
+  createRevisionPeriod,
   ReturnForRevisionModal,
   type ReturnForRevisionMode,
   type ReturnForRevisionResult,
@@ -33,7 +34,6 @@ import {
   useAllVacationRequestsQuery,
   useApproveVacationRequestMutation,
 } from "@/entities/vacation-request";
-import { recordApprovalDecision, useMockWorkflow } from "@/features/manager-workflow";
 import { isApiError } from "@/shared/api/errors";
 import { Card, EmptyState, Skeleton } from "@/shared/ui";
 
@@ -48,7 +48,6 @@ export function ApprovalsPage() {
   const navigate = useNavigate();
   const { notify } = useToast();
   const { selectedYear } = useSelectedYear();
-  const workflow = useMockWorkflow();
   const approveMutation = useApproveVacationRequestMutation();
 
   const [groupFilter, setGroupFilter] = useState<number | "all">("all");
@@ -89,8 +88,8 @@ export function ApprovalsPage() {
   );
 
   const items = useMemo(
-    () => buildApprovalItems(requests, employees, ganttsQuery.data, workflow.statusOverrides),
-    [requests, employees, ganttsQuery.data, workflow.statusOverrides],
+    () => buildApprovalItems(requests, employees, ganttsQuery.data),
+    [requests, employees, ganttsQuery.data],
   );
 
   const filteredItems = useMemo(
@@ -176,6 +175,7 @@ export function ApprovalsPage() {
   const openReturnForRevision = (item: ApprovalRequestItem) => {
     const { request } = item;
     const employeeName = item.employee?.full_name ?? request.employee_full_name;
+    const firstPeriod = request.periods[0];
     setRevisionRequest({
       mode: "revision",
       target: createReturnTargetFromPeriod({
@@ -184,8 +184,11 @@ export function ApprovalsPage() {
         groupName: item.groups[0]?.name ?? null,
         employeeId: request.employee_id,
         employeeName,
-        startDate: request.start_date,
-        endDate: request.end_date,
+        startDate: firstPeriod?.start_date ?? "",
+        endDate: firstPeriod?.end_date ?? "",
+        periods: request.periods.map((period) =>
+          createRevisionPeriod(period.id, period.start_date, period.end_date),
+        ),
         status: item.effectiveStatus,
         source: "approval",
       }),
@@ -195,6 +198,7 @@ export function ApprovalsPage() {
   const openCancelApproval = (item: ApprovalRequestItem) => {
     const { request } = item;
     const employeeName = item.employee?.full_name ?? request.employee_full_name;
+    const firstPeriod = request.periods[0];
     setRevisionRequest({
       mode: "cancel-approval",
       target: createReturnTargetFromPeriod({
@@ -203,8 +207,11 @@ export function ApprovalsPage() {
         groupName: item.groups[0]?.name ?? null,
         employeeId: request.employee_id,
         employeeName,
-        startDate: request.start_date,
-        endDate: request.end_date,
+        startDate: firstPeriod?.start_date ?? "",
+        endDate: firstPeriod?.end_date ?? "",
+        periods: request.periods.map((period) =>
+          createRevisionPeriod(period.id, period.start_date, period.end_date),
+        ),
         status: item.effectiveStatus,
         source: "approval",
       }),
@@ -237,16 +244,10 @@ export function ApprovalsPage() {
     for (const item of targets) {
       const { request } = item;
       const employeeName = item.employee?.full_name ?? request.employee_full_name;
-      const periodLabel = formatApprovalPeriod(request.start_date, request.end_date);
+      const periodLabel = formatRequestPeriodsSummary(request);
       try {
         await approveMutation.mutateAsync({ requestId: request.id });
         nextReport.approved.push({ requestId: request.id, employeeName, periodLabel });
-        recordApprovalDecision({
-          requestId: request.id,
-          groupId: item.groups[0]?.id ?? null,
-          employeeName,
-          periodLabel,
-        });
       } catch (error) {
         nextReport.failed.push({
           requestId: request.id,
@@ -288,7 +289,6 @@ export function ApprovalsPage() {
     };
 
     for (const failure of forceable) {
-      const item = items.find((entry) => entry.request.id === failure.requestId);
       try {
         await approveMutation.mutateAsync({
           requestId: failure.requestId,
@@ -298,14 +298,6 @@ export function ApprovalsPage() {
           requestId: failure.requestId,
           employeeName: failure.employeeName,
           periodLabel: failure.periodLabel,
-        });
-        recordApprovalDecision({
-          requestId: failure.requestId,
-          groupId: item?.groups[0]?.id ?? null,
-          employeeName: failure.employeeName,
-          periodLabel: failure.periodLabel,
-          note: FORCE_COMMENT,
-          withReason: true,
         });
       } catch (error) {
         nextReport.failed.push({

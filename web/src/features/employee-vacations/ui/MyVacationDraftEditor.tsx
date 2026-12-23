@@ -1,36 +1,32 @@
-import { AlertTriangle, MessageSquare, Save, Send } from "lucide-react";
+import { AlertTriangle, MessageSquare, Save, Send, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { useToast } from "@/app/providers/useToast";
 import {
-  RequestMessageFeed,
-  recordEmployeeReply,
-  recordEmployeeResubmission,
-  recordEmployeeSubmission,
-  useMockWorkflow,
-} from "@/features/manager-workflow";
+  useCreateVacationDraftMutation,
+  useCreateVacationRequestMessageMutation,
+  useDeleteVacationDraftMutation,
+  useSubmitVacationRequestMutation,
+  useUpdateVacationDraftMutation,
+} from "@/entities/vacation-request";
+import { RequestMessageFeed } from "@/features/manager-workflow";
 import { useVacationCalculationQuery } from "@/entities/vacation";
 import { isApiError } from "@/shared/api/errors";
 import type {
   CalendarDayResponse,
   VacationBalanceSummaryResponse,
+  VacationPeriodPatchPayload,
+  VacationRequestResponse,
 } from "@/shared/api/types";
 import { Button, Card } from "@/shared/ui";
 
-import {
-  saveEmployeeDraft,
-  submitEmployeeRequest,
-  type EmployeePeriodDraft,
-} from "../model/employee-store";
 import { usePeriodConflicts } from "../model/usePeriodConflicts";
 import {
-  EMPLOYEE_MOCK_CONTRACT_NOTE,
-  EMPLOYEE_SUBMIT_CONTRACT_NOTE,
   applyPeriodResults,
-  formatEmployeePeriodLabel,
   matchRevisionPeriods,
   validateEmployeeDraft,
   type EmployeeCampaignRules,
+  type EmployeePeriodDraft,
   type EmployeeRequestView,
 } from "../model/vacations";
 import { PeriodEditorCard } from "./PeriodEditorCard";
@@ -46,8 +42,10 @@ type MyVacationDraftEditorProps = {
   calendarLoaded: boolean;
   managerName: string | null;
   request: EmployeeRequestView | null;
+  otherActivePeriods?: readonly { vacation_days: number }[];
   onCancelNew?: () => void;
-  onSaved?: () => void;
+  onSaved?: (savedRequestId?: number) => void;
+  onDeleted?: () => void;
 };
 
 function hasOverlaps(periods: readonly EmployeePeriodDraft[]): boolean {
@@ -62,7 +60,7 @@ function hasOverlaps(periods: readonly EmployeePeriodDraft[]): boolean {
   return false;
 }
 
-/** C2–C4 · редактор черновика/заявки на доработке с расчётом, валидацией и отправкой. */
+/** C2–C4 · редактор черновика/заявки на доработке с расчётом, валидацией и API-отправкой. */
 export function MyVacationDraftEditor({
   employeeId,
   employeeName,
@@ -73,11 +71,17 @@ export function MyVacationDraftEditor({
   calendarLoaded,
   managerName,
   request,
+  otherActivePeriods,
   onCancelNew,
   onSaved,
+  onDeleted,
 }: MyVacationDraftEditorProps) {
   const { notify } = useToast();
-  const workflow = useMockWorkflow();
+  const createDraftMutation = useCreateVacationDraftMutation();
+  const updateDraftMutation = useUpdateVacationDraftMutation();
+  const deleteDraftMutation = useDeleteVacationDraftMutation();
+  const submitMutation = useSubmitVacationRequestMutation();
+  const createMessageMutation = useCreateVacationRequestMessageMutation();
   const isRevision = request?.status === "revision";
 
   const [periods, setPeriods] = useState<EmployeePeriodDraft[]>(() =>
@@ -86,6 +90,9 @@ export function MyVacationDraftEditor({
   const [comment, setComment] = useState(() => request?.comment ?? "");
   const [submitOpen, setSubmitOpen] = useState(false);
   const [replyText, setReplyText] = useState("");
+  const [savedApiRequestId, setSavedApiRequestId] = useState<number | null>(() =>
+    request?.source === "api" ? request.id : null,
+  );
 
   const calcInput = useMemo(
     () =>
@@ -95,8 +102,7 @@ export function MyVacationDraftEditor({
             period.startDate &&
             period.endDate &&
             period.startDate <= period.endDate &&
-            period.startDate.startsWith(`${year}-`) &&
-            period.endDate.startsWith(`${year}-`),
+            period.startDate.startsWith(`${year}-`),
         )
         .map((period) => ({ start_date: period.startDate, end_date: period.endDate })),
     [periods, year],
@@ -118,6 +124,11 @@ export function MyVacationDraftEditor({
     [periods, calculation.data?.periods],
   );
 
+  const excludeSelfReserveDays =
+    isRevision && request?.source === "api"
+      ? request.periods.reduce((sum, period) => sum + (period.vacationDays ?? 0), 0)
+      : 0;
+
   const validation = useMemo(
     () =>
       validateEmployeeDraft({
@@ -125,15 +136,27 @@ export function MyVacationDraftEditor({
         year,
         campaign,
         balance,
+        requestStatus: request?.status,
+        otherActivePeriods,
+        excludeSelfReserveDays,
         unverifiedYears: calculation.data?.unverified_years,
       }),
-    [periodsWithResults, year, campaign, balance, calculation.data?.unverified_years],
+    [
+      periodsWithResults,
+      year,
+      campaign,
+      balance,
+      request?.status,
+      otherActivePeriods,
+      excludeSelfReserveDays,
+      calculation.data?.unverified_years,
+    ],
   );
 
   const conflicts = usePeriodConflicts({
     employeeId,
     periods: periodsWithResults,
-    excludeRequestId: request?.source === "api" ? request.id : null,
+    excludeRequestId: savedApiRequestId,
     enabled: isRevision,
   });
 
@@ -170,77 +193,163 @@ export function MyVacationDraftEditor({
       ? periodsWithResults.reduce((sum, period) => sum + (period.excludedHolidays ?? 0), 0)
       : null;
 
-  const saveDraft = () =>
-    saveEmployeeDraft({
-      id: request?.id ?? null,
-      employeeId,
-      employeeName,
-      year,
-      periods: periodsWithResults,
-      comment,
-      initialStatus: request?.status,
-    });
+  const isSaving = createDraftMutation.isPending || updateDraftMutation.isPending;
+  const isDeleting = deleteDraftMutation.isPending;
+  const isSubmitting = isSaving || submitMutation.isPending;
+  const canDeleteDraft =
+    savedApiRequestId !== null && (!request || request.status === "draft");
 
-  const handleSaveDraft = () => {
-    saveDraft();
-    onSaved?.();
-    notify({
-      title: "Черновик сохранён",
-      description: EMPLOYEE_MOCK_CONTRACT_NOTE,
-      tone: "success",
+  const toPatchPayload = (items: readonly EmployeePeriodDraft[]): VacationPeriodPatchPayload[] =>
+    items.map((period) => ({
+      ...(/^\d+$/.test(period.id) ? { id: Number(period.id) } : {}),
+      start_date: period.startDate,
+      end_date: period.endDate,
+    }));
+
+  const saveDraftToApi = async (): Promise<VacationRequestResponse> => {
+    const normalizedComment = comment.trim() || null;
+    if (savedApiRequestId !== null) {
+      const updated = await updateDraftMutation.mutateAsync({
+        requestId: savedApiRequestId,
+        payload: {
+          periods: toPatchPayload(periodsWithResults),
+          comment: normalizedComment,
+        },
+      });
+      setPeriods(
+        updated.periods.map((period) => ({
+          id: String(period.id),
+          startDate: period.start_date,
+          endDate: period.end_date,
+          calendarDays: period.calendar_days,
+          vacationDays: period.vacation_days,
+          excludedHolidays: period.excluded_holidays,
+        })),
+      );
+      return updated;
+    }
+    const created = await createDraftMutation.mutateAsync({
+      employee_id: employeeId,
+      periods: periodsWithResults.map((period) => ({
+        start_date: period.startDate,
+        end_date: period.endDate,
+      })),
+      comment: normalizedComment,
     });
+    setSavedApiRequestId(created.id);
+    setPeriods(
+      created.periods.map((period) => ({
+        id: String(period.id),
+        startDate: period.start_date,
+        endDate: period.end_date,
+        calendarDays: period.calendar_days,
+        vacationDays: period.vacation_days,
+        excludedHolidays: period.excluded_holidays,
+      })),
+    );
+    return created;
   };
 
-  const handleConfirmSubmit = () => {
-    const saved = saveDraft();
-    const submitted = submitEmployeeRequest(saved.id);
-    if (!submitted) {
+  const handleSaveDraft = async () => {
+    if (!canCalculate) {
       notify({
-        title: "Не удалось отправить заявку",
-        description: "Заявка уже отправлена или недоступна для изменения.",
+        title: "Не удалось сохранить черновик",
+        description: "Добавьте корректные непересекающиеся периоды отпуска.",
         tone: "error",
       });
       return;
     }
-    const periodLabel = periodsWithResults.map(formatEmployeePeriodLabel).join("; ");
-    const submissionInput = {
-      requestId: saved.id,
-      groupId: null,
-      employeeName,
-      periodLabel,
-      comment: comment.trim() || null,
-      authorName: employeeName,
-    };
-    if (isRevision || workflow.statusOverrides[saved.id] === "revision") {
-      recordEmployeeResubmission(submissionInput);
-    } else {
-      recordEmployeeSubmission(submissionInput);
+    try {
+      const saved = await saveDraftToApi();
+      onSaved?.(saved.id);
+      notify({
+        title: "Черновик сохранён",
+        description: `Заявка №${saved.id} сохранена на сервере.`,
+        tone: "success",
+      });
+    } catch (error) {
+      notify({
+        title: "Не удалось сохранить черновик",
+        description: isApiError(error)
+          ? error.message
+          : "Проверьте соединение и попробуйте снова.",
+        tone: "error",
+      });
     }
-    setSubmitOpen(false);
-    onSaved?.();
-    notify({
-      title: isRevision ? "Заявка отправлена повторно" : "Заявка отправлена руководителю",
-      description: EMPLOYEE_SUBMIT_CONTRACT_NOTE,
-      tone: "success",
-    });
   };
 
-  const handleReply = () => {
-    if (!request) return;
+  const handleDeleteDraft = async () => {
+    if (savedApiRequestId === null) return;
+    try {
+      await deleteDraftMutation.mutateAsync(savedApiRequestId);
+      setSavedApiRequestId(null);
+      onDeleted?.();
+      notify({
+        title: "Черновик удалён",
+        description: "Черновик заявки удалён.",
+        tone: "success",
+      });
+    } catch (error) {
+      notify({
+        title: "Не удалось удалить черновик",
+        description: isApiError(error)
+          ? error.message
+          : "Проверьте соединение и попробуйте снова.",
+        tone: "error",
+      });
+    }
+  };
+
+  const handleConfirmSubmit = async () => {
+    try {
+      const saved = await saveDraftToApi();
+      const submitted = await submitMutation.mutateAsync({
+        requestId: saved.id,
+        payload: { comment: comment.trim() || null },
+      });
+      setSubmitOpen(false);
+      onSaved?.(submitted.id);
+      notify({
+        title: isRevision ? "Заявка отправлена повторно" : "Заявка отправлена руководителю",
+        description: `Заявка №${submitted.id} переведена в статус «На согласовании».`,
+        tone: "success",
+      });
+    } catch (error) {
+      notify({
+        title: "Не удалось отправить заявку",
+        description: isApiError(error)
+          ? error.message
+          : "Проверьте соединение и попробуйте снова.",
+        tone: "error",
+      });
+    }
+  };
+
+  const handleReply = async () => {
+    const targetRequestId = savedApiRequestId ?? request?.id ?? null;
+    if (targetRequestId === null) return;
     const text = replyText.trim();
     if (!text) return;
-    recordEmployeeReply({
-      requestId: request.id,
-      groupId: null,
-      employeeName,
-      text,
-    });
-    setReplyText("");
-    notify({
-      title: "Комментарий отправлен",
-      description: "Демо-режим: комментарий сохранён в локальной ленте сообщений.",
-      tone: "success",
-    });
+    try {
+      await createMessageMutation.mutateAsync({
+        requestId: targetRequestId,
+        payload: { text, kind: "comment" },
+      });
+      setReplyText("");
+      notify({
+        title: "Комментарий отправлен",
+        description: "Комментарий сохранён в ленте заявки.",
+        tone: "success",
+      });
+    } catch (error) {
+      notify({
+        title: "Не удалось отправить комментарий",
+        description: isApiError(error)
+          ? error.message
+          : "Проверьте соединение и попробуйте снова.",
+        tone: "error",
+      });
+    }
   };
 
   const notice = request?.revisionNotice ?? null;
@@ -288,6 +397,8 @@ export function MyVacationDraftEditor({
         warnings={validation.warnings}
         revisionPeriodIds={revisionPeriodIds}
         conflicts={conflicts}
+        maxPeriods={campaign?.max_periods ?? null}
+        otherPeriodsCount={otherActivePeriods?.length ?? 0}
       />
 
       <Card title="Комментарий и действия" bodyClassName="flex flex-col gap-3 py-4">
@@ -319,15 +430,37 @@ export function MyVacationDraftEditor({
                 Отмена
               </Button>
             ) : null}
-            <Button variant="secondary" onClick={handleSaveDraft}>
+            <Button
+              variant="secondary"
+              onClick={handleSaveDraft}
+              disabled={isSaving || isDeleting || isSubmitting || !canCalculate}
+              title={
+                !canCalculate
+                  ? "Добавьте хотя бы один период и укажите корректные даты начала и окончания"
+                  : undefined
+              }
+            >
               <Save aria-hidden size={15} strokeWidth={1.7} />
               Сохранить черновик
             </Button>
+            {!canCalculate ? (
+              <span className="text-[10.5px] leading-[13px] text-danger">
+                {periods.length === 0
+                  ? "Добавьте хотя бы один период."
+                  : "Чтобы сохранить, укажите даты начала и окончания для всех периодов."}
+              </span>
+            ) : null}
+            {canDeleteDraft ? (
+              <Button variant="secondary" onClick={handleDeleteDraft} disabled={isDeleting || isSubmitting}>
+                <Trash2 aria-hidden size={15} strokeWidth={1.7} />
+                Удалить черновик
+              </Button>
+            ) : null}
           </div>
           <div className="flex flex-col items-end gap-1">
             <Button
               onClick={() => setSubmitOpen(true)}
-              disabled={submitBlocked}
+              disabled={submitBlocked || isSubmitting}
               title={
                 submitBlocked
                   ? "Исправьте ошибки и дождитесь расчёта периодов"
@@ -344,8 +477,6 @@ export function MyVacationDraftEditor({
             ) : null}
           </div>
         </div>
-
-        <p className="text-[10.5px] leading-[14px] text-faint">{EMPLOYEE_MOCK_CONTRACT_NOTE}</p>
       </Card>
 
       {request ? (
@@ -358,6 +489,7 @@ export function MyVacationDraftEditor({
             </span>
             <textarea
               rows={2}
+              maxLength={800}
               value={replyText}
               onChange={(event) => setReplyText(event.target.value)}
               placeholder="Например, уточнение по выбранным датам"
@@ -366,14 +498,16 @@ export function MyVacationDraftEditor({
           </label>
           <div className="flex items-center justify-between gap-2">
             <span className="text-[10.5px] leading-[14px] text-faint">
-              Демо-слой сообщений; контракт: GET/POST /api/v1/vacation-requests/{"{id}"}/messages.
+              Сообщение сохраняется на сервере в ленте заявки (до 800 символов).
             </span>
             <Button
               variant="secondary"
-              onClick={handleReply}
-              disabled={replyText.trim().length === 0}
+              onClick={() => {
+                void handleReply();
+              }}
+              disabled={replyText.trim().length === 0 || createMessageMutation.isPending}
             >
-              Отправить комментарий
+              {createMessageMutation.isPending ? "Отправка..." : "Отправить комментарий"}
             </Button>
           </div>
         </Card>
@@ -389,7 +523,7 @@ export function MyVacationDraftEditor({
         errors={[...validation.errors, ...calculationProblem]}
         warnings={validation.warnings}
         isRevision={Boolean(isRevision)}
-        isSubmitting={false}
+        isSubmitting={isSubmitting}
         onClose={() => setSubmitOpen(false)}
         onConfirm={handleConfirmSubmit}
       />

@@ -34,8 +34,10 @@ class BalanceAggregate:
 async def get_balance_aggregates(
     db: AsyncSession,
     employee_ids: Sequence[int],
+    *,
+    exclude_request_id: int | None = None,
 ) -> dict[int, BalanceAggregate]:
-    """Пакетно рассчитывает показатели баланса для набора сотрудников."""
+    """Пакетно рассчитывает показатели баланса для набора сотрудников (резерв по pending и revision)."""
     if not employee_ids:
         return {}
 
@@ -58,15 +60,19 @@ async def get_balance_aggregates(
     )
     rows = (await db.execute(stmt)).all()
 
+    reserved_conditions: list[ColumnElement[bool]] = [
+        VacationRequest.employee_id.in_(employee_ids),
+        VacationRequest.status.in_((VacationRequestStatus.PENDING, VacationRequestStatus.REVISION)),
+    ]
+    if exclude_request_id is not None:
+        reserved_conditions.append(VacationRequest.id != exclude_request_id)
+
     reserved_stmt = (
         select(
             VacationRequest.employee_id,
-            func.coalesce(func.sum(VacationRequest.vacation_days), 0),
+            func.coalesce(func.sum(VacationRequest.total_vacation_days), 0),
         )
-        .where(
-            VacationRequest.employee_id.in_(employee_ids),
-            VacationRequest.status == VacationRequestStatus.PENDING,
-        )
+        .where(*reserved_conditions)
         .group_by(VacationRequest.employee_id)
     )
     reserved_rows = (await db.execute(reserved_stmt)).all()

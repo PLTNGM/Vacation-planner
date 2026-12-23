@@ -63,6 +63,7 @@ function GroupDetailView({ groupId }: { groupId: number }) {
   const yearContext = useContext(YearContext);
   const campaignYear = yearContext?.selectedYear ?? new Date().getFullYear();
   const isAdmin = user?.systemRole === "admin";
+  const canViewHistory = user?.systemRole === "admin" || user?.systemRole === "manager";
 
   const groupQuery = useControlGroupQuery(groupId);
   const rolesQuery = useRolesQuery();
@@ -97,7 +98,7 @@ function GroupDetailView({ groupId }: { groupId: number }) {
     return members.filter(
       (member) =>
         member.full_name.toLowerCase().includes(normalizedQuery) ||
-        member.email.toLowerCase().includes(normalizedQuery),
+        (member.email ?? "").toLowerCase().includes(normalizedQuery),
     );
   }, [members, normalizedQuery]);
 
@@ -244,35 +245,47 @@ function GroupDetailView({ groupId }: { groupId: number }) {
           </p>
         </div>
 
-        {isAdmin ? (
+        {isAdmin || canViewHistory ? (
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="secondary" onClick={() => setEditGroupOpen(true)}>
-              Редактировать
-            </Button>
-            <Button
-              variant="secondary"
-              disabled={isStatusPending}
-              onClick={() => {
-                if (group.is_active) {
-                  setArchiveConfirmOpen(true);
-                } else {
-                  void handleRestore();
-                }
-              }}
-            >
-              {group.is_active ? "Архивировать" : "Вернуть из архива"}
-            </Button>
-            <Button
-              onClick={openAdd}
-              disabled={!group.is_active}
-              title={
-                group.is_active
-                  ? undefined
-                  : "Восстановите группу, чтобы добавлять участников"
-              }
-            >
-              Добавить участника
-            </Button>
+            {canViewHistory ? (
+              <Button
+                variant="secondary"
+                onClick={() => navigate(`/admin/history?group_id=${group.id}`)}
+              >
+                История
+              </Button>
+            ) : null}
+            {isAdmin ? (
+              <>
+                <Button variant="secondary" onClick={() => setEditGroupOpen(true)}>
+                  Редактировать
+                </Button>
+                <Button
+                  variant="secondary"
+                  disabled={isStatusPending}
+                  onClick={() => {
+                    if (group.is_active) {
+                      setArchiveConfirmOpen(true);
+                    } else {
+                      void handleRestore();
+                    }
+                  }}
+                >
+                  {group.is_active ? "Архивировать" : "Вернуть из архива"}
+                </Button>
+                <Button
+                  onClick={openAdd}
+                  disabled={!group.is_active}
+                  title={
+                    group.is_active
+                      ? undefined
+                      : "Восстановите группу, чтобы добавлять участников"
+                  }
+                >
+                  Добавить участника
+                </Button>
+              </>
+            ) : null}
           </div>
         ) : null}
       </header>

@@ -13,7 +13,9 @@ import {
   dispatchCollisionNotifications,
   fetchNotifications,
   fetchWorkflowNotifications,
+  markAllFeedNotificationsRead,
   markAllNotificationsRead,
+  markFeedNotificationRead,
   markNotificationRead,
 } from "./api";
 
@@ -36,11 +38,7 @@ export function useNotificationsQuery(
   });
 }
 
-/**
- * TanStack Query хук workflow-уведомлений (контракт issue #89).
- * Не подключён к UI до появления backend-эндпоинта /notifications/feed;
- * UI пока использует реальные уведомления о коллизиях.
- */
+/** TanStack Query хук объединённой ленты уведомлений (/api/v1/notifications/feed). */
 export function useWorkflowNotificationsQuery(
   params: WorkflowNotificationFeedParams = {},
   options?: { enabled?: boolean },
@@ -48,7 +46,31 @@ export function useWorkflowNotificationsQuery(
   return useQuery<WorkflowNotificationListResponse>({
     queryKey: notificationKeys.workflowFeed(params),
     queryFn: ({ signal }) => fetchWorkflowNotifications(params, signal),
-    enabled: options?.enabled ?? false,
+    enabled: options?.enabled ?? true,
+  });
+}
+
+/** Мутация отметки записи единой ленты (col:<id> / wf:<id>) прочитанной. */
+export function useMarkFeedNotificationReadMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (feedId: string) => markFeedNotificationRead(feedId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: notificationKeys.all });
+    },
+  });
+}
+
+/** Мутация массовой отметки прочитанными всех записей единой ленты текущего JWT-пользователя. */
+export function useMarkAllFeedNotificationsReadMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: () => markAllFeedNotificationsRead(),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: notificationKeys.all });
+    },
   });
 }
 

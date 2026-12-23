@@ -6,6 +6,7 @@ from sqlalchemy import ColumnElement, Select, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from src.models.account import SystemRole
 from src.models.collision_notification import (
     CollisionNotification,
     NotificationSeverity,
@@ -15,6 +16,7 @@ from src.models.control_group import ControlGroup
 from src.models.employee import Employee
 from src.models.group_role_assignment import GroupRoleAssignment
 from src.models.role import Role
+from src.models.workflow_notification import WorkflowNotificationType
 from src.routers._helpers import get_entity_or_404
 from src.schemas.collisions import CollisionIntervalResponse
 from src.schemas.notifications import (
@@ -27,6 +29,17 @@ from src.schemas.notifications import (
 )
 from src.services.collisions import calculate_collisions
 from src.services.employees import get_employee_or_404
+from src.services.scope import (
+    AccessScope,
+    employee_id_in_set_condition,
+    ensure_employee_in_strict_scope,
+    ensure_group_in_scope,
+)
+from src.services.workflow_notifications import (
+    emit_workflow_notifications,
+    find_active_account_ids_by_roles,
+    resolve_responsible_recipient_ids_for_group,
+)
 
 
 def _notification_overlaps_interval(
@@ -208,10 +221,19 @@ def _filter_dispatch_intervals(
 async def dispatch_collision_notifications(
     db: AsyncSession,
     payload: CollisionNotificationDispatchRequest,
+    *,
+    allowed_recipient_employee_ids: frozenset[int] | None = None,
+    actor_account_id: int | None = None,
 ) -> CollisionNotificationDispatchResponse:
     """Создаёт или дедуплицирует внутренние уведомления по актуальным error-коллизиям группы."""
     today = date.today()
     group, allowed_recipient_ids = await _validate_dispatch_inputs(db, payload, today=today)
+    if allowed_recipient_employee_ids is not None:
+        allowed_recipient_ids = (
+            allowed_recipient_ids & allowed_recipient_employee_ids
+            if allowed_recipient_ids is not None
+            else set(allowed_recipient_employee_ids)
+        )
 
     all_intervals = await calculate_collisions(db, control_group_ids=(group.id,))
     target_intervals = _filter_dispatch_intervals(all_intervals, payload=payload, today=today)
@@ -303,6 +325,41 @@ async def dispatch_collision_notifications(
                 touched_notifications.append(notif)
                 created_count += 1
 
+    if touched_notifications:
+        manager_recipient_ids = await resolve_responsible_recipient_ids_for_group(db, group.id)
+        if manager_recipient_ids:
+            intervals_count = len(target_intervals)
+            await emit_workflow_notifications(
+                db,
+                recipient_account_ids=manager_recipient_ids,
+                notification_type=WorkflowNotificationType.COLLISION_IN_GROUP,
+                title=f"Коллизия в группе «{group.name}»",
+                notification_text=(
+                    payload.message or f"Зафиксированы пересечения отпусков ({intervals_count}) в группе «{group.name}»."
+                ),
+                actor_account_id=actor_account_id,
+                link=f"/admin/graphics?group_id={group.id}",
+            )
+
+        confirmed_intervals = [interval for interval in target_intervals if interval.severity == "confirmed"]
+        if confirmed_intervals:
+            admin_recipient_ids = await find_active_account_ids_by_roles(db, (SystemRole.ADMIN,))
+            if admin_recipient_ids:
+                for year in sorted({interval.start_date.year for interval in confirmed_intervals}):
+                    year_count = sum(1 for interval in confirmed_intervals if interval.start_date.year == year)
+                    await emit_workflow_notifications(
+                        db,
+                        recipient_account_ids=admin_recipient_ids,
+                        notification_type=WorkflowNotificationType.PROBLEM_GROUP,
+                        title=f"Проблемная группа «{group.name}» ({year})",
+                        notification_text=(
+                            f"В группе «{group.name}» обнаружены подтверждённые коллизии ({year_count}) за {year} год."
+                        ),
+                        actor_account_id=actor_account_id,
+                        link=f"/admin/graphics?group_id={group.id}",
+                        dedup_key=f"problem_group:{group.id}:{year}",
+                    )
+
     await db.commit()
     item_ids = [notif.id for notif in touched_notifications]
     items = await _load_notification_responses_by_ids(db, item_ids)
@@ -318,14 +375,28 @@ async def list_notifications(
     db: AsyncSession,
     *,
     recipient_employee_id: int | None,
+    allowed_recipient_employee_ids: frozenset[int] | None = None,
+    allowed_control_group_ids: frozenset[int] | None = None,
     control_group_id: int | None,
     status_filter: NotificationStatus | None,
     is_read: bool | None,
     limit: int,
     offset: int,
 ) -> CollisionNotificationListResponse:
-    """Возвращает пагинированный список уведомлений с фильтрами и счётчиком непрочитанных."""
+    """Возвращает пагинированный список уведомлений с фильтрами, scope и счётчиком непрочитанных."""
     conditions: list[ColumnElement[bool]] = []
+    rec_scope_cond = employee_id_in_set_condition(
+        CollisionNotification.recipient_employee_id,
+        allowed_recipient_employee_ids,
+    )
+    if rec_scope_cond is not None:
+        conditions.append(rec_scope_cond)
+    grp_scope_cond = employee_id_in_set_condition(
+        CollisionNotification.control_group_id,
+        allowed_control_group_ids,
+    )
+    if grp_scope_cond is not None:
+        conditions.append(grp_scope_cond)
     if recipient_employee_id is not None:
         conditions.append(CollisionNotification.recipient_employee_id == recipient_employee_id)
     if control_group_id is not None:
@@ -375,6 +446,7 @@ async def mark_notification_read(
     db: AsyncSession,
     notification_id: int,
     *,
+    scope: AccessScope | None = None,
     expected_recipient_employee_id: int | None = None,
 ) -> CollisionNotificationResponse:
     """Идемпотентно отмечает уведомление прочитанным, сохраняя статус active/resolved."""
@@ -385,7 +457,12 @@ async def mark_notification_read(
             detail=f"Уведомление с id={notification_id} не найдено",
         )
     notification, recipient, sender, group, role = row
-    if expected_recipient_employee_id is not None and notification.recipient_employee_id != expected_recipient_employee_id:
+    if scope is not None and not scope.is_unrestricted:
+        if scope.is_groups_scoped_manager:
+            ensure_group_in_scope(scope, notification.control_group_id)
+        else:
+            ensure_employee_in_strict_scope(scope, notification.recipient_employee_id)
+    elif expected_recipient_employee_id is not None and notification.recipient_employee_id != expected_recipient_employee_id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Сотрудник может отмечать прочитанными только свои уведомления",

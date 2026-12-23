@@ -42,7 +42,7 @@ async def test_approve_vacation_request_deducts_balance_and_blocks_overlap(clien
         "2026-07-12",
         comment="Июльский отпуск",
     )
-    assert pending_request["vacation_days"] == 7
+    assert pending_request["total_vacation_days"] == 7
 
     approved = await approve_vacation_request(
         client,
@@ -59,10 +59,8 @@ async def test_approve_vacation_request_deducts_balance_and_blocks_overlap(clien
 
     assert await get_vacation_request(client, pending_request["id"]) == approved
 
-    overlap_attempt = await client.post(
-        "/api/v1/vacation-requests",
-        json={"employee_id": employee["id"], "start_date": "2026-07-10", "end_date": "2026-07-14"},
-    )
+    overlap_draft = await create_vacation_request(client, employee["id"], "2026-07-10", "2026-07-14", submit=False)
+    overlap_attempt = await client.post(f"/api/v1/vacation-requests/{overlap_draft['id']}/submit")
     assert overlap_attempt.status_code == 409
 
     approved_list = await client.get("/api/v1/vacation-requests", params={"status": "approved"})
@@ -157,7 +155,7 @@ async def test_approve_vacation_request_rejects_invalid_inputs_self_review_and_a
     for bad_payload in (
         {"reviewer_id": 0},
         {"reviewer_id": True},
-        {"comment": "x" * 501},
+        {"comment": "x" * 801},
         {"reviewer_id": employee["id"]},
     ):
         bad_response = await client.post(f"/api/v1/vacation-requests/{pending_request['id']}/approve", json=bad_payload)
@@ -237,7 +235,7 @@ async def test_reject_vacation_request_enforces_status_and_reviewer_guards(clien
         await client.post(f"/api/v1/vacation-requests/{pending_request['id']}/reject", json={"reviewer_id": employee["id"]})
     ).status_code == 422
     assert (
-        await client.post(f"/api/v1/vacation-requests/{pending_request['id']}/reject", json={"comment": "x" * 501})
+        await client.post(f"/api/v1/vacation-requests/{pending_request['id']}/reject", json={"comment": "x" * 801})
     ).status_code == 422
     assert (
         await client.post(
@@ -336,7 +334,12 @@ async def test_cancel_approved_vacation_request_refunds_balance_including_past_d
     assert refund["created_by_employee_id"] == boss["id"]
     assert refund["created_by_employee_full_name"] == "Начальников Олег"
 
-    await cancel_vacation_request(client, future_request["id"], actor_employee_id=employee["id"])
+    await cancel_vacation_request(
+        client,
+        future_request["id"],
+        actor_employee_id=employee["id"],
+        comment="Отмена второго отпуска",
+    )
     balance_after_second = await get_vacation_balance(client, employee["id"])
     assert balance_after_second["used_days"] == 0
     assert balance_after_second["available_balance"] == 28
@@ -361,7 +364,7 @@ async def test_cancel_vacation_request_enforces_guards_and_reports_missing_actor
     assert missing_actor.status_code == 404
     assert "Инициатор отмены" in missing_actor.json()["detail"]
 
-    for bad_payload in ({"actor_employee_id": 0}, {"actor_employee_id": True}, {"comment": "x" * 501}):
+    for bad_payload in ({"actor_employee_id": 0}, {"actor_employee_id": True}, {"comment": "x" * 801}):
         assert (
             await client.post(f"/api/v1/vacation-requests/{pending_request['id']}/cancel", json=bad_payload)
         ).status_code == 422
@@ -437,7 +440,7 @@ async def test_archive_employee_via_delete_cancels_pending_and_preserves_approve
     assert (
         await client.post(
             "/api/v1/vacation-requests",
-            json={"employee_id": employee["id"], "start_date": "2026-09-01", "end_date": "2026-09-03"},
+            json={"employee_id": employee["id"], "periods": [{"start_date": "2026-09-01", "end_date": "2026-09-03"}]},
         )
     ).status_code == 409
     assert (await client.post(f"/api/v1/vacation-requests/{approved_request['id']}/cancel")).status_code == 409
@@ -525,7 +528,7 @@ async def test_deactivate_employee_via_patch_cancels_pending_and_preserves_appro
     assert (
         await client.post(
             "/api/v1/vacation-requests",
-            json={"employee_id": employee["id"], "start_date": "2026-09-01", "end_date": "2026-09-03"},
+            json={"employee_id": employee["id"], "periods": [{"start_date": "2026-09-01", "end_date": "2026-09-03"}]},
         )
     ).status_code == 409
     assert (await client.post(f"/api/v1/vacation-requests/{approved_request['id']}/cancel")).status_code == 409
@@ -638,7 +641,10 @@ async def test_concurrent_approve_and_cancel_leave_cancelled_and_full_balance(cl
 
     approve_response, cancel_response = await asyncio.gather(
         client.post(f"/api/v1/vacation-requests/{target_request['id']}/approve", json={"reviewer_id": boss["id"]}),
-        client.post(f"/api/v1/vacation-requests/{target_request['id']}/cancel", json={"actor_employee_id": employee["id"]}),
+        client.post(
+            f"/api/v1/vacation-requests/{target_request['id']}/cancel",
+            json={"actor_employee_id": employee["id"], "comment": "Конкурентная отмена"},
+        ),
     )
     assert approve_response.status_code in (200, 409)
     assert cancel_response.status_code == 200
@@ -659,8 +665,8 @@ async def test_concurrent_cancel_approved_creates_single_refund(client: AsyncCli
     await approve_vacation_request(client, approved_request["id"])
 
     results = await asyncio.gather(
-        client.post(f"/api/v1/vacation-requests/{approved_request['id']}/cancel"),
-        client.post(f"/api/v1/vacation-requests/{approved_request['id']}/cancel"),
+        client.post(f"/api/v1/vacation-requests/{approved_request['id']}/cancel", json={"comment": "Конкурентная отмена"}),
+        client.post(f"/api/v1/vacation-requests/{approved_request['id']}/cancel", json={"comment": "Конкурентная отмена"}),
     )
     assert sorted(response.status_code for response in results) == [200, 409]
 
@@ -677,7 +683,7 @@ async def test_concurrent_create_request_and_delete_employee_leave_zero_reserved
     create_response, delete_response = await asyncio.gather(
         client.post(
             "/api/v1/vacation-requests",
-            json={"employee_id": employee["id"], "start_date": "2026-09-01", "end_date": "2026-09-05"},
+            json={"employee_id": employee["id"], "periods": [{"start_date": "2026-09-01", "end_date": "2026-09-05"}]},
         ),
         client.delete(f"/api/v1/employees/{employee['id']}"),
     )
@@ -701,7 +707,7 @@ async def test_concurrent_create_request_and_deactivate_via_patch_leave_zero_res
     create_response, patch_response = await asyncio.gather(
         client.post(
             "/api/v1/vacation-requests",
-            json={"employee_id": employee["id"], "start_date": "2026-09-01", "end_date": "2026-09-05"},
+            json={"employee_id": employee["id"], "periods": [{"start_date": "2026-09-01", "end_date": "2026-09-05"}]},
         ),
         client.patch(f"/api/v1/employees/{employee['id']}", json={"is_active": False}),
     )

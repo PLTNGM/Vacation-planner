@@ -8,8 +8,8 @@ async def test_get_calendar_day_not_found(client: AsyncClient) -> None:
     assert response.status_code == 404
 
 
-async def test_get_calendar_day_returns_day_with_holiday(client: AsyncClient) -> None:
-    """GET возвращает 200 OK с данными дня-исключения и вложенным объектом праздника."""
+async def test_get_calendar_day_returns_day_with_holiday_title(client: AsyncClient) -> None:
+    """GET возвращает 200 OK с данными дня-исключения и названием праздника."""
     xml_bytes = """<?xml version="1.0" encoding="UTF-8"?>
 <calendar year="2027" lang="ru" date="2026.09.30" country="ru">
     <holidays>
@@ -28,7 +28,7 @@ async def test_get_calendar_day_returns_day_with_holiday(client: AsyncClient) ->
     holiday_body = holiday_res.json()
     assert holiday_body["day_date"] == "2027-05-09"
     assert holiday_body["day_type"] == "holiday"
-    assert holiday_body["holiday"] == {"id": 1, "title": "День Победы"}
+    assert holiday_body["title"] == "День Победы"
     assert holiday_body["transferred_from"] is None
     assert holiday_body["source"] == "xml_import"
     assert holiday_body["note"] is None
@@ -40,22 +40,20 @@ async def test_get_calendar_day_returns_day_with_holiday(client: AsyncClient) ->
     day_off_body = day_off_res.json()
     assert day_off_body["day_date"] == "2027-05-10"
     assert day_off_body["day_type"] == "day_off"
-    assert day_off_body["holiday"] is None
+    assert day_off_body["title"] is None
     assert day_off_body["transferred_from"] == "2027-05-09"
     assert day_off_body["source"] == "xml_import"
 
 
 async def test_create_calendar_day_without_year_meta_and_conflict(client: AsyncClient) -> None:
     """POST создаёт исключение со статусом source='manual' без ревизии года и возвращает 409 при дубле даты."""
-    holiday = (await client.post("/api/v1/calendar/holidays", json={"title": "День Победы"})).json()
-
     # 2028-05-06 — суббота (праздничный или рабочий выходной допустим), ревизии 2028 года нет
     holiday_res = await client.post(
         "/api/v1/calendar/days",
         json={
             "day_date": "2028-05-06",
             "day_type": "holiday",
-            "holiday_id": holiday["id"],
+            "title": "  День Победы  ",
             "note": "Корпоративный перенос",
         },
     )
@@ -63,7 +61,7 @@ async def test_create_calendar_day_without_year_meta_and_conflict(client: AsyncC
     created_holiday = holiday_res.json()
     assert created_holiday["day_date"] == "2028-05-06"
     assert created_holiday["day_type"] == "holiday"
-    assert created_holiday["holiday"] == holiday
+    assert created_holiday["title"] == "День Победы"
     assert created_holiday["transferred_from"] is None
     assert created_holiday["source"] == "manual"
     assert created_holiday["note"] == "Корпоративный перенос"
@@ -109,7 +107,7 @@ async def test_create_calendar_day_without_year_meta_and_conflict(client: AsyncC
     # Созданный день доступен через GET /days/{day_date} и GET /api/v1/calendar
     get_res = await client.get("/api/v1/calendar/days/2028-05-06")
     assert get_res.status_code == 200
-    assert get_res.json()["holiday"] == holiday
+    assert get_res.json()["title"] == "День Победы"
 
     cal_res = await client.get("/api/v1/calendar", params={"year": 2028})
     assert cal_res.status_code == 200
@@ -118,9 +116,7 @@ async def test_create_calendar_day_without_year_meta_and_conflict(client: AsyncC
 
 
 async def test_create_calendar_day_domain_invariants(client: AsyncClient) -> None:
-    """POST отклоняет нарушения пятидневки, согласованности holiday_id, переноса и длины note с 422."""
-    holiday = (await client.post("/api/v1/calendar/holidays", json={"title": "Новый год"})).json()
-
+    """POST отклоняет нарушения пятидневки, согласованности title, переноса и длины note с 422."""
     # day_off в субботу (2028-05-06) и воскресенье (2028-05-07) -> 422
     sat_day_off = await client.post(
         "/api/v1/calendar/days",
@@ -147,21 +143,28 @@ async def test_create_calendar_day_domain_invariants(client: AsyncClient) -> Non
     )
     assert fri_working.status_code == 422
 
-    # holiday без holiday_id -> 422
-    holiday_missing_id = await client.post(
+    # holiday без title -> 422
+    holiday_missing_title = await client.post(
         "/api/v1/calendar/days",
         json={"day_date": "2028-05-09", "day_type": "holiday"},
     )
-    assert holiday_missing_id.status_code == 422
+    assert holiday_missing_title.status_code == 422
 
-    # holiday с несуществующим holiday_id -> 422
-    holiday_unknown_id = await client.post(
+    # holiday с пустым/пробельным title -> 422
+    holiday_blank_title = await client.post(
         "/api/v1/calendar/days",
-        json={"day_date": "2028-05-09", "day_type": "holiday", "holiday_id": 999},
+        json={"day_date": "2028-05-09", "day_type": "holiday", "title": "   "},
     )
-    assert holiday_unknown_id.status_code == 422
+    assert holiday_blank_title.status_code == 422
 
-    # не-holiday с непустым holiday_id -> 422
+    # holiday с title длиннее 255 символов -> 422
+    holiday_long_title = await client.post(
+        "/api/v1/calendar/days",
+        json={"day_date": "2028-05-09", "day_type": "holiday", "title": "а" * 256},
+    )
+    assert holiday_long_title.status_code == 422
+
+    # не-holiday с непустым title -> 422
     for non_holiday_date, non_holiday_type in [
         ("2028-05-08", "day_off"),
         ("2028-05-08", "shortened"),
@@ -169,7 +172,7 @@ async def test_create_calendar_day_domain_invariants(client: AsyncClient) -> Non
     ]:
         res = await client.post(
             "/api/v1/calendar/days",
-            json={"day_date": non_holiday_date, "day_type": non_holiday_type, "holiday_id": holiday["id"]},
+            json={"day_date": non_holiday_date, "day_type": non_holiday_type, "title": "Праздник"},
         )
         assert res.status_code == 422
 
@@ -221,6 +224,7 @@ async def test_patch_calendar_day_partial_update_and_forces_manual(client: Async
     assert patched_note.status_code == 200
     body = patched_note.json()
     assert body["day_type"] == "day_off"
+    assert body["title"] is None
     assert body["transferred_from"] == "2027-05-09"
     assert body["note"] == "Уточнённый перенос"
     assert body["source"] == "manual"
@@ -236,78 +240,75 @@ async def test_patch_calendar_day_partial_update_and_forces_manual(client: Async
 
 
 async def test_patch_calendar_day_holiday_transitions_and_invariants(client: AsyncClient) -> None:
-    """PATCH корректно обрабатывает смену day_type, автосброс holiday_id и отклоняет нарушения с 422."""
-    h1 = (await client.post("/api/v1/calendar/holidays", json={"title": "Праздник 1"})).json()
-    h2 = (await client.post("/api/v1/calendar/holidays", json={"title": "Праздник 2"})).json()
-
+    """PATCH корректно обрабатывает смену day_type, автосброс title и отклоняет нарушения с 422."""
     # 2028-05-08 — понедельник
     created = await client.post(
         "/api/v1/calendar/days",
-        json={"day_date": "2028-05-08", "day_type": "holiday", "holiday_id": h1["id"]},
+        json={"day_date": "2028-05-08", "day_type": "holiday", "title": "Праздник 1"},
     )
     assert created.status_code == 201
 
-    # Смена holiday_id при сохранении day_type='holiday'
-    rebind = await client.patch(
+    # Смена title при сохранении day_type='holiday'
+    rename = await client.patch(
         "/api/v1/calendar/days/2028-05-08",
-        json={"holiday_id": h2["id"]},
+        json={"title": "  Праздник 2  "},
     )
-    assert rebind.status_code == 200
-    assert rebind.json()["holiday"] == h2
+    assert rename.status_code == 200
+    assert rename.json()["title"] == "Праздник 2"
 
-    # Сброс holiday_id в null без смены типа holiday -> 422
-    null_holiday = await client.patch(
+    # Сброс title в null без смены типа holiday -> 422
+    null_title = await client.patch(
         "/api/v1/calendar/days/2028-05-08",
-        json={"holiday_id": None},
+        json={"title": None},
     )
-    assert null_holiday.status_code == 422
+    assert null_title.status_code == 422
 
-    # Смена holiday -> shortened с явным ненулевым holiday_id -> 422
-    conflict_holiday = await client.patch(
+    # Смена holiday -> shortened с явным ненулевым title -> 422
+    conflict_title = await client.patch(
         "/api/v1/calendar/days/2028-05-08",
-        json={"day_type": "shortened", "holiday_id": h2["id"]},
+        json={"day_type": "shortened", "title": "Праздник 2"},
     )
-    assert conflict_holiday.status_code == 422
+    assert conflict_title.status_code == 422
 
-    # Смена holiday -> shortened без holiday_id -> автосброс holiday_id=None
+    # Смена holiday -> shortened без title -> автосброс title=None
     to_shortened = await client.patch(
         "/api/v1/calendar/days/2028-05-08",
         json={"day_type": "shortened"},
     )
     assert to_shortened.status_code == 200
     assert to_shortened.json()["day_type"] == "shortened"
-    assert to_shortened.json()["holiday"] is None
+    assert to_shortened.json()["title"] is None
 
-    # Обратная смена shortened -> holiday без holiday_id -> 422
+    # Обратная смена shortened -> holiday без title -> 422
     back_missing = await client.patch(
         "/api/v1/calendar/days/2028-05-08",
         json={"day_type": "holiday"},
     )
     assert back_missing.status_code == 422
 
-    # Обратная смена shortened -> holiday с несуществующим holiday_id -> 422
-    back_unknown = await client.patch(
+    # Обратная смена shortened -> holiday с пустым title -> 422
+    back_blank = await client.patch(
         "/api/v1/calendar/days/2028-05-08",
-        json={"day_type": "holiday", "holiday_id": 999},
+        json={"day_type": "holiday", "title": "   "},
     )
-    assert back_unknown.status_code == 422
+    assert back_blank.status_code == 422
 
-    # Обратная смена shortened -> holiday с валидным holiday_id -> 200
+    # Обратная смена shortened -> holiday с валидным title -> 200
     back_ok = await client.patch(
         "/api/v1/calendar/days/2028-05-08",
-        json={"day_type": "holiday", "holiday_id": h1["id"]},
+        json={"day_type": "holiday", "title": "Праздник 1"},
     )
     assert back_ok.status_code == 200
-    assert back_ok.json()["holiday"] == h1
+    assert back_ok.json()["title"] == "Праздник 1"
 
-    # Смена holiday -> day_off с явным holiday_id=null -> 200
+    # Смена holiday -> day_off с явным title=null -> 200
     to_day_off = await client.patch(
         "/api/v1/calendar/days/2028-05-08",
-        json={"day_type": "day_off", "holiday_id": None},
+        json={"day_type": "day_off", "title": None},
     )
     assert to_day_off.status_code == 200
     assert to_day_off.json()["day_type"] == "day_off"
-    assert to_day_off.json()["holiday"] is None
+    assert to_day_off.json()["title"] is None
 
     # Явный day_type=null -> 422
     null_type = await client.patch(
@@ -338,7 +339,7 @@ async def test_patch_calendar_day_holiday_transitions_and_invariants(client: Asy
     # Нарушение пятидневки на PATCH для выходного дня (2028-05-06, суббота -> day_off запрещён)
     sat = await client.post(
         "/api/v1/calendar/days",
-        json={"day_date": "2028-05-06", "day_type": "holiday", "holiday_id": h1["id"]},
+        json={"day_date": "2028-05-06", "day_type": "holiday", "title": "Праздник 1"},
     )
     assert sat.status_code == 201
     sat_bad = await client.patch(
@@ -353,10 +354,9 @@ async def test_delete_calendar_day_hard_delete_and_not_found(client: AsyncClient
     missing = await client.delete("/api/v1/calendar/days/2028-05-09")
     assert missing.status_code == 404
 
-    holiday = (await client.post("/api/v1/calendar/holidays", json={"title": "День Победы"})).json()
     created = await client.post(
         "/api/v1/calendar/days",
-        json={"day_date": "2028-05-09", "day_type": "holiday", "holiday_id": holiday["id"]},
+        json={"day_date": "2028-05-09", "day_type": "holiday", "title": "День Победы"},
     )
     assert created.status_code == 201
 
@@ -364,8 +364,7 @@ async def test_delete_calendar_day_hard_delete_and_not_found(client: AsyncClient
     assert deleted.status_code == 204
     assert deleted.content == b""
 
-    # Повторный GET и DELETE возвращают 404, а праздник больше не заблокирован от удаления
+    # Повторный GET и DELETE возвращают 404, год не содержит удалённый праздничный день
     assert (await client.get("/api/v1/calendar/days/2028-05-09")).status_code == 404
     assert (await client.delete("/api/v1/calendar/days/2028-05-09")).status_code == 404
     assert (await client.get("/api/v1/calendar", params={"year": 2028})).json()["days"] == []
-    assert (await client.delete(f"/api/v1/calendar/holidays/{holiday['id']}")).status_code == 204
