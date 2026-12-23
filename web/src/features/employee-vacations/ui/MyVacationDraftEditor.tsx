@@ -443,6 +443,13 @@ export function MyVacationDraftEditor({
               <Save aria-hidden size={15} strokeWidth={1.7} />
               Сохранить черновик
             </Button>
+            {!canCalculate ? (
+              <span className="text-[10.5px] leading-[13px] text-danger">
+                {periods.length === 0
+                  ? "Добавьте хотя бы один период."
+                  : "Чтобы сохранить, укажите даты начала и окончания для всех периодов."}
+              </span>
+            ) : null}
             {canDeleteDraft ? (
               <Button variant="secondary" onClick={handleDeleteDraft} disabled={isDeleting || isSubmitting}>
                 <Trash2 aria-hidden size={15} strokeWidth={1.7} />
