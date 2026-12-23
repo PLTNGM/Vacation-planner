@@ -430,7 +430,16 @@ export function MyVacationDraftEditor({
                 Отмена
               </Button>
             ) : null}
-            <Button variant="secondary" onClick={handleSaveDraft} disabled={isSaving || isDeleting || isSubmitting}>
+            <Button
+              variant="secondary"
+              onClick={handleSaveDraft}
+              disabled={isSaving || isDeleting || isSubmitting || !canCalculate}
+              title={
+                !canCalculate
+                  ? "Добавьте хотя бы один период и укажите корректные даты начала и окончания"
+                  : undefined
+              }
+            >
               <Save aria-hidden size={15} strokeWidth={1.7} />
               Сохранить черновик
             </Button>
