@@ -1,4 +1,4 @@
-import { CalendarDays, ClipboardList, Plus } from "lucide-react";
+import { CalendarDays, ChevronDown, ClipboardList, Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { useAuth } from "@/app/providers/useAuth";
@@ -329,27 +329,39 @@ export function MyVacationsPage() {
             Пожелания по отпуску, черновик заявки и статус согласования
           </p>
         </div>
-        <label className="flex shrink-0 flex-col gap-1.5">
-          <span className="text-[10px] leading-[12px] font-bold tracking-[0.06em] text-faint uppercase">
-            Год кампании
-          </span>
-          <select
-            aria-label="Год кампании"
-            value={selectedYear}
-            onChange={(event) => {
-              setSelectedYear(Number(event.target.value));
-              setSelectedRequestId(null);
-              setNewDraftOpen(false);
-            }}
-            className="h-10 w-[120px] rounded-control border border-line bg-surface px-3 text-[12px] text-ink focus:border-accent focus:outline-none"
+        <div className="flex shrink-0 flex-col gap-1.5">
+          <label
+            htmlFor="campaign-year-select"
+            className="pl-3 text-[10px] leading-[12px] font-bold tracking-[0.06em] text-faint uppercase"
           >
-            {yearOptions.map((year) => (
-              <option key={year} value={year}>
-                {year}
-              </option>
-            ))}
-          </select>
-        </label>
+            Год кампании
+          </label>
+          <div className="relative w-[120px]">
+            <select
+              id="campaign-year-select"
+              aria-label="Год кампании"
+              value={selectedYear}
+              onChange={(event) => {
+                setSelectedYear(Number(event.target.value));
+                setSelectedRequestId(null);
+                setNewDraftOpen(false);
+              }}
+              className="h-10 w-full appearance-none rounded-control border border-line bg-surface pr-9 pl-3 text-[12px] text-ink focus:border-accent focus:outline-none"
+            >
+              {yearOptions.map((year) => (
+                <option key={year} value={year}>
+                  {year}
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              aria-hidden
+              size={14}
+              strokeWidth={1.7}
+              className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-muted"
+            />
+          </div>
+        </div>
       </header>
 
       <section className="mt-4 grid shrink-0 gap-3 md:grid-cols-3" aria-label="Кампания и баланс">
