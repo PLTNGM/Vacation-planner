@@ -1,14 +1,10 @@
-import { Check, Copy } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 
 import { useSelectedYear } from "@/app/providers/useSelectedYear";
 import { useToast } from "@/app/providers/useToast";
 import { useCreateAccountInviteMutation } from "@/entities/account";
-import {
-  useAllControlGroupsQuery,
-  useSetGroupMemberRolesMutation,
-} from "@/entities/control-group";
+import { useAllControlGroupsQuery, useSetGroupMemberRolesMutation } from "@/entities/control-group";
 import { useDepartmentsQuery } from "@/entities/department";
 import { useCreateEmployeeMutation } from "@/entities/employee";
 import { usePositionsQuery } from "@/entities/position";
@@ -17,10 +13,12 @@ import {
   useAccrueVacationBalanceMutation,
   useAdjustVacationBalanceMutation,
 } from "@/entities/vacation-balance";
+import { scopeToAccountUpdate, validateScope } from "@/features/access-manage";
 import {
   EmployeeAccountCard,
   EmployeeBalanceCard,
   EmployeeForm,
+  InviteTokenModal,
   groupMembershipsByGroup,
   parseDays,
   useEmployeeForm,
@@ -28,9 +26,12 @@ import {
   type SelectOption,
 } from "@/features/employee-create";
 import { applyFormApiError, isApiError } from "@/shared/api/errors";
-import type { AccountInviteCreatedResponse, EmployeeResponse } from "@/shared/api/types";
-import { roleLabels } from "@/shared/config/permissions";
-import { Button, Modal } from "@/shared/ui";
+import type {
+  AccountInviteCreate,
+  AccountInviteCreatedResponse,
+  EmployeeResponse,
+} from "@/shared/api/types";
+import { Button } from "@/shared/ui";
 
 type PipelineProgress = {
   accrualDone: boolean;
@@ -93,9 +94,9 @@ export function EmployeeCreatePage() {
   const { notify } = useToast();
   const employee = useEmployeeForm();
 
-  const departmentsQuery = useDepartmentsQuery("active");
+  const departmentsQuery = useDepartmentsQuery("all");
   const positionsQuery = usePositionsQuery("active");
-  const groupsQuery = useAllControlGroupsQuery({ status: "active" });
+  const groupsQuery = useAllControlGroupsQuery({ status: "all" });
   const rolesQuery = useRolesQuery();
 
   const createEmployeeMutation = useCreateEmployeeMutation();
@@ -108,7 +109,6 @@ export function EmployeeCreatePage() {
   const [formError, setFormError] = useState<string>();
   const [pipelineError, setPipelineError] = useState<PipelineErrorState | null>(null);
   const [inviteModal, setInviteModal] = useState<AccountInviteCreatedResponse | null>(null);
-  const [tokenCopied, setTokenCopied] = useState(false);
   const [isRunning, setIsRunning] = useState(false);
 
   const initialProgress: PipelineProgress = {
@@ -126,9 +126,12 @@ export function EmployeeCreatePage() {
     setPipelineProgress(next);
   }, []);
 
+  const departmentsAll = useMemo(() => departmentsQuery.data ?? [], [departmentsQuery.data]);
+  const groupsAll = useMemo(() => groupsQuery.data?.items ?? [], [groupsQuery.data?.items]);
+
   const departments = useMemo(
-    () => (departmentsQuery.data ?? []).map((item) => item.name),
-    [departmentsQuery.data],
+    () => departmentsAll.filter((item) => item.is_active).map((item) => item.name),
+    [departmentsAll],
   );
 
   const positions = useMemo(
@@ -138,11 +141,13 @@ export function EmployeeCreatePage() {
 
   const groupOptions = useMemo<SelectOption[]>(
     () =>
-      (groupsQuery.data?.items ?? []).map((group) => ({
-        id: String(group.id),
-        name: group.name,
-      })),
-    [groupsQuery.data?.items],
+      groupsAll
+        .filter((group) => group.is_active)
+        .map((group) => ({
+          id: String(group.id),
+          name: group.name,
+        })),
+    [groupsAll],
   );
 
   const roleOptions = useMemo<SelectOption[]>(
@@ -153,6 +158,25 @@ export function EmployeeCreatePage() {
       })),
     [rolesQuery.data],
   );
+
+  const validateAccount = (): boolean => {
+    if (!employee.accountEnabled) return true;
+    if (!employee.systemRole) {
+      employee.setAccountError("Выберите системную роль");
+      return false;
+    }
+    if (employee.systemRole === "manager") {
+      const scopeError = validateScope("manager", employee.effectiveScope, {
+        departments: departmentsAll,
+        groups: groupsAll,
+      });
+      if (scopeError) {
+        employee.setAccountError(scopeError);
+        return false;
+      }
+    }
+    return true;
+  };
 
   const executePostCreateSteps = useCallback(
     async (targetEmployee: EmployeeResponse, values: EmployeeFormValues) => {
@@ -204,18 +228,16 @@ export function EmployeeCreatePage() {
         }
       }
 
-      if (
-        employee.accountEnabled &&
-        employee.systemRole &&
-        !progressRef.current.inviteCreated
-      ) {
+      if (employee.accountEnabled && employee.systemRole && !progressRef.current.inviteCreated) {
         try {
-          const invite = await createInviteMutation.mutateAsync({
+          const invitePayload: AccountInviteCreate = {
             employee_id: targetEmployee.id,
             system_role: employee.systemRole,
-            // Для manager API требует явную область; на форме создания сотрудника отдельного выбора области пока нет.
-            ...(employee.systemRole === "manager" ? { responsibility_scope: "all" as const } : {}),
-          });
+            ...(employee.systemRole === "manager"
+              ? scopeToAccountUpdate(employee.effectiveScope)
+              : {}),
+          };
+          const invite = await createInviteMutation.mutateAsync(invitePayload);
           patchProgress({ inviteCreated: invite });
         } catch (error) {
           throw new PipelineStepError("Выпуск приглашения в систему", error);
@@ -227,6 +249,7 @@ export function EmployeeCreatePage() {
       adjustMutation,
       createInviteMutation,
       employee.accountEnabled,
+      employee.effectiveScope,
       employee.memberships,
       employee.systemRole,
       patchProgress,
@@ -260,7 +283,6 @@ export function EmployeeCreatePage() {
 
       setPipelineError(null);
       if (progressRef.current.inviteCreated) {
-        setTokenCopied(false);
         setInviteModal(progressRef.current.inviteCreated);
         notify({
           title: "Сотрудник создан и приглашён",
@@ -282,11 +304,7 @@ export function EmployeeCreatePage() {
 
   const onSubmit = async (values: EmployeeFormValues) => {
     if (isRunning) return;
-
-    if (employee.accountEnabled && !employee.systemRole) {
-      employee.setAccountError("Выберите системную роль");
-      return;
-    }
+    if (!validateAccount()) return;
 
     setFormError(undefined);
     setPipelineError(null);
@@ -296,9 +314,6 @@ export function EmployeeCreatePage() {
       let targetEmployee = createdEmployee;
 
       if (!targetEmployee) {
-        const annualDays =
-          parseDays(values.mainDays) + parseDays(values.extraDays) + parseDays(values.nrdDays);
-
         try {
           targetEmployee = await createEmployeeMutation.mutateAsync({
             last_name: values.last_name.trim(),
@@ -308,7 +323,7 @@ export function EmployeeCreatePage() {
             tab_number: values.tab_number.trim() || null,
             department: values.department.trim() || null,
             position: values.position.trim() || null,
-            annual_vacation_days: annualDays,
+            annual_vacation_days: parseDays(values.annual_vacation_days),
           });
           setCreatedEmployee(targetEmployee);
         } catch (error) {
@@ -323,6 +338,7 @@ export function EmployeeCreatePage() {
                 "department",
                 "position",
                 "email",
+                "annual_vacation_days",
               ];
               let hasFieldError = false;
               for (const fieldName of fieldNames) {
@@ -330,12 +346,6 @@ export function EmployeeCreatePage() {
                   employee.form.setError(fieldName, { message: serverFields[fieldName] });
                   hasFieldError = true;
                 }
-              }
-              if (serverFields.annual_vacation_days) {
-                employee.form.setError("mainDays", {
-                  message: serverFields.annual_vacation_days,
-                });
-                hasFieldError = true;
               }
               return hasFieldError;
             },
@@ -360,10 +370,7 @@ export function EmployeeCreatePage() {
     if (!createdEmployee || isRunning) return;
     const isPastDaysValid = await employee.form.trigger("pastDays");
     if (!isPastDaysValid) return;
-    if (employee.accountEnabled && !employee.systemRole) {
-      employee.setAccountError("Выберите системную роль");
-      return;
-    }
+    if (!validateAccount()) return;
 
     const values = employee.form.getValues();
     setPipelineError(null);
@@ -391,24 +398,6 @@ export function EmployeeCreatePage() {
   const membershipsDisabled = isRunning || allGroupsDone;
   const accountDisabled = isRunning || pipelineProgress.inviteCreated !== null;
 
-  const handleCopyToken = async () => {
-    if (!inviteModal) return;
-    try {
-      await navigator.clipboard.writeText(inviteModal.invite_token);
-      setTokenCopied(true);
-      notify({
-        title: "Токен скопирован",
-        tone: "success",
-      });
-    } catch {
-      notify({
-        title: "Не удалось скопировать токен",
-        description: "Скопируйте токен вручную из поля",
-        tone: "error",
-      });
-    }
-  };
-
   const finishInviteModal = useCallback(() => {
     setInviteModal(null);
     navigate("/admin/employees");
@@ -417,7 +406,7 @@ export function EmployeeCreatePage() {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto xl:overflow-hidden">
       <header className="shrink-0">
-        <h1 className="text-[26px] leading-[32px] font-bold text-ink">Новый сотрудник</h1>
+        <h1 className="text-[26px] font-bold leading-[32px] text-ink">Новый сотрудник</h1>
         <p className="mt-1.5 text-[13px] leading-4 text-muted">
           Сотрудники · карточка и учётная запись · кампания {selectedYear}
         </p>
@@ -426,7 +415,7 @@ export function EmployeeCreatePage() {
       {formError ? (
         <div
           role="alert"
-          className="shrink-0 rounded-control border border-danger/30 bg-danger/5 px-4 py-2.5 text-caption text-danger"
+          className="border-danger/30 bg-danger/5 shrink-0 rounded-control border px-4 py-2.5 text-caption text-danger"
         >
           {formError}
         </div>
@@ -435,7 +424,7 @@ export function EmployeeCreatePage() {
       {pipelineError && createdEmployee ? (
         <div
           role="alert"
-          className="flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-control border border-danger/30 bg-danger/5 px-4 py-3 text-caption"
+          className="border-danger/30 bg-danger/5 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-control border px-4 py-3 text-caption"
         >
           <div className="min-w-0">
             <p className="font-semibold text-ink">
@@ -475,6 +464,7 @@ export function EmployeeCreatePage() {
           roles={roleOptions}
           departments={departments}
           positions={positions}
+          mode="create"
           profileDisabled={profileDisabled}
           pastDaysDisabled={pastDaysDisabled}
           membershipsDisabled={membershipsDisabled}
@@ -483,9 +473,7 @@ export function EmployeeCreatePage() {
               void onSubmit(values);
             },
             () => {
-              if (employee.accountEnabled && !employee.systemRole) {
-                employee.setAccountError("Выберите системную роль");
-              }
+              validateAccount();
             },
           )}
         />
@@ -494,12 +482,20 @@ export function EmployeeCreatePage() {
           <EmployeeBalanceCard year={selectedYear} balance={employee.balance} />
 
           <EmployeeAccountCard
+            mode="create"
+            account={null}
             enabled={employee.accountEnabled}
             role={employee.systemRole}
+            scope={employee.scope}
+            initialScope={employee.initialScope}
+            departments={departmentsAll}
+            groups={groupsAll}
             error={employee.accountError}
             disabled={accountDisabled}
             onEnabledChange={employee.setAccountEnabled}
             onRoleChange={employee.setSystemRole}
+            onScopeChange={employee.setScope}
+            onInteract={() => employee.setAccountError(undefined)}
           />
 
           <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2">
@@ -535,60 +531,7 @@ export function EmployeeCreatePage() {
         </div>
       </div>
 
-      <Modal
-        open={inviteModal !== null}
-        title="Приглашение создано"
-        description={
-          inviteModal
-            ? `${inviteModal.employee_full_name} · ${inviteModal.employee_email} · ${roleLabels[inviteModal.system_role]}`
-            : undefined
-        }
-        onClose={finishInviteModal}
-        footer={
-          <>
-            <Button
-              variant="secondary"
-              onClick={() => {
-                void handleCopyToken();
-              }}
-            >
-              {tokenCopied ? (
-                <>
-                  <Check aria-hidden size={15} strokeWidth={2} />
-                  Скопировано
-                </>
-              ) : (
-                <>
-                  <Copy aria-hidden size={15} strokeWidth={2} />
-                  Скопировать токен
-                </>
-              )}
-            </Button>
-            <Button onClick={finishInviteModal}>К списку сотрудников</Button>
-          </>
-        }
-      >
-        {inviteModal ? (
-          <div className="flex flex-col gap-3 pb-2">
-            <p className="text-body text-muted">
-              Одноразовый токен приглашения показывается только один раз. Передайте его сотруднику
-              для регистрации в системе.
-            </p>
-            <div className="rounded-control border border-line bg-surface-soft px-3.5 py-2.5">
-              <p className="text-micro font-medium text-muted">Токен приглашения</p>
-              <code className="mt-1 block font-mono text-[13px] break-all text-ink">
-                {inviteModal.invite_token}
-              </code>
-            </div>
-            <Link
-              to={`/register?token=${encodeURIComponent(inviteModal.invite_token)}`}
-              className="text-caption font-semibold text-ink hover:underline"
-            >
-              Открыть страницу регистрации
-            </Link>
-          </div>
-        ) : null}
-      </Modal>
+      {inviteModal ? <InviteTokenModal invite={inviteModal} onClose={finishInviteModal} /> : null}
     </div>
   );
 }

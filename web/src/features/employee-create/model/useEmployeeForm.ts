@@ -3,6 +3,13 @@ import { useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 import { z } from "zod";
 
+import {
+  EMPTY_SCOPE,
+  effectiveScopeForRole,
+  scopeFromAccount,
+  type ResponsibilityScope,
+} from "@/features/access-manage";
+import type { AccountResponse, EmployeeDetailResponse } from "@/shared/api/types";
 import type { SystemRole } from "@/shared/config/permissions";
 import type { RadioOption } from "@/shared/ui";
 
@@ -17,8 +24,6 @@ export type Membership = {
   groupId: string;
   roleId: string;
 };
-
-export const EXTRA_DAYS_OPTIONS = ["0", "8", "16", "24"] as const;
 
 export const systemRoleOptions: RadioOption[] = [
   { value: "employee", label: "Сотрудник", description: "Вносит пожелания и следит за статусом" },
@@ -46,56 +51,35 @@ function nonNegativeIntField(emptyMessage: string, max: number) {
     }, `Допустимо от 0 до ${max}`);
 }
 
-export const employeeSchema = z
-  .object({
-    last_name: z.string().trim().min(1, "Укажите фамилию").max(100, "Не более 100 символов"),
-    first_name: z.string().trim().min(1, "Укажите имя").max(100, "Не более 100 символов"),
-    middle_name: z.string().trim().max(100, "Не более 100 символов"),
-    tab_number: z.string().trim().max(50, "Не более 50 символов"),
-    department: z.string().trim().max(150, "Не более 150 символов"),
-    position: z.string().trim().max(150, "Не более 150 символов"),
-    email: z
-      .string()
-      .trim()
-      .min(1, "Укажите рабочий e-mail")
-      .max(255, "Не более 255 символов")
-      .email("Неверный формат e-mail"),
-    mainDays: nonNegativeIntField("Укажите норму основного отпуска", 366),
-    extraDays: nonNegativeIntField("Выберите норму", 366),
-    nrdDays: nonNegativeIntField("Укажите норму за НРД", 366),
-    pastDays: z
-      .string()
-      .trim()
-      .min(1, "Укажите остаток прошлых лет")
-      .refine((value) => /^-?\d+$/.test(value), "Введите целое число")
-      .refine((value) => {
-        const parsed = Number(value);
-        return parsed >= -366 && parsed <= 366;
-      }, "Допустимо от -366 до 366"),
-  })
-  .superRefine((data, ctx) => {
-    if (
-      /^\d+$/.test(data.mainDays) &&
-      /^\d+$/.test(data.extraDays) &&
-      /^\d+$/.test(data.nrdDays)
-    ) {
-      const annual = Number(data.mainDays) + Number(data.extraDays) + Number(data.nrdDays);
-      if (annual > 366) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ["mainDays"],
-          message: "Годовая норма (основной + доп. + НРД) не должна превышать 366 дней",
-        });
-      }
-    }
-  });
+export const employeeSchema = z.object({
+  last_name: z.string().trim().min(1, "Укажите фамилию").max(100, "Не более 100 символов"),
+  first_name: z.string().trim().min(1, "Укажите имя").max(100, "Не более 100 символов"),
+  middle_name: z.string().trim().max(100, "Не более 100 символов"),
+  tab_number: z.string().trim().max(50, "Не более 50 символов"),
+  department: z.string().trim().max(150, "Не более 150 символов"),
+  position: z.string().trim().max(150, "Не более 150 символов"),
+  email: z
+    .string()
+    .trim()
+    .min(1, "Укажите рабочий e-mail")
+    .max(255, "Не более 255 символов")
+    .email("Неверный формат e-mail"),
+  annual_vacation_days: nonNegativeIntField("Укажите годовую норму отпуска", 366),
+  pastDays: z
+    .string()
+    .trim()
+    .min(1, "Укажите остаток прошлых лет")
+    .refine((value) => /^-?\d+$/.test(value), "Введите целое число")
+    .refine((value) => {
+      const parsed = Number(value);
+      return parsed >= -366 && parsed <= 366;
+    }, "Допустимо от -366 до 366"),
+});
 
 export type EmployeeFormValues = z.infer<typeof employeeSchema>;
 
-export type VacationBalance = {
-  main: number;
-  extra: number;
-  nrd: number;
+export type EmployeeBalancePreview = {
+  annual: number;
   past: number;
   total: number;
 };
@@ -108,11 +92,40 @@ const employeeDraft: EmployeeFormValues = {
   department: "",
   position: "",
   email: "",
-  mainDays: "28",
-  extraDays: "0",
-  nrdDays: "0",
+  annual_vacation_days: "28",
   pastDays: "0",
 };
+
+function formValuesFromEmployee(employee: EmployeeDetailResponse): EmployeeFormValues {
+  return {
+    last_name: employee.last_name,
+    first_name: employee.first_name,
+    middle_name: employee.middle_name ?? "",
+    tab_number: employee.tab_number ?? "",
+    department: employee.department ?? "",
+    position: employee.position ?? "",
+    email: employee.email,
+    annual_vacation_days: String(employee.annual_vacation_days),
+    pastDays: "0",
+  };
+}
+
+function membershipsFromEmployee(employee: EmployeeDetailResponse | undefined): Membership[] {
+  if (!employee) return [];
+  const result: Membership[] = [];
+  for (const assignment of employee.control_groups) {
+    for (const role of assignment.roles) {
+      const membership = {
+        groupId: String(assignment.control_group_id),
+        roleId: String(role.id),
+      };
+      if (!hasMembershipIn(result, membership)) {
+        result.push(membership);
+      }
+    }
+  }
+  return result;
+}
 
 /** Группирует выбранные участия в контрольных группах по `groupId` с уникальными `roleIds`. */
 export function groupMembershipsByGroup(
@@ -134,42 +147,56 @@ export function groupMembershipsByGroup(
   return Array.from(byGroup.entries()).map(([groupId, roleIds]) => ({ groupId, roleIds }));
 }
 
+export type UseEmployeeFormOptions = {
+  /** Детальная карточка сотрудника для режима редактирования. */
+  employee?: EmployeeDetailResponse;
+  /** Существующая учётная запись сотрудника (если уже создана). */
+  account?: AccountResponse | null;
+};
+
 /**
- * Состояние карточки сотрудника (A2): поля формы, участия в контрольных группах,
- * учётная запись и системная роль. Расчёт остатка — единственный источник для правой колонки.
+ * Состояние карточки сотрудника (A2): единая форма для создания и редактирования —
+ * поля профиля, годовая норма отпуска, участия в контрольных группах и учётная запись.
  */
-export function useEmployeeForm() {
+export function useEmployeeForm(options: UseEmployeeFormOptions = {}) {
+  const initialEmployee = options.employee;
+  const existingAccount = options.account ?? null;
+  const initialMemberships = membershipsFromEmployee(initialEmployee);
+  const initialAccountScope = existingAccount ? scopeFromAccount(existingAccount) : EMPTY_SCOPE;
+
   const form = useForm<EmployeeFormValues>({
     resolver: zodResolver(employeeSchema),
-    defaultValues: employeeDraft,
+    defaultValues: initialEmployee ? formValuesFromEmployee(initialEmployee) : employeeDraft,
   });
 
-  const [memberships, setMemberships] = useState<Membership[]>([]);
+  const [memberships, setMemberships] = useState<Membership[]>(initialMemberships);
+  const [initialMembershipsState] = useState<Membership[]>(initialMemberships);
   const [membershipDraft, setMembershipDraft] = useState<Membership>({
     groupId: "",
     roleId: "",
   });
   const [accountEnabled, setAccountEnabledState] = useState(false);
-  const [systemRole, setSystemRoleState] = useState<SystemRole | "">("");
+  const [systemRole, setSystemRoleState] = useState<SystemRole | "">(
+    existingAccount?.system_role ?? "",
+  );
+  const [scope, setScopeState] = useState<ResponsibilityScope>(initialAccountScope);
   const [accountError, setAccountError] = useState<string>();
 
-  const mainDays = useWatch({ control: form.control, name: "mainDays" });
-  const extraDays = useWatch({ control: form.control, name: "extraDays" });
-  const nrdDays = useWatch({ control: form.control, name: "nrdDays" });
+  const annualVacationDays = useWatch({ control: form.control, name: "annual_vacation_days" });
   const pastDays = useWatch({ control: form.control, name: "pastDays" });
 
-  const main = parseDays(mainDays ?? "");
-  const extra = parseDays(extraDays ?? "");
-  const nrd = parseDays(nrdDays ?? "");
+  const annual = parseDays(annualVacationDays ?? "");
   const past = parseDays(pastDays ?? "");
 
-  const balance: VacationBalance = {
-    main,
-    extra,
-    nrd,
+  const balance: EmployeeBalancePreview = {
+    annual,
     past,
-    total: main + extra + nrd + past,
+    total: annual + past,
   };
+
+  const effectiveScope: ResponsibilityScope = systemRole
+    ? effectiveScopeForRole(systemRole, scope)
+    : EMPTY_SCOPE;
 
   const hasMembership = (membership: Membership) => hasMembershipIn(memberships, membership);
 
@@ -196,10 +223,15 @@ export function useEmployeeForm() {
     setAccountError(undefined);
   };
 
+  const setScope = (nextScope: ResponsibilityScope) => {
+    setScopeState(nextScope);
+  };
+
   return {
     form,
     balance,
     memberships,
+    initialMemberships: initialMembershipsState,
     membershipDraft,
     setMembershipDraft,
     addMembership,
@@ -208,10 +240,16 @@ export function useEmployeeForm() {
       membershipDraft.groupId !== "" &&
       membershipDraft.roleId !== "" &&
       !hasMembership(membershipDraft),
+    account: existingAccount,
+    hasAccount: existingAccount !== null,
     accountEnabled,
     setAccountEnabled,
     systemRole,
     setSystemRole,
+    scope,
+    setScope,
+    effectiveScope,
+    initialScope: initialAccountScope,
     accountError,
     setAccountError,
   };

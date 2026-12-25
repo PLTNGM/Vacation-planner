@@ -22,9 +22,6 @@ function optionName(options: SelectOption[], id: string): string {
 
 const LABEL = "text-[11.5px] leading-[14px]";
 
-/** Участия показываем максимум в два ряда по две карточки. */
-const MEMBERSHIP_LIMIT = 4;
-
 /**
  * Блок «Контрольные группы» формы сотрудника (A2): участие `M:N` —
  * сотрудник + группа + роль в команде, роль задаётся в каждой группе отдельно.
@@ -40,13 +37,9 @@ export function MembershipEditor({
   onAdd,
   onRemove,
 }: MembershipEditorProps) {
-  /** Когда участий больше лимита, последнюю ячейку занимает счётчик — рядов всё равно два. */
-  const visibleCount =
-    memberships.length > MEMBERSHIP_LIMIT ? MEMBERSHIP_LIMIT - 1 : memberships.length;
-
   return (
     <section className="shrink-0">
-      <h2 className="text-[16px] leading-5 font-bold text-ink">Контрольные группы</h2>
+      <h2 className="text-[16px] font-bold leading-5 text-ink">Контрольные группы</h2>
       <p className="mt-0.5 text-[11.5px] leading-[14px] text-muted">
         Роль задаётся отдельно в каждой группе
       </p>
@@ -97,7 +90,7 @@ export function MembershipEditor({
       <div className="mt-2 min-h-[78px]">
         {memberships.length > 0 ? (
           <ul className="grid gap-1.5 sm:grid-cols-2">
-            {memberships.slice(0, visibleCount).map((membership) => {
+            {memberships.map((membership) => {
               const label = `${optionName(groups, membership.groupId)} · ${optionName(
                 roles,
                 membership.roleId,
@@ -108,7 +101,7 @@ export function MembershipEditor({
                   key={`${membership.groupId}:${membership.roleId}`}
                   className="flex h-9 min-w-0 items-center justify-between gap-2 rounded-control border border-accent-border bg-accent-soft px-3"
                 >
-                  <span className="truncate text-[11.5px] leading-[14px] font-semibold text-ink">
+                  <span className="truncate text-[11.5px] font-semibold leading-[14px] text-ink">
                     {label}
                   </span>
                   <button
@@ -123,12 +116,6 @@ export function MembershipEditor({
                 </li>
               );
             })}
-
-            {memberships.length > MEMBERSHIP_LIMIT ? (
-              <li className="flex h-9 min-w-0 items-center justify-center rounded-control border border-dashed border-line px-3 text-[11.5px] leading-[14px] font-medium text-muted">
-                + ещё {memberships.length - visibleCount}
-              </li>
-            ) : null}
           </ul>
         ) : null}
       </div>

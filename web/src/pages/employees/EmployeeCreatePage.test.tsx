@@ -269,10 +269,7 @@ describe("EmployeeCreatePage", () => {
           ),
         );
       }
-      if (
-        url.pathname === "/api/v1/control-groups/10/members/55/roles" &&
-        method === "PUT"
-      ) {
+      if (url.pathname === "/api/v1/control-groups/10/members/55/roles" && method === "PUT") {
         return Promise.resolve(
           jsonResponse({
             employee_id: 55,
@@ -325,9 +322,7 @@ describe("EmployeeCreatePage", () => {
     // Проверка подсказок подразделений и должностей в datalist (дедуплицированных)
     await waitFor(() => {
       const departmentInput = screen.getByLabelText(/Подразделение/i);
-      const departmentList = document.getElementById(
-        departmentInput.getAttribute("list") ?? "",
-      );
+      const departmentList = document.getElementById(departmentInput.getAttribute("list") ?? "");
       expect(
         Array.from(departmentList?.querySelectorAll("option") ?? []).map((o) =>
           o.getAttribute("value"),
@@ -361,11 +356,15 @@ describe("EmployeeCreatePage", () => {
     await userEvent.type(screen.getByLabelText(/Рабочий e-mail/i), "kozlov@company.ru");
     await userEvent.type(screen.getByLabelText(/Подразделение/i), "Разработка");
 
-    // Настраиваем отпуск: основной 28 (по умолчанию) + доп 8 + НРД 3 = 39; остаток прошлых лет 4
-    await userEvent.selectOptions(screen.getByLabelText(/Дополнительный, дней/i), "8");
-    const nrdInput = screen.getByLabelText(/За НРД, дней/i);
-    await userEvent.clear(nrdInput);
-    await userEvent.type(nrdInput, "3");
+    // Единое поле годовой нормы отпуска вместо разбивки основной/доп/НРД
+    expect(screen.queryByLabelText(/Основной, дней/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Дополнительный, дней/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/За НРД, дней/i)).not.toBeInTheDocument();
+
+    // Настраиваем отпуск: годовая норма 39; остаток прошлых лет 4
+    const annualInput = screen.getByLabelText(/Годовая норма отпуска/i);
+    await userEvent.clear(annualInput);
+    await userEvent.type(annualInput, "39");
     const pastInput = screen.getByLabelText(/Остаток прошлых лет/i);
     await userEvent.clear(pastInput);
     await userEvent.type(pastInput, "4");
@@ -390,8 +389,18 @@ describe("EmployeeCreatePage", () => {
     });
     expect(requests).toHaveLength(0);
 
-    // Выбираем системную роль и сохраняем
+    // Выбираем системную роль руководителя без области ответственности -> сохранение заблокировано
     await userEvent.click(screen.getByRole("radio", { name: /Руководитель/i }));
+    await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+    await waitFor(() => {
+      expect(
+        screen.getByText("Нельзя выдать роль «Руководитель» без области ответственности"),
+      ).toBeInTheDocument();
+    });
+    expect(requests).toHaveLength(0);
+
+    // Выбираем область ответственности и сохраняем
+    await userEvent.click(screen.getByRole("radio", { name: "Все подразделения" }));
     await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
 
     // Должна открыться модалка с одноразовым invite_token
@@ -435,7 +444,13 @@ describe("EmployeeCreatePage", () => {
       {
         method: "POST",
         path: "/api/v1/accounts/invites",
-        body: { employee_id: 55, system_role: "manager", responsibility_scope: "all" },
+        body: {
+          employee_id: 55,
+          system_role: "manager",
+          responsibility_scope: "all",
+          scope_department_id: null,
+          scope_group_ids: [],
+        },
       },
     ]);
 
@@ -559,9 +574,7 @@ describe("EmployeeCreatePage", () => {
     // 409 при создании сотрудника
     await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
     await waitFor(() => {
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        "Сотрудник с таким email уже существует",
-      );
+      expect(screen.getByRole("alert")).toHaveTextContent("Сотрудник с таким email уже существует");
     });
 
     // Меняем email и отправляем повторно (pastDays=0 и учётная запись выключена)
@@ -698,10 +711,7 @@ describe("EmployeeCreatePage", () => {
           ),
         );
       }
-      if (
-        url.pathname === "/api/v1/control-groups/20/members/99/roles" &&
-        method === "PUT"
-      ) {
+      if (url.pathname === "/api/v1/control-groups/20/members/99/roles" && method === "PUT") {
         return Promise.resolve(
           jsonResponse({
             employee_id: 99,
@@ -746,7 +756,7 @@ describe("EmployeeCreatePage", () => {
     // но незавершённые вторичные шаги (pastDays, контрольные группы, учётная запись) остаются редактируемыми
     expect(screen.getByLabelText(/Фамилия/i)).toBeDisabled();
     expect(screen.getByLabelText(/Рабочий e-mail/i)).toBeDisabled();
-    expect(screen.getByLabelText(/Основной, дней/i)).toBeDisabled();
+    expect(screen.getByLabelText(/Годовая норма отпуска/i)).toBeDisabled();
     expect(screen.getByLabelText(/Остаток прошлых лет/i)).not.toBeDisabled();
     expect(screen.getByLabelText(/Контрольная группа/i)).not.toBeDisabled();
     expect(screen.getByRole("switch", { name: "Создать учётную запись" })).not.toBeDisabled();
