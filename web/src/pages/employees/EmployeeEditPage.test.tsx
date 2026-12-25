@@ -7,7 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthContext, type AuthUser } from "@/app/providers/auth-context";
 import { ToastProvider } from "@/app/providers/ToastProvider";
 import { YearProvider } from "@/app/providers/YearProvider";
-import type { AccountResponse, EmployeeDetailResponse } from "@/shared/api/types";
+import type {
+  AccountInviteResponse,
+  AccountResponse,
+  EmployeeDetailResponse,
+} from "@/shared/api/types";
 
 import { EmployeeEditPage } from "./EmployeeEditPage";
 
@@ -204,6 +208,23 @@ const account501: AccountResponse = {
   updated_at: "2026-01-01T00:00:00Z",
 };
 
+const pendingInvite102: AccountInviteResponse = {
+  id: 70,
+  employee_id: 102,
+  employee_full_name: "Петрова Мария",
+  employee_email: "petrova@company.ru",
+  system_role: "employee",
+  responsibility_scope: "none",
+  scope_department_id: null,
+  scope_group_ids: [],
+  status: "pending",
+  created_by_account_id: 1,
+  expires_at: "2026-01-12T00:00:00Z",
+  used_at: null,
+  revoked_at: null,
+  created_at: "2026-01-05T00:00:00Z",
+};
+
 const balance101 = {
   employee_id: 101,
   employee_full_name: "Иванов Алексей Сергеевич",
@@ -223,6 +244,8 @@ function baseFetchMock(
   options: {
     employee?: EmployeeDetailResponse;
     accounts?: AccountResponse[];
+    pendingInvites?: AccountInviteResponse[];
+    getRequests?: string[];
     onMutation?: (method: string, path: string, body: unknown) => Response | undefined;
   } = {},
 ) {
@@ -230,7 +253,9 @@ function baseFetchMock(
     const url = new URL(String(input), "http://localhost");
     const method = init?.method ?? "GET";
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
-    if (method !== "GET") {
+    if (method === "GET") {
+      options.getRequests?.push(`${url.pathname}${url.search}`);
+    } else {
       requests.push({ method, path: url.pathname, body });
       const custom = options.onMutation?.(method, url.pathname, body);
       if (custom) return Promise.resolve(custom);
@@ -249,10 +274,28 @@ function baseFetchMock(
       return Promise.resolve(jsonResponse(rolesResponse));
     }
     if (url.pathname === "/api/v1/accounts" && method === "GET") {
+      const employeeIdFilter = url.searchParams.get("employee_id");
+      const items = (options.accounts ?? []).filter(
+        (account) => !employeeIdFilter || account.employee_id === Number(employeeIdFilter),
+      );
       return Promise.resolve(
         jsonResponse({
-          items: options.accounts ?? [],
-          total: (options.accounts ?? []).length,
+          items,
+          total: items.length,
+          limit: 200,
+          offset: 0,
+        }),
+      );
+    }
+    if (url.pathname === "/api/v1/accounts/invites" && method === "GET") {
+      const employeeIdFilter = url.searchParams.get("employee_id");
+      const items = (options.pendingInvites ?? []).filter(
+        (invite) => !employeeIdFilter || invite.employee_id === Number(employeeIdFilter),
+      );
+      return Promise.resolve(
+        jsonResponse({
+          items,
+          total: items.length,
           limit: 200,
           offset: 0,
         }),
@@ -295,10 +338,12 @@ describe("EmployeeEditPage", () => {
 
   it("загружает единую форму, сохраняет профиль, участия и роль/область руководителя", async () => {
     const requests: CapturedRequest[] = [];
+    const getRequests: string[] = [];
     fetchMock.mockImplementation(
       baseFetchMock(requests, {
         employee: employee101,
         accounts: [account501],
+        getRequests,
         onMutation: (method, path) => {
           if (method === "PATCH" && path === "/api/v1/employees/101") {
             return jsonResponse({ ...employee101, annual_vacation_days: 35 });
@@ -325,6 +370,14 @@ describe("EmployeeEditPage", () => {
 
     // Единое поле годовой нормы; без старой разбивки и поля остатка
     const annualInput = await screen.findByLabelText(/Годовая норма отпуска/i);
+    expect(
+      getRequests.some(
+        (request) => request.startsWith("/api/v1/accounts?") && request.includes("employee_id=101"),
+      ),
+    ).toBe(true);
+    expect(getRequests.some((request) => request.startsWith("/api/v1/accounts/invites"))).toBe(
+      false,
+    );
     expect(screen.queryByLabelText(/Основной, дней/i)).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Дополнительный, дней/i)).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/За НРД, дней/i)).not.toBeInTheDocument();
@@ -488,12 +541,15 @@ describe("EmployeeEditPage", () => {
     });
   });
 
-  it("для сотрудника без учётной записи выпускает приглашение с выбранной областью руководителя", async () => {
+  it("для сотрудника без учётной записи показывает pending-приглашение и выпускает приглашение с выбранной областью руководителя", async () => {
     const requests: CapturedRequest[] = [];
+    const getRequests: string[] = [];
     fetchMock.mockImplementation(
       baseFetchMock(requests, {
         employee: employee102,
         accounts: [],
+        pendingInvites: [pendingInvite102],
+        getRequests,
         onMutation: (method, path, body) => {
           if (method === "PATCH" && path === "/api/v1/employees/102") {
             return jsonResponse({ ...employee102, annual_vacation_days: 31 });
@@ -529,6 +585,23 @@ describe("EmployeeEditPage", () => {
     renderEmployeeEditPage(102);
 
     await screen.findByLabelText(/Годовая норма отпуска/i);
+
+    // Загружается активное приглашение сотрудника и предупреждение о замене
+    expect(
+      getRequests.some(
+        (request) =>
+          request.startsWith("/api/v1/accounts/invites?") &&
+          request.includes("employee_id=102") &&
+          request.includes("status=pending"),
+      ),
+    ).toBe(true);
+    expect(await screen.findByText("Активные приглашения")).toBeInTheDocument();
+    expect(screen.getByText("Область ответственности: Не требуется")).toBeInTheDocument();
+    expect(screen.getByText(/Действует до/i)).toBeInTheDocument();
+    expect(
+      screen.getByText("Повторный выпуск приглашения автоматически отзовёт предыдущее."),
+    ).toBeInTheDocument();
+
     const switchControl = screen.getByRole("switch", { name: "Создать учётную запись" });
     await userEvent.click(switchControl);
     await userEvent.click(screen.getByRole("radio", { name: /Руководитель/i }));
@@ -595,12 +668,13 @@ describe("EmployeeEditPage", () => {
     expect(requests.some((request) => request.path.includes("/control-groups"))).toBe(false);
   });
 
-  it("показывает ошибку 409 при приглашении архивного сотрудника", async () => {
+  it("блокирует приглашение и изменение групп для архивного сотрудника до отправки", async () => {
     const archivedEmployee: EmployeeDetailResponse = {
       ...employee102,
       id: 103,
       is_active: false,
       full_name: "Сидоров Дмитрий Игоревич",
+      control_groups: employee101.control_groups,
     };
     const requests: CapturedRequest[] = [];
     fetchMock.mockImplementation((input, init) => {
@@ -616,12 +690,10 @@ describe("EmployeeEditPage", () => {
       if (url.pathname === "/api/v1/employees/103" && method === "PATCH") {
         return Promise.resolve(jsonResponse(archivedEmployee));
       }
-      if (url.pathname === "/api/v1/accounts/invites" && method === "POST") {
-        return Promise.resolve(
-          jsonResponse({ detail: "Нельзя выпустить приглашение для архивного сотрудника" }, 409),
-        );
-      }
       if (url.pathname === "/api/v1/accounts" && method === "GET") {
+        return Promise.resolve(jsonResponse({ items: [], total: 0, limit: 200, offset: 0 }));
+      }
+      if (url.pathname === "/api/v1/accounts/invites" && method === "GET") {
         return Promise.resolve(jsonResponse({ items: [], total: 0, limit: 200, offset: 0 }));
       }
       if (url.pathname === "/api/v1/employees/103/vacation-balance" && method === "GET") {
@@ -652,14 +724,68 @@ describe("EmployeeEditPage", () => {
     renderEmployeeEditPage(103);
 
     await screen.findByLabelText(/Годовая норма отпуска/i);
-    await userEvent.click(screen.getByRole("switch", { name: "Создать учётную запись" }));
-    await userEvent.click(screen.getByRole("radio", { name: /Сотрудник/i }));
+
+    expect(screen.getByRole("switch", { name: "Создать учётную запись" })).toBeDisabled();
+    expect(
+      screen.getByText(/Сотрудник в архиве — выпуск приглашения недоступен/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Сотрудник в архиве — изменение участия в контрольных группах недоступно/),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(/Контрольная группа/i)).toBeDisabled();
+    expect(screen.getByLabelText(/Роль в команде/i)).toBeDisabled();
+
+    await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Список сотрудников")).toBeInTheDocument();
+    });
+    expect(
+      requests
+        .filter((request) => request.method !== "GET")
+        .map((request) => `${request.method} ${request.path}`),
+    ).toEqual(["PATCH /api/v1/employees/103"]);
+  });
+
+  it("при ошибке контрольных групп явно сообщает, что профиль уже сохранён", async () => {
+    const requests: CapturedRequest[] = [];
+    fetchMock.mockImplementation(
+      baseFetchMock(requests, {
+        employee: employee101,
+        accounts: [account501],
+        onMutation: (method, path) => {
+          if (method === "PATCH" && path === "/api/v1/employees/101") {
+            return jsonResponse({ ...employee101, annual_vacation_days: 35 });
+          }
+          if (method === "DELETE" && path === "/api/v1/control-groups/20/members/101") {
+            return jsonResponse({ detail: "Сбой сохранения контрольных групп" }, 500);
+          }
+          return undefined;
+        },
+      }),
+    );
+
+    renderEmployeeEditPage(101);
+
+    await screen.findByLabelText(/Годовая норма отпуска/i);
+    expect(await screen.findByText("Мобильный банк · Аналитик")).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "Убрать участие: Мобильный банк · Аналитик" }),
+    );
     await userEvent.click(screen.getByRole("button", { name: "Сохранить" }));
 
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent(
-        "Не удалось сохранить учётную запись: Нельзя выпустить приглашение для архивного сотрудника",
+        "Профиль сотрудника уже сохранён, но не удалось сохранить контрольные группы: Сбой сохранения контрольных групп",
       );
     });
+    expect(requests).toContainEqual({
+      method: "PATCH",
+      path: "/api/v1/employees/101",
+      body: expect.objectContaining({ annual_vacation_days: 28 }),
+    });
+    expect(requests).not.toContainEqual(
+      expect.objectContaining({ method: "PATCH", path: "/api/v1/accounts/501" }),
+    );
   });
 });

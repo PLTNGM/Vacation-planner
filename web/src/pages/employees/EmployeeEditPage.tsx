@@ -4,7 +4,8 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useSelectedYear } from "@/app/providers/useSelectedYear";
 import { useToast } from "@/app/providers/useToast";
 import {
-  useAllAccountsQuery,
+  useAccountInvitesQuery,
+  useAccountsQuery,
   useCreateAccountInviteMutation,
   useUpdateAccountMutation,
 } from "@/entities/account";
@@ -39,6 +40,7 @@ import { applyFormApiError, isApiError } from "@/shared/api/errors";
 import type {
   AccountInviteCreate,
   AccountInviteCreatedResponse,
+  AccountInviteResponse,
   AccountResponse,
   ControlGroupListItemResponse,
   DepartmentResponse,
@@ -61,6 +63,10 @@ function arraysEqual(left: number[], right: number[]): boolean {
 type EmployeeEditContentProps = {
   employee: EmployeeDetailResponse;
   account: AccountResponse | null;
+  pendingInvites: AccountInviteResponse[];
+  pendingInvitesError?: string;
+  pendingInvitesRetrying: boolean;
+  onRetryPendingInvites: () => void;
   departments: DepartmentResponse[];
   groups: ControlGroupListItemResponse[];
   positions: string[];
@@ -71,6 +77,10 @@ type EmployeeEditContentProps = {
 function EmployeeEditContent({
   employee,
   account,
+  pendingInvites,
+  pendingInvitesError,
+  pendingInvitesRetrying,
+  onRetryPendingInvites,
   departments,
   groups,
   positions,
@@ -92,6 +102,7 @@ function EmployeeEditContent({
   const [inviteModal, setInviteModal] = useState<AccountInviteCreatedResponse | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
+  const isArchived = !employee.is_active;
   const initialScope = account ? scopeFromAccount(account) : EMPTY_SCOPE;
   const accountRoleChanged = account !== null && formController.systemRole !== account.system_role;
   const accountScopeChanged =
@@ -114,6 +125,12 @@ function EmployeeEditContent({
     }
 
     if (!formController.accountEnabled) return true;
+    if (isArchived) {
+      formController.setAccountError(
+        "Сотрудник в архиве — выпуск приглашения недоступен. Восстановите сотрудника из архива, чтобы создать учётную запись.",
+      );
+      return false;
+    }
     if (!formController.systemRole) {
       formController.setAccountError("Выберите системную роль");
       return false;
@@ -140,22 +157,30 @@ function EmployeeEditContent({
     );
     const currentGroups = groupMembershipsByGroup(formController.memberships);
     const currentGroupIds = new Set(currentGroups.map((group) => group.groupId));
-
-    for (const { groupId, roleIds } of currentGroups) {
+    const groupsToUpdate = currentGroups.filter(({ groupId, roleIds }) => {
       const before = initialByGroup.get(groupId);
-      if (!before || !arraysEqual(before, sortedRoleIds(roleIds))) {
-        await setGroupMemberRolesMutation.mutateAsync({
-          groupId,
-          employeeId: employee.id,
-          payload: { role_ids: roleIds },
-        });
-      }
+      return !before || !arraysEqual(before, sortedRoleIds(roleIds));
+    });
+    const groupsToRemove = Array.from(initialByGroup.keys()).filter(
+      (groupId) => !currentGroupIds.has(groupId),
+    );
+
+    if (isArchived && (groupsToUpdate.length > 0 || groupsToRemove.length > 0)) {
+      throw new Error(
+        "Сотрудник в архиве — изменение участия в контрольных группах недоступно. Восстановите сотрудника из архива.",
+      );
     }
 
-    for (const groupId of initialByGroup.keys()) {
-      if (!currentGroupIds.has(groupId)) {
-        await removeGroupMemberMutation.mutateAsync({ groupId, employeeId: employee.id });
-      }
+    for (const { groupId, roleIds } of groupsToUpdate) {
+      await setGroupMemberRolesMutation.mutateAsync({
+        groupId,
+        employeeId: employee.id,
+        payload: { role_ids: roleIds },
+      });
+    }
+
+    for (const groupId of groupsToRemove) {
+      await removeGroupMemberMutation.mutateAsync({ groupId, employeeId: employee.id });
     }
   };
 
@@ -212,10 +237,10 @@ function EmployeeEditContent({
       try {
         await saveMemberships();
       } catch (error) {
-        const message = `Не удалось сохранить контрольные группы: ${errorMessage(error, "попробуйте ещё раз")}`;
+        const message = `Профиль сотрудника уже сохранён, но не удалось сохранить контрольные группы: ${errorMessage(error, "попробуйте ещё раз")}`;
         setFormError(message);
         notify({
-          title: "Изменения сохранены не полностью",
+          title: "Профиль сохранён, но не все шаги выполнены",
           description: message,
           tone: "error",
         });
@@ -245,10 +270,10 @@ function EmployeeEditContent({
           createdInvite = await createInviteMutation.mutateAsync(invitePayload);
         }
       } catch (error) {
-        const message = `Не удалось сохранить учётную запись: ${errorMessage(error, "попробуйте ещё раз")}`;
+        const message = `Профиль сотрудника уже сохранён, но не удалось сохранить учётную запись: ${errorMessage(error, "попробуйте ещё раз")}`;
         setFormError(message);
         notify({
-          title: "Изменения сохранены не полностью",
+          title: "Профиль сохранён, но не все шаги выполнены",
           description: message,
           tone: "error",
         });
@@ -303,6 +328,12 @@ function EmployeeEditContent({
           positions={positions}
           mode="edit"
           disabled={isSaving}
+          membershipsDisabled={isSaving || isArchived}
+          membershipNotice={
+            isArchived
+              ? "Сотрудник в архиве — изменение участия в контрольных группах недоступно. Восстановите сотрудника из архива, чтобы изменить группы."
+              : undefined
+          }
           onSubmit={formController.form.handleSubmit(
             (values) => {
               void onSubmit(values);
@@ -319,6 +350,14 @@ function EmployeeEditContent({
           <EmployeeAccountCard
             mode="edit"
             account={account}
+            pendingInvites={pendingInvites}
+            pendingInvitesError={pendingInvitesError}
+            pendingInvitesRetrying={pendingInvitesRetrying}
+            creationBlockedReason={
+              isArchived && account === null
+                ? "Сотрудник в архиве — выпуск приглашения недоступен. Восстановите сотрудника из архива, чтобы создать учётную запись."
+                : undefined
+            }
             enabled={formController.accountEnabled}
             role={formController.systemRole}
             scope={formController.scope}
@@ -331,6 +370,7 @@ function EmployeeEditContent({
             onRoleChange={formController.setSystemRole}
             onScopeChange={formController.setScope}
             onInteract={() => formController.setAccountError(undefined)}
+            onRetryPendingInvites={onRetryPendingInvites}
           />
 
           <footer className="flex shrink-0 flex-wrap items-center justify-end gap-2">
@@ -373,7 +413,10 @@ export function EmployeeEditPage() {
   const employeeQuery = useEmployeeQuery(isValidId ? employeeId : undefined, {
     include_archived: true,
   });
-  const accountsQuery = useAllAccountsQuery({}, { enabled: isValidId });
+  const accountsQuery = useAccountsQuery(
+    { employee_id: isValidId ? employeeId : undefined, limit: 200 },
+    { enabled: isValidId },
+  );
   const departmentsQuery = useDepartmentsQuery("all");
   const positionsQuery = usePositionsQuery("active");
   const groupsQuery = useAllControlGroupsQuery({ status: "all" });
@@ -407,6 +450,11 @@ export function EmployeeEditPage() {
     return accountsQuery.data.items.find((account) => account.employee_id === employeeId) ?? null;
   }, [accountsQuery.data, employeeId]);
 
+  const pendingInvitesQuery = useAccountInvitesQuery(
+    { employee_id: isValidId ? employeeId : undefined, status: "pending", limit: 200 },
+    { enabled: isValidId && accountsQuery.isSuccess && existingAccount === null },
+  );
+
   if (!isValidId) {
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -425,7 +473,10 @@ export function EmployeeEditPage() {
     );
   }
 
-  if (employeeQuery.isPending || accountsQuery.isPending) {
+  const pendingInvitesLoading =
+    accountsQuery.isSuccess && existingAccount === null && pendingInvitesQuery.isPending;
+
+  if (employeeQuery.isPending || accountsQuery.isPending || pendingInvitesLoading) {
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-3">
         <header className="shrink-0">
@@ -481,6 +532,16 @@ export function EmployeeEditPage() {
       key={employeeQuery.data.id}
       employee={employeeQuery.data}
       account={existingAccount}
+      pendingInvites={existingAccount === null ? (pendingInvitesQuery.data?.items ?? []) : []}
+      pendingInvitesError={
+        existingAccount === null && pendingInvitesQuery.isError
+          ? errorMessage(pendingInvitesQuery.error, "попробуйте ещё раз")
+          : undefined
+      }
+      pendingInvitesRetrying={pendingInvitesQuery.isFetching}
+      onRetryPendingInvites={() => {
+        void pendingInvitesQuery.refetch();
+      }}
       departments={departments}
       groups={groups}
       positions={positions}

@@ -19,6 +19,7 @@ type EmployeeFormProps = {
   profileDisabled?: boolean;
   pastDaysDisabled?: boolean;
   membershipsDisabled?: boolean;
+  membershipNotice?: string;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 };
 
@@ -41,6 +42,7 @@ export function EmployeeForm({
   profileDisabled = disabled,
   pastDaysDisabled = disabled,
   membershipsDisabled = disabled,
+  membershipNotice,
   onSubmit,
 }: EmployeeFormProps) {
   const departmentsListId = useId();
@@ -212,6 +214,7 @@ export function EmployeeForm({
           draft={employee.membershipDraft}
           canAdd={employee.canAddMembership}
           disabled={membershipsDisabled}
+          notice={membershipNotice}
           onDraftChange={employee.setMembershipDraft}
           onAdd={employee.addMembership}
           onRemove={employee.removeMembership}

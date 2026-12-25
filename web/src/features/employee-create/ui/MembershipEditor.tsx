@@ -11,6 +11,7 @@ type MembershipEditorProps = {
   draft: Membership;
   canAdd: boolean;
   disabled?: boolean;
+  notice?: string;
   onDraftChange: (membership: Membership) => void;
   onAdd: () => void;
   onRemove: (membership: Membership) => void;
@@ -33,6 +34,7 @@ export function MembershipEditor({
   draft,
   canAdd,
   disabled = false,
+  notice,
   onDraftChange,
   onAdd,
   onRemove,
@@ -43,6 +45,15 @@ export function MembershipEditor({
       <p className="mt-0.5 text-[11.5px] leading-[14px] text-muted">
         Роль задаётся отдельно в каждой группе
       </p>
+
+      {notice ? (
+        <p
+          role="note"
+          className="border-danger/30 bg-danger/5 mt-2 rounded-control border px-3 py-2 text-[10.5px] leading-[13px] text-danger"
+        >
+          {notice}
+        </p>
+      ) : null}
 
       <div className="mt-2.5 grid gap-2.5 sm:grid-cols-[minmax(0,400px)_minmax(0,260px)_44px] sm:items-end">
         <Select
