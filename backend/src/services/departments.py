@@ -160,12 +160,12 @@ async def sync_employees_department_name(db: AsyncSession, department_id: int, n
     await db.execute(update(Employee).where(Employee.department_id == department_id).values(department=new_name))
 
 
-async def get_or_create_department_by_name(db: AsyncSession, raw_name: str) -> Department:
-    """Находит подразделение по LOWER(name) (включая архивные) или атомарно создаёт новое активное."""
+async def get_or_create_department_by_name_with_status(db: AsyncSession, raw_name: str) -> tuple[Department, bool]:
+    """Находит подразделение по LOWER(name) (включая архивные) или атомарно создаёт новое, возвращая флаг создания."""
     name = raw_name.strip()
     existing = (await db.execute(select(Department).where(func.lower(Department.name) == name.lower()))).scalar_one_or_none()
     if existing is not None:
-        return existing
+        return existing, False
 
     created = Department(name=name, parent_id=None, is_active=True)
     try:
@@ -177,9 +177,15 @@ async def get_or_create_department_by_name(db: AsyncSession, raw_name: str) -> D
             await db.execute(select(Department).where(func.lower(Department.name) == name.lower()))
         ).scalar_one_or_none()
         if existing_after_race is not None:
-            return existing_after_race
+            return existing_after_race, False
         raise
-    return created
+    return created, True
+
+
+async def get_or_create_department_by_name(db: AsyncSession, raw_name: str) -> Department:
+    """Находит подразделение по LOWER(name) (включая архивные) или атомарно создаёт новое активное."""
+    department, _ = await get_or_create_department_by_name_with_status(db, raw_name)
+    return department
 
 
 async def resolve_employee_department(

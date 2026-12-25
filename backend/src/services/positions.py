@@ -89,12 +89,12 @@ async def sync_employees_position_name(db: AsyncSession, position_id: int, new_n
     await db.execute(update(Employee).where(Employee.position_id == position_id).values(position=new_name))
 
 
-async def get_or_create_position_by_name(db: AsyncSession, raw_name: str) -> Position:
-    """Находит должность по LOWER(name) (включая архивные) или атомарно создаёт новую активную."""
+async def get_or_create_position_by_name_with_status(db: AsyncSession, raw_name: str) -> tuple[Position, bool]:
+    """Находит должность по LOWER(name) (включая архивные) или атомарно создаёт новую, возвращая флаг создания."""
     name = raw_name.strip()
     existing = (await db.execute(select(Position).where(func.lower(Position.name) == name.lower()))).scalar_one_or_none()
     if existing is not None:
-        return existing
+        return existing, False
 
     created = Position(name=name, is_active=True)
     try:
@@ -106,9 +106,15 @@ async def get_or_create_position_by_name(db: AsyncSession, raw_name: str) -> Pos
             await db.execute(select(Position).where(func.lower(Position.name) == name.lower()))
         ).scalar_one_or_none()
         if existing_after_race is not None:
-            return existing_after_race
+            return existing_after_race, False
         raise
-    return created
+    return created, True
+
+
+async def get_or_create_position_by_name(db: AsyncSession, raw_name: str) -> Position:
+    """Находит должность по LOWER(name) (включая архивные) или атомарно создаёт новую активную."""
+    position, _ = await get_or_create_position_by_name_with_status(db, raw_name)
+    return position
 
 
 async def resolve_employee_position(
