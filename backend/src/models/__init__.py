@@ -22,6 +22,7 @@ from src.models.collision_notification import (
 from src.models.control_group import ControlGroup
 from src.models.department import Department
 from src.models.employee import Employee
+from src.models.employee_import import EmployeeImport, EmployeeImportMode, EmployeeImportStatus
 from src.models.export_journal import DEFAULT_EXPORT_TEMPLATE, ExportJournal
 from src.models.group_role_assignment import GroupRoleAssignment
 from src.models.planning_campaign import (
@@ -56,6 +57,9 @@ __all__ = [
     "DEFAULT_EXPORT_TEMPLATE",
     "Department",
     "Employee",
+    "EmployeeImport",
+    "EmployeeImportMode",
+    "EmployeeImportStatus",
     "ExportJournal",
     "GroupRoleAssignment",
     "NotificationSeverity",

@@ -16,6 +16,7 @@ from src.routers.collisions import router as collisions_router
 from src.routers.compliance import router as compliance_router
 from src.routers.control_groups import router as control_groups_router
 from src.routers.departments import router as departments_router
+from src.routers.employee_import import router as employee_import_router
 from src.routers.employees import router as employees_router
 from src.routers.health import router as health_router
 from src.routers.notifications import router as notifications_router
@@ -59,6 +60,7 @@ app.include_router(collisions_router)
 app.include_router(roles_router)
 app.include_router(departments_router)
 app.include_router(positions_router)
+app.include_router(employee_import_router)
 app.include_router(employees_router)
 app.include_router(compliance_router)
 app.include_router(vacations_router)

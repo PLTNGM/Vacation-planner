@@ -25,7 +25,8 @@ TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", DEFAULT_TEST_DATABASE_UR
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 TRUNCATE_TABLES_SQL = (
-    "TRUNCATE TABLE workflow_notifications, export_journal, planning_campaign_events, planning_campaigns, refresh_tokens, "
+    "TRUNCATE TABLE workflow_notifications, employee_imports, export_journal, planning_campaign_events, planning_campaigns, "
+    "refresh_tokens, "
     "account_invite_scope_groups, account_invites, "
     "account_scope_groups, accounts, collision_notifications, vacation_balance_entries, "
     "request_messages, vacation_request_events, vacation_request_periods, vacation_requests, "
