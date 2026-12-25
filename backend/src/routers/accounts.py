@@ -81,15 +81,17 @@ async def delete_invite(
 )
 async def list_accounts_endpoint(
     db: Annotated[AsyncSession, Depends(get_db)],
+    employee_id: Annotated[int | None, Query(ge=1)] = None,
     system_role: Annotated[SystemRole | None, Query()] = None,
     is_active: Annotated[bool | None, Query()] = None,
     q: Annotated[str | None, Query()] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> AccountListResponse:
-    """Возвращает пагинированный список учётных записей с фильтрацией по роли, статусу и поиску."""
+    """Возвращает пагинированный список учётных записей с фильтрацией по сотруднику, роли, статусу и поиску."""
     return await list_accounts(
         db,
+        employee_id=employee_id,
         system_role=system_role,
         is_active=is_active,
         q=q,

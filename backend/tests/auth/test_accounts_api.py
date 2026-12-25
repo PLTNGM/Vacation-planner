@@ -99,6 +99,56 @@ async def test_list_and_get_accounts_rbac_filters_and_search(
     assert q_email_resp.json()["items"][0]["employee_id"] is None
     assert q_email_resp.json()["items"][0]["employee_full_name"] is None
 
+    # Фильтр по employee_id (учётная запись есть, нет, несуществующий ID, AND с другими фильтрами, 422)
+    emp_without_account_resp = await client.post(
+        "/api/v1/employees",
+        json={
+            "last_name": "Новикова",
+            "first_name": "Анна",
+            "email": "a.novikova@company.ru",
+        },
+    )
+    assert emp_without_account_resp.status_code == 201
+    emp_without_account_id = emp_without_account_resp.json()["id"]
+
+    by_emp_resp = await client.get("/api/v1/accounts", params={"employee_id": emp1_id})
+    assert by_emp_resp.status_code == 200
+    assert by_emp_resp.json()["total"] == 1
+    assert [item["id"] for item in by_emp_resp.json()["items"]] == [sokolova_acc.id]
+
+    assert (await client.get("/api/v1/accounts", params={"employee_id": emp_without_account_id})).json() == {
+        "items": [],
+        "total": 0,
+        "limit": 50,
+        "offset": 0,
+    }
+    assert (await client.get("/api/v1/accounts", params={"employee_id": 999999})).json() == {
+        "items": [],
+        "total": 0,
+        "limit": 50,
+        "offset": 0,
+    }
+
+    combined_match = await client.get(
+        "/api/v1/accounts",
+        params={"employee_id": emp2_id, "system_role": "employee", "is_active": "false", "q": "Волков"},
+    )
+    assert combined_match.status_code == 200
+    assert combined_match.json()["total"] == 1
+    assert [item["id"] for item in combined_match.json()["items"]] == [volkov_acc.id]
+
+    combined_miss = await client.get(
+        "/api/v1/accounts",
+        params={"employee_id": emp1_id, "system_role": "employee"},
+    )
+    assert combined_miss.status_code == 200
+    assert combined_miss.json()["total"] == 0
+    assert combined_miss.json()["items"] == []
+
+    for invalid_employee_id in (0, -1, "abc"):
+        invalid_resp = await client.get("/api/v1/accounts", params={"employee_id": invalid_employee_id})
+        assert invalid_resp.status_code == 422
+
     # Пагинация
     page_resp = await client.get("/api/v1/accounts", params={"limit": 2, "offset": 1})
     assert page_resp.status_code == 200

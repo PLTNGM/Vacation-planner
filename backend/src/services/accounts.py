@@ -254,12 +254,15 @@ async def revoke_all_account_refresh_tokens(
 
 def _build_account_filter_conditions(
     *,
+    employee_id: int | None = None,
     system_role: SystemRole | None = None,
     is_active: bool | None = None,
     q: str | None = None,
 ) -> tuple[list[ColumnElement[bool]], bool]:
     """Формирует SQL-условия фильтрации учётных записей и флаг необходимости outerjoin(Employee)."""
     conditions: list[ColumnElement[bool]] = []
+    if employee_id is not None:
+        conditions.append(Account.employee_id == employee_id)
     if system_role is not None:
         conditions.append(Account.system_role == system_role)
     if is_active is not None:
@@ -287,14 +290,16 @@ def _build_account_filter_conditions(
 async def list_accounts(
     db: AsyncSession,
     *,
+    employee_id: int | None = None,
     system_role: SystemRole | None = None,
     is_active: bool | None = None,
     q: str | None = None,
     limit: int = 50,
     offset: int = 0,
 ) -> AccountListResponse:
-    """Возвращает пагинированный список учётных записей с фильтрацией по роли, статусу и поиску."""
+    """Возвращает пагинированный список учётных записей с фильтрацией по сотруднику, роли, статусу и поиску."""
     conditions, needs_employee_join = _build_account_filter_conditions(
+        employee_id=employee_id,
         system_role=system_role,
         is_active=is_active,
         q=q,
