@@ -312,7 +312,7 @@
 | `POST /api/v1/auth/logout-all` | `auth` | Отзыв всех refresh-токенов текущей УЗ | Bearer | `204`, `401` |
 | `GET /api/v1/auth/me` | `auth` | Профиль текущей учётной записи | Bearer | `200`, `401` |
 | `POST /api/v1/auth/change-password` | `auth` | Смена собственного пароля | Bearer; Body: `AuthChangePasswordRequest` | `204`, `400`, `401`, `422` |
-| `GET /api/v1/accounts` | `accounts` | Список учётных записей | Bearer (`admin`); Query: `system_role`, `is_active`, `q`, `limit`, `offset` | `200`, `401`, `403`, `422` |
+| `GET /api/v1/accounts` | `accounts` | Список учётных записей | Bearer (`admin`); Query: `employee_id`, `system_role`, `is_active`, `q`, `limit`, `offset` | `200`, `401`, `403`, `422` |
 | `GET /api/v1/accounts/{account_id}` | `accounts` | Карточка учётной записи | Bearer (`admin`); Path: `account_id` | `200`, `401`, `403`, `404`, `422` |
 | `POST /api/v1/accounts` | `accounts` | Прямое создание учётной записи | Bearer (`admin`); Body: `AccountCreate` | `201`, `401`, `403`, `404`, `409`, `422` |
 | `PATCH /api/v1/accounts/{account_id}` | `accounts` | Изменение системной роли / блокировки | Bearer (`admin`); Body: `AccountUpdate` | `200`, `401`, `403`, `404`, `409`, `422` |
@@ -425,7 +425,7 @@ AccountInviteListResponse:
   offset: int
 ```
 
-*(Примечание: маршруты `/api/v1/accounts/invites` регистрируются в роутере до динамического пути `/api/v1/accounts/{account_id}`, чтобы строка `"invites"` не парсилась как `account_id`.)*
+*(Примечание: маршруты `/api/v1/accounts/invites` регистрируются в роутере до динамического пути `/api/v1/accounts/{account_id}`, чтобы строка `"invites"` не парсилась как `account_id`. В `GET /api/v1/accounts` опциональный фильтр `employee_id` (`ge=1`, иначе `422`) комбинируется по `AND` с `system_role`, `is_active` и `q`; при отсутствии учётной записи или несуществующем `employee_id` возвращается `200` с `items: []`, `total: 0` — симметрично `GET /api/v1/accounts/invites?employee_id=...`.)*
 
 ---
 
