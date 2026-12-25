@@ -5,6 +5,8 @@ import { withQueryString } from "@/shared/api/query-params";
 import type {
   AccountInviteCreate,
   AccountInviteCreatedResponse,
+  AccountInviteListParams,
+  AccountInviteListResponse,
   AccountListParams,
   AccountListResponse,
   AccountResetPasswordRequest,
@@ -31,6 +33,16 @@ export function listAllAccounts(
   );
 }
 
+/** Загружает пагинированный список приглашений с фильтрацией по сотруднику и статусу. */
+export function listAccountInvites(
+  params: AccountInviteListParams = {},
+  signal?: AbortSignal,
+): Promise<AccountInviteListResponse> {
+  return api.get<AccountInviteListResponse>(withQueryString(endpoints.accounts.invites, params), {
+    signal,
+  });
+}
+
 /** Создаёт одноразовый инвайт на регистрацию учётной записи сотрудника. */
 export function createAccountInvite(
   payload: AccountInviteCreate,
@@ -39,10 +51,7 @@ export function createAccountInvite(
 }
 
 /** Изменяет системную роль или статус активности учётной записи. */
-export function updateAccount(
-  accountId: number,
-  payload: AccountUpdate,
-): Promise<AccountResponse> {
+export function updateAccount(accountId: number, payload: AccountUpdate): Promise<AccountResponse> {
   return api.patch<AccountResponse>(endpoints.accounts.detail(accountId), payload);
 }
 

@@ -540,6 +540,7 @@ export type AccountResetPasswordRequest = {
 };
 
 export type AccountListParams = {
+  employee_id?: number;
   system_role?: SystemRole;
   is_active?: boolean;
   q?: string;
@@ -579,6 +580,20 @@ export type AccountInviteResponse = {
   used_at: string | null;
   revoked_at: string | null;
   created_at: string;
+};
+
+export type AccountInviteListParams = {
+  employee_id?: number;
+  status?: AccountInviteStatus | "all";
+  limit?: number;
+  offset?: number;
+};
+
+export type AccountInviteListResponse = {
+  items: AccountInviteResponse[];
+  total: number;
+  limit: number;
+  offset: number;
 };
 
 export type AccountInviteCreatedResponse = AccountInviteResponse & {

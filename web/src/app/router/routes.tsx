@@ -9,6 +9,7 @@ import { CampaignsPage } from "@/pages/campaigns/CampaignsPage";
 import { RoleDashboardPage } from "@/pages/dashboard";
 import { DictionariesPage } from "@/pages/dictionaries/DictionariesPage";
 import { EmployeeCreatePage } from "@/pages/employees/EmployeeCreatePage";
+import { EmployeeEditPage } from "@/pages/employees/EmployeeEditPage";
 import { EmployeeImportPage } from "@/pages/employees/EmployeeImportPage";
 import { EmployeesPage } from "@/pages/employees/EmployeesPage";
 import { ForbiddenPage } from "@/pages/forbidden/ForbiddenPage";
@@ -159,6 +160,14 @@ export const routes: RouteObject[] = [
         element: (
           <RequireRole role="admin">
             <EmployeeCreatePage />
+          </RequireRole>
+        ),
+      },
+      {
+        path: "employees/:employeeId/edit",
+        element: (
+          <RequireRole role="admin">
+            <EmployeeEditPage />
           </RequireRole>
         ),
       },

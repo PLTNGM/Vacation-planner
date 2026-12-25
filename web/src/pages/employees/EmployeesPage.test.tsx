@@ -52,6 +52,10 @@ function renderEmployeesPage(user: AuthUser = makeUser()) {
             <Routes>
               <Route path="/admin/employees" element={<EmployeesPage />} />
               <Route path="/admin/employees/new" element={<div>Создание сотрудника</div>} />
+              <Route
+                path="/admin/employees/:employeeId/edit"
+                element={<div>Редактирование сотрудника</div>}
+              />
             </Routes>
           </ToastProvider>
         </QueryClientProvider>
@@ -294,7 +298,7 @@ describe("EmployeesPage", () => {
     expect(screen.queryByRole("button", { name: /Действия:/ })).not.toBeInTheDocument();
   });
 
-  it("для admin редактирует сотрудника (PATCH) с обработкой 409/422 и архивирует/восстанавливает", async () => {
+  it("для admin архивирует и восстанавливает сотрудников, а редактирование открывает на отдельной странице", async () => {
     let employeesState = sampleEmployees.map((item) => ({ ...item }));
     const requests: Array<{ method: string; path: string; body?: unknown }> = [];
 
@@ -324,61 +328,6 @@ describe("EmployeesPage", () => {
           }),
         );
       }
-      if (url.pathname === "/api/v1/positions" && method === "GET") {
-        expect(url.searchParams.get("status")).toBe("active");
-        return Promise.resolve(jsonResponse(activePositionsResponse));
-      }
-      if (url.pathname === "/api/v1/employees/101" && method === "PATCH") {
-        const payload = body as Record<string, unknown>;
-        if (payload.email === "petrova@company.ru") {
-          return Promise.resolve(
-            jsonResponse({ detail: "Сотрудник с таким email уже существует" }, 409),
-          );
-        }
-        if (payload.tab_number === "BAD") {
-          return Promise.resolve(
-            jsonResponse(
-              {
-                detail: [
-                  {
-                    loc: ["body", "tab_number"],
-                    msg: "Некорректный табельный номер",
-                    type: "value_error",
-                  },
-                ],
-              },
-              422,
-            ),
-          );
-        }
-
-        employeesState = employeesState.map((item) => {
-          if (item.id !== 101) return item;
-          const updated = {
-            ...item,
-            last_name: (payload.last_name as string | undefined) ?? item.last_name,
-            first_name: (payload.first_name as string | undefined) ?? item.first_name,
-            middle_name:
-              "middle_name" in payload
-                ? (payload.middle_name as string | null)
-                : item.middle_name,
-            email: (payload.email as string | undefined) ?? item.email,
-            tab_number:
-              "tab_number" in payload ? (payload.tab_number as string | null) : item.tab_number,
-            department:
-              "department" in payload ? (payload.department as string | null) : item.department,
-            position: "position" in payload ? (payload.position as string | null) : item.position,
-            annual_vacation_days:
-              (payload.annual_vacation_days as number | undefined) ?? item.annual_vacation_days,
-            is_active: (payload.is_active as boolean | undefined) ?? item.is_active,
-          };
-          updated.full_name = [updated.last_name, updated.first_name, updated.middle_name]
-            .filter(Boolean)
-            .join(" ");
-          return updated;
-        });
-        return Promise.resolve(jsonResponse(employeesState.find((item) => item.id === 101)));
-      }
       if (url.pathname === "/api/v1/employees/101" && method === "DELETE") {
         employeesState = employeesState.map((item) =>
           item.id === 101 ? { ...item, is_active: false } : item,
@@ -398,75 +347,6 @@ describe("EmployeesPage", () => {
 
     await waitFor(() => {
       expect(screen.getByText("Иванов Алексей Сергеевич")).toBeInTheDocument();
-    });
-
-    // Открыть редактирование первого сотрудника
-    await userEvent.click(
-      screen.getByRole("button", { name: "Действия: Иванов Алексей Сергеевич" }),
-    );
-    await userEvent.click(screen.getByRole("menuitem", { name: "Редактировать сотрудника" }));
-
-    const dialog = screen.getByRole("dialog");
-    const emailInput = within(dialog).getByLabelText(/Рабочий e-mail/i);
-    const tabInput = within(dialog).getByLabelText(/Табельный номер/i);
-
-    const positionInput = within(dialog).getByLabelText(/Должность/i);
-    const positionList = document.getElementById(positionInput.getAttribute("list") ?? "");
-    expect(
-      Array.from(positionList?.querySelectorAll("option") ?? []).map((o) =>
-        o.getAttribute("value"),
-      ),
-    ).toEqual(["Ведущий разработчик", "Системный аналитик", "Техлид"]);
-
-    // 409 Conflict
-    await userEvent.clear(emailInput);
-    await userEvent.type(emailInput, "petrova@company.ru");
-    await userEvent.click(within(dialog).getByRole("button", { name: "Сохранить" }));
-
-    await waitFor(() => {
-      expect(within(dialog).getByRole("alert")).toHaveTextContent(
-        "Сотрудник с таким email уже существует",
-      );
-    });
-
-    // 422 Validation
-    await userEvent.clear(emailInput);
-    await userEvent.type(emailInput, "ivanov.new@company.ru");
-    await userEvent.clear(tabInput);
-    await userEvent.type(tabInput, "BAD");
-    await userEvent.click(within(dialog).getByRole("button", { name: "Сохранить" }));
-
-    await waitFor(() => {
-      expect(within(dialog).getByText("Некорректный табельный номер")).toBeInTheDocument();
-    });
-
-    // Успешное редактирование
-    await userEvent.clear(tabInput);
-    await userEvent.type(tabInput, "00999");
-    const daysInput = within(dialog).getByLabelText(/Ежегодный отпуск/i);
-    await userEvent.clear(daysInput);
-    await userEvent.type(daysInput, "35");
-    await userEvent.click(within(dialog).getByRole("button", { name: "Сохранить" }));
-
-    await waitFor(() => {
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    });
-    expect(requests).toContainEqual({
-      method: "PATCH",
-      path: "/api/v1/employees/101",
-      body: {
-        last_name: "Иванов",
-        first_name: "Алексей",
-        middle_name: "Сергеевич",
-        email: "ivanov.new@company.ru",
-        tab_number: "00999",
-        department: "Разработка",
-        position: "Ведущий разработчик",
-        annual_vacation_days: 35,
-      },
-    });
-    await waitFor(() => {
-      expect(screen.getByText("00999")).toBeInTheDocument();
     });
 
     // Архивировать сотрудника 101 (с подтверждением в модалке)
@@ -503,6 +383,15 @@ describe("EmployeesPage", () => {
       method: "PATCH",
       path: "/api/v1/employees/103",
       body: { is_active: true },
+    });
+
+    // Редактирование открывает общую страницу формы сотрудника
+    await userEvent.click(
+      screen.getByRole("button", { name: "Действия: Иванов Алексей Сергеевич" }),
+    );
+    await userEvent.click(screen.getByRole("menuitem", { name: "Редактировать сотрудника" }));
+    await waitFor(() => {
+      expect(screen.getByText("Редактирование сотрудника")).toBeInTheDocument();
     });
   });
 });

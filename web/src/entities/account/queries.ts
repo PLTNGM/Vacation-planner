@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AllPagesResult } from "@/shared/api/pagination";
 import type {
   AccountInviteCreate,
+  AccountInviteListParams,
+  AccountInviteListResponse,
   AccountListParams,
   AccountListResponse,
   AccountResetPasswordRequest,
@@ -12,29 +14,29 @@ import type {
 
 import {
   createAccountInvite,
+  listAccountInvites,
   listAccounts,
   listAllAccounts,
   resetAccountPassword,
   updateAccount,
 } from "./api";
 
-/** Ключи TanStack Query для учётных записей. */
+/** Ключи TanStack Query для учётных записей и приглашений. */
 export const accountKeys = {
   all: ["accounts"] as const,
   lists: () => [...accountKeys.all, "list"] as const,
   list: (params: AccountListParams) => [...accountKeys.lists(), params] as const,
   allList: (params: Omit<AccountListParams, "limit" | "offset">) =>
     [...accountKeys.lists(), "all", params] as const,
+  invites: () => [...accountKeys.all, "invites"] as const,
+  inviteList: (params: AccountInviteListParams) => [...accountKeys.invites(), params] as const,
 };
 
 /**
  * Запрос списка учётных записей.
  * Для ролей ниже admin передавайте `options.enabled = false`, чтобы не вызывать /api/v1/accounts.
  */
-export function useAccountsQuery(
-  params: AccountListParams = {},
-  options?: { enabled?: boolean },
-) {
+export function useAccountsQuery(params: AccountListParams = {}, options?: { enabled?: boolean }) {
   return useQuery<AccountListResponse>({
     queryKey: accountKeys.list(params),
     queryFn: ({ signal }) => listAccounts(params, signal),
@@ -50,6 +52,18 @@ export function useAllAccountsQuery(
   return useQuery<AllPagesResult<AccountResponse>>({
     queryKey: accountKeys.allList(params),
     queryFn: ({ signal }) => listAllAccounts(params, signal),
+    enabled: options?.enabled ?? true,
+  });
+}
+
+/** Запрос списка приглашений с фильтрацией по сотруднику и статусу. */
+export function useAccountInvitesQuery(
+  params: AccountInviteListParams = {},
+  options?: { enabled?: boolean },
+) {
+  return useQuery<AccountInviteListResponse>({
+    queryKey: accountKeys.inviteList(params),
+    queryFn: ({ signal }) => listAccountInvites(params, signal),
     enabled: options?.enabled ?? true,
   });
 }

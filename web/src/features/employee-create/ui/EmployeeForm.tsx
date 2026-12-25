@@ -4,13 +4,9 @@ import { useId, type FormEvent } from "react";
 import { MembershipEditor } from "./MembershipEditor";
 
 import { maskDaysInput, maskSignedIntegerInput } from "../model/number-mask";
-import {
-  EXTRA_DAYS_OPTIONS,
-  type EmployeeFormController,
-  type SelectOption,
-} from "../model/useEmployeeForm";
+import { type EmployeeFormController, type SelectOption } from "../model/useEmployeeForm";
 
-import { Input, Select } from "@/shared/ui";
+import { Input } from "@/shared/ui";
 
 type EmployeeFormProps = {
   employee: EmployeeFormController;
@@ -18,10 +14,12 @@ type EmployeeFormProps = {
   roles: SelectOption[];
   departments: string[];
   positions: string[];
+  mode?: "create" | "edit";
   disabled?: boolean;
   profileDisabled?: boolean;
   pastDaysDisabled?: boolean;
   membershipsDisabled?: boolean;
+  membershipNotice?: string;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 };
 
@@ -39,10 +37,12 @@ export function EmployeeForm({
   roles,
   departments,
   positions,
+  mode = "create",
   disabled = false,
   profileDisabled = disabled,
   pastDaysDisabled = disabled,
   membershipsDisabled = disabled,
+  membershipNotice,
   onSubmit,
 }: EmployeeFormProps) {
   const departmentsListId = useId();
@@ -60,9 +60,9 @@ export function EmployeeForm({
       onSubmit={onSubmit}
       className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-card border border-line bg-surface"
     >
-      <div className="scrollbar-subtle flex min-h-0 flex-1 flex-col justify-between overflow-y-auto px-5 pt-4 pb-4">
+      <div className="scrollbar-subtle flex min-h-0 flex-1 flex-col justify-between overflow-y-auto px-5 pb-4 pt-4">
         <section className="shrink-0">
-          <h2 className="text-[16px] leading-5 font-bold text-ink">Основные данные</h2>
+          <h2 className="text-[16px] font-bold leading-5 text-ink">Основные данные</h2>
 
           <div className="mt-2.5 flex flex-col gap-2.5">
             <div className="grid gap-x-4 gap-y-2.5 md:grid-cols-3">
@@ -161,74 +161,51 @@ export function EmployeeForm({
         <div className="my-3 h-px shrink-0 bg-line" />
 
         <section className="shrink-0">
-          <h2 className="text-[16px] leading-5 font-bold text-ink">Нормы отпуска</h2>
+          <h2 className="text-[16px] font-bold leading-5 text-ink">Отпуск</h2>
 
-          <div className="mt-2.5 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="mt-2.5 grid gap-2.5 sm:grid-cols-2">
             <Input
-              label="Основной, дней"
+              label="Годовая норма отпуска"
               labelClassName={LABEL}
               inputMode="numeric"
               maxLength={3}
               placeholder="28"
               disabled={profileDisabled}
-              error={errors.mainDays?.message}
-              {...register("mainDays")}
+              hint={
+                mode === "edit"
+                  ? "Изменение нормы влияет только на будущие начисления — уже начисленные дни не пересчитываются."
+                  : undefined
+              }
+              error={errors.annual_vacation_days?.message}
+              {...register("annual_vacation_days")}
               onChange={(event) => {
                 const next = maskDaysInput(event.target.value, { maxIntegerDigits: 3 });
                 event.target.value = next;
-                setValue("mainDays", next, { shouldDirty: true });
+                setValue("annual_vacation_days", next, { shouldDirty: true });
               }}
             />
 
-            <Select
-              label="Дополнительный, дней"
-              labelClassName={LABEL}
-              disabled={profileDisabled}
-              error={errors.extraDays?.message}
-              {...register("extraDays")}
-            >
-              {EXTRA_DAYS_OPTIONS.map((days) => (
-                <option key={days} value={days}>
-                  {days}
-                </option>
-              ))}
-            </Select>
-
-            <Input
-              label="За НРД, дней"
-              labelClassName={LABEL}
-              inputMode="numeric"
-              maxLength={2}
-              placeholder="0"
-              disabled={profileDisabled}
-              error={errors.nrdDays?.message}
-              {...register("nrdDays")}
-              onChange={(event) => {
-                const next = maskDaysInput(event.target.value, { maxIntegerDigits: 2 });
-                event.target.value = next;
-                setValue("nrdDays", next, { shouldDirty: true });
-              }}
-            />
-
-            <Input
-              label="Остаток прошлых лет"
-              labelClassName={LABEL}
-              inputMode="numeric"
-              maxLength={4}
-              placeholder="0"
-              disabled={pastDaysDisabled}
-              error={errors.pastDays?.message}
-              {...register("pastDays")}
-              onChange={(event) => {
-                const next = maskSignedIntegerInput(event.target.value, 3);
-                event.target.value = next;
-                setValue("pastDays", next, { shouldDirty: true });
-              }}
-            />
+            {mode === "create" ? (
+              <Input
+                label="Остаток прошлых лет"
+                labelClassName={LABEL}
+                inputMode="numeric"
+                maxLength={4}
+                placeholder="0"
+                disabled={pastDaysDisabled}
+                error={errors.pastDays?.message}
+                {...register("pastDays")}
+                onChange={(event) => {
+                  const next = maskSignedIntegerInput(event.target.value, 3);
+                  event.target.value = next;
+                  setValue("pastDays", next, { shouldDirty: true });
+                }}
+              />
+            ) : null}
           </div>
         </section>
 
-        <div className="mt-5 mb-4 h-px shrink-0 bg-line" />
+        <div className="mb-4 mt-5 h-px shrink-0 bg-line" />
 
         <MembershipEditor
           groups={groups}
@@ -237,13 +214,14 @@ export function EmployeeForm({
           draft={employee.membershipDraft}
           canAdd={employee.canAddMembership}
           disabled={membershipsDisabled}
+          notice={membershipNotice}
           onDraftChange={employee.setMembershipDraft}
           onAdd={employee.addMembership}
           onRemove={employee.removeMembership}
         />
       </div>
 
-      <p className="shrink-0 px-5 pt-2 pb-4 text-[10.5px] leading-[13px] text-muted">
+      <p className="shrink-0 px-5 pb-4 pt-2 text-[10.5px] leading-[13px] text-muted">
         Поля со звёздочкой обязательны. Табельный номер и e-mail должны быть уникальными.
       </p>
     </form>

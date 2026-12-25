@@ -1,18 +1,15 @@
 import { Plus, Upload, Users } from "lucide-react";
-import { useCallback, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { useMemo, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 
 import { useAuth } from "@/app/providers/useAuth";
 import { useToast } from "@/app/providers/useToast";
 import { useAllAccountsQuery } from "@/entities/account";
-import { useDepartmentsQuery } from "@/entities/department";
 import {
   useAllEmployeesQuery,
   useArchiveEmployeeMutation,
   useUpdateEmployeeMutation,
 } from "@/entities/employee";
-import { usePositionsQuery } from "@/entities/position";
-import { EmployeeEditModal } from "@/features/employees";
 import { isApiError } from "@/shared/api/errors";
 import type { AccountResponse, EmployeeResponse, EntityStatusFilter } from "@/shared/api/types";
 import { roleLabels } from "@/shared/config/permissions";
@@ -57,13 +54,13 @@ function formatAccountStatus(account: AccountResponse | undefined): {
  * сопоставляет учётные записи из `/api/v1/accounts`.
  */
 export function EmployeesPage() {
+  const navigate = useNavigate();
   const { user } = useAuth();
   const { notify } = useToast();
   const isAdmin = user?.systemRole === "admin";
 
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<EntityStatusFilter>("all");
-  const [editingEmployee, setEditingEmployee] = useState<EmployeeResponse | null>(null);
   const [employeeToArchive, setEmployeeToArchive] = useState<EmployeeResponse | null>(null);
 
   const debouncedQuery = useDebouncedValue(query, 300);
@@ -74,8 +71,6 @@ export function EmployeesPage() {
     q: normalizedQuery || undefined,
   });
   const allEmployeesQuery = useAllEmployeesQuery({ status: "all" });
-  const departmentsQuery = useDepartmentsQuery("active");
-  const positionsQuery = usePositionsQuery("active");
 
   const accountsQuery = useAllAccountsQuery({}, { enabled: isAdmin });
   const updateEmployeeMutation = useUpdateEmployeeMutation();
@@ -97,16 +92,6 @@ export function EmployeesPage() {
     [allEmployees],
   );
 
-  const uniqueDepartments = useMemo(
-    () => (departmentsQuery.data ?? []).map((item) => item.name),
-    [departmentsQuery.data],
-  );
-
-  const uniquePositions = useMemo(
-    () => (positionsQuery.data ?? []).map((item) => item.name),
-    [positionsQuery.data],
-  );
-
   const accountByEmployeeId = useMemo(() => {
     const map = new Map<number, AccountResponse>();
     for (const account of accountsQuery.data?.items ?? []) {
@@ -121,10 +106,6 @@ export function EmployeesPage() {
     () => employees.filter((employee) => !accountByEmployeeId.has(employee.id)).length,
     [employees, accountByEmployeeId],
   );
-
-  const closeEditModal = useCallback(() => {
-    setEditingEmployee(null);
-  }, []);
 
   const handleConfirmArchive = async () => {
     if (!employeeToArchive) return;
@@ -260,7 +241,7 @@ export function EmployeesPage() {
         <div className="scrollbar-subtle overflow-x-auto">
           <div className="grid">
             <div
-              className={`${gridClass} border-b border-line-soft pb-2 text-table-head font-bold whitespace-nowrap text-faint uppercase`}
+              className={`${gridClass} whitespace-nowrap border-b border-line-soft pb-2 text-table-head font-bold uppercase text-faint`}
             >
               <span>Сотрудник</span>
               <span>Табельный</span>
@@ -281,10 +262,7 @@ export function EmployeesPage() {
                 {Array.from({ length: 5 }).map((_, index) => (
                   <div
                     key={index}
-                    className={cn(
-                      gridClass,
-                      "h-[56px] border-b border-line-soft last:border-b-0",
-                    )}
+                    className={cn(gridClass, "h-[56px] border-b border-line-soft last:border-b-0")}
                   >
                     <Skeleton className="h-4 w-48" />
                     <Skeleton className="h-4 w-16" />
@@ -324,7 +302,7 @@ export function EmployeesPage() {
                     return (
                       <li key={employee.id} className={`${gridClass} min-h-[56px] py-2`}>
                         <span className="min-w-0">
-                          <span className="block truncate text-[12.5px] leading-[15px] font-semibold text-ink">
+                          <span className="block truncate text-[12.5px] font-semibold leading-[15px] text-ink">
                             {employee.full_name}
                           </span>
                           <span className="mt-0.5 block truncate text-[11px] leading-[14px] text-muted">
@@ -344,7 +322,7 @@ export function EmployeesPage() {
                           {employee.position ?? "—"}
                         </span>
 
-                        <span className="whitespace-nowrap text-[12px] leading-[15px] font-medium text-ink-soft">
+                        <span className="whitespace-nowrap text-[12px] font-medium leading-[15px] text-ink-soft">
                           {employee.annual_vacation_days} дн.
                         </span>
 
@@ -373,7 +351,7 @@ export function EmployeesPage() {
                               items={[
                                 {
                                   label: "Редактировать сотрудника",
-                                  onClick: () => setEditingEmployee(employee),
+                                  onClick: () => navigate(`/admin/employees/${employee.id}/edit`),
                                 },
                                 {
                                   label: employee.is_active
@@ -424,16 +402,6 @@ export function EmployeesPage() {
           </div>
         </div>
       </Card>
-
-      {editingEmployee ? (
-        <EmployeeEditModal
-          key={editingEmployee.id}
-          employee={editingEmployee}
-          departments={uniqueDepartments}
-          positions={uniquePositions}
-          onClose={closeEditModal}
-        />
-      ) : null}
 
       <ConfirmModal
         open={employeeToArchive !== null}
