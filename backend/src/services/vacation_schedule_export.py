@@ -403,19 +403,19 @@ async def export_vacation_schedule_xlsx(
     return build_vacation_schedule_xlsx(data, template=template)
 
 
-_HR_FIELD_LABELS: tuple[tuple[FormatIssueField, str], ...] = (
-    ("tab_number", "табельный номер"),
-    ("department", "подразделение"),
-    ("position", "должность"),
-)
+_HR_FIELD_LABELS: dict[FormatIssueField, str] = {
+    "tab_number": "табельный номер",
+    "department": "подразделение",
+    "position": "должность",
+}
 
 
 def _row_hr_values(row: VacationScheduleExportRow) -> tuple[tuple[FormatIssueField, str, str | None], ...]:
     """Возвращает проверяемые кадровые поля строки в порядке шаблона 1С."""
     return (
-        ("tab_number", "табельный номер", row.tab_number),
-        ("department", "подразделение", row.department),
-        ("position", "должность", row.position),
+        ("tab_number", _HR_FIELD_LABELS["tab_number"], row.tab_number),
+        ("department", _HR_FIELD_LABELS["department"], row.department),
+        ("position", _HR_FIELD_LABELS["position"], row.position),
     )
 
 
@@ -425,7 +425,7 @@ def build_vacation_schedule_1c_format_check(
     """Выполняет сверку выборки графика отпусков с форматом 1С: ЗУП 3.1."""
     columns_count = len(SCHEDULE_HEADERS)
     issues: list[VacationScheduleFormatIssue] = []
-    missing_counts: dict[FormatIssueField, int] = {field_name: 0 for field_name, _ in _HR_FIELD_LABELS}
+    missing_counts: dict[FormatIssueField, int] = dict.fromkeys(_HR_FIELD_LABELS, 0)
     bad_periods_count = 0
     unknown_statuses_seen: dict[str, None] = {}
     for row in data.rows:
@@ -446,7 +446,9 @@ def build_vacation_schedule_1c_format_check(
         if row.status not in REQUEST_STATUS_LABELS:
             unknown_statuses_seen.setdefault(str(row.status), None)
 
-    hr_summary_parts = [f"{label} — {missing_counts[name]}" for name, label in _HR_FIELD_LABELS if missing_counts[name] > 0]
+    hr_summary_parts = [
+        f"{label} — {missing_counts[name]}" for name, label in _HR_FIELD_LABELS.items() if missing_counts[name] > 0
+    ]
     hr_detail = (
         f"Не заполнено: {', '.join(hr_summary_parts)}"
         if hr_summary_parts

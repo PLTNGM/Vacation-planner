@@ -280,6 +280,13 @@ def _write_summary_sheet(
         ws.column_dimensions[get_column_letter(col_idx)].width = width
 
 
+def _save_workbook(wb: openpyxl.Workbook) -> bytes:
+    """Сериализует книгу openpyxl в байтовое представление `.xlsx`."""
+    buffer = BytesIO()
+    wb.save(buffer)
+    return buffer.getvalue()
+
+
 def render_vacation_schedule_xlsx(
     data: VacationScheduleExportData,
     *,
@@ -300,9 +307,7 @@ def render_vacation_schedule_xlsx(
         employee_rows=employee_rows,
     )
 
-    buffer = BytesIO()
-    wb.save(buffer)
-    return buffer.getvalue()
+    return _save_workbook(wb)
 
 
 def _write_t7_header(ws: Worksheet) -> None:
@@ -334,11 +339,11 @@ def _write_t7_header(ws: Worksheet) -> None:
         ws.column_dimensions[get_column_letter(col_idx)].width = width
 
 
-def _format_short_name(last_name: str, first_name: str, middle_name: str | None) -> str:
+def _format_short_name(item: VacationScheduleExportRow) -> str:
     """Форматирует ФИО в виде 'Фамилия И.О.' (или 'Фамилия И.' без отчества)."""
-    clean_last = last_name.strip()
-    clean_first = first_name.strip()
-    clean_middle = middle_name.strip() if middle_name else ""
+    clean_last = item.last_name.strip()
+    clean_first = item.first_name.strip()
+    clean_middle = item.middle_name.strip() if item.middle_name else ""
     initials = ""
     if clean_first:
         initials += f"{clean_first[0].upper()}."
@@ -360,7 +365,7 @@ def render_vacation_schedule_t7_xlsx(rows: Sequence[VacationScheduleExportRow]) 
     for row_idx, item in enumerate(rows, start=3):
         values: list[str | date | int] = [
             item.tab_number or "",
-            _format_short_name(item.last_name, item.first_name, item.middle_name),
+            _format_short_name(item),
             item.department or "",
             item.position or "",
             item.start_date,
@@ -380,6 +385,4 @@ def render_vacation_schedule_t7_xlsx(rows: Sequence[VacationScheduleExportRow]) 
     last_row = len(rows) + 2
     ws.auto_filter.ref = f"A2:H{last_row}"
 
-    buffer = BytesIO()
-    wb.save(buffer)
-    return buffer.getvalue()
+    return _save_workbook(wb)

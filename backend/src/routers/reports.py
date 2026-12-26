@@ -21,6 +21,7 @@ from src.services.vacation_schedule_export import (
     build_vacation_schedule_1c_format_check,
     build_vacation_schedule_xlsx,
     load_vacation_schedule_export_data,
+    normalize_export_statuses,
 )
 
 router = APIRouter(
@@ -95,7 +96,7 @@ async def download_vacation_schedule_xlsx(
         department=data.department,
         control_group_id=control_group_id,
         control_group_name=data.control_group_name,
-        statuses=data.statuses,
+        statuses=data.statuses or normalize_export_statuses(statuses),
         file_name=file_name,
         file_size=len(content),
         template=template,

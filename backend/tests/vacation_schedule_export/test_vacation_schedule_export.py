@@ -1254,8 +1254,9 @@ async def test_format_check_auth_scope_and_validation(
 async def test_manager_draft_status_filter_returns_empty_without_approved_fallback(
     client: AsyncClient,
     auth_client_factory: AuthClientFactory,
+    db_session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Для manager явный status=draft возвращает пустую выборку без подмены на approved в xlsx и format-check."""
+    """Для manager явный status=draft возвращает пустую выборку без подмены на approved в xlsx, format-check и export_journal."""
     await import_calendar_2027(client)
     emp = await create_employee(
         client,
@@ -1305,6 +1306,35 @@ async def test_manager_draft_status_filter_returns_empty_without_approved_fallba
     ws_draft = openpyxl.load_workbook(BytesIO(mgr_draft_xlsx.content))["График отпусков"]
     assert ws_draft.max_row == 1
     assert ws_draft.auto_filter.ref == "A1:N1"
+
+    async with db_session_factory() as session:
+        draft_entry = (await session.execute(select(ExportJournal).order_by(ExportJournal.id.desc()).limit(1))).scalar_one()
+    assert draft_entry.status_filter == "draft"
+    assert draft_entry.download_url is not None
+    assert "status=draft" in draft_entry.download_url
+    assert "approved" not in draft_entry.download_url
+
+    redownload_xlsx = await mgr_client.get(draft_entry.download_url)
+    assert redownload_xlsx.status_code == 200
+    ws_redownload = openpyxl.load_workbook(BytesIO(redownload_xlsx.content))["График отпусков"]
+    assert ws_redownload.max_row == 1
+
+    # Manager с status=draft и template=t-7 получает пустой лист Т-7 и сохраняет status=draft и template=t-7 в export_journal
+    mgr_draft_t7 = await mgr_client.get(
+        "/api/v1/reports/vacation-schedule.xlsx",
+        params={"year": 2027, "status": "draft", "template": "t-7"},
+    )
+    assert mgr_draft_t7.status_code == 200
+    ws_draft_t7 = openpyxl.load_workbook(BytesIO(mgr_draft_t7.content))["График отпусков"]
+    assert ws_draft_t7.max_row == 2
+
+    async with db_session_factory() as session:
+        t7_draft_entry = (await session.execute(select(ExportJournal).order_by(ExportJournal.id.desc()).limit(1))).scalar_one()
+    assert t7_draft_entry.status_filter == "draft"
+    assert t7_draft_entry.download_url is not None
+    assert "status=draft" in t7_draft_entry.download_url
+    assert "approved" not in t7_draft_entry.download_url
+    assert "template=t-7" in t7_draft_entry.download_url
 
     # Manager с status=draft и status=approved получает только approved
     mgr_mixed_fc = await mgr_client.get(
