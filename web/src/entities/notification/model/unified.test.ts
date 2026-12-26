@@ -137,6 +137,20 @@ describe("unified notifications model (#107, #89)", () => {
         "employee",
       ),
     ).toBe("/dashboard");
+    expect(
+      mapWorkflowNotification({
+        ...workflowNotification,
+        type: "import_completed",
+        link: null,
+      }).link,
+    ).toBe("/admin/employees/import");
+    expect(
+      mapWorkflowNotification({
+        ...workflowNotification,
+        type: "import_failed",
+        link: "/admin/employees/import?import_id=7",
+      }).link,
+    ).toBe("/admin/employees/import?import_id=7");
   });
 
   it("описывает все 15 типов событий workflow и collision для всех ролей", () => {
@@ -146,5 +160,7 @@ describe("unified notifications model (#107, #89)", () => {
     expect(NOTIFICATION_TYPE_META.campaign_completed.roles).toContain("admin");
     expect(NOTIFICATION_TYPE_META.campaign_published.roles).toContain("employee");
     expect(NOTIFICATION_TYPE_META.import_failed.roles).toContain("admin");
+    expect(NOTIFICATION_TYPE_META.import_completed.label).toBe("Импорт сотрудников завершён");
+    expect(NOTIFICATION_TYPE_META.import_failed.label).toBe("Ошибка импорта сотрудников");
   });
 });

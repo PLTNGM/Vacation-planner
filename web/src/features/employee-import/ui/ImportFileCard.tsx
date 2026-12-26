@@ -6,6 +6,7 @@ import { cn } from "@/shared/lib/cn";
 type ImportFileCardProps = {
   fileName?: string;
   fileMeta?: string;
+  isLoading?: boolean;
   onFileSelected: (file: File) => void;
 };
 
@@ -14,13 +15,23 @@ type ImportFileCardProps = {
  * Отдельного блока с текущим файлом нет — имя выбранного файла показывается
  * прямо в зоне загрузки.
  */
-export function ImportFileCard({ fileName, fileMeta, onFileSelected }: ImportFileCardProps) {
+export function ImportFileCard({
+  fileName,
+  fileMeta,
+  isLoading = false,
+  onFileSelected,
+}: ImportFileCardProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const hasFile = Boolean(fileName);
 
-  const pickFile = () => inputRef.current?.click();
+  const pickFile = () => {
+    if (!isLoading) {
+      inputRef.current?.click();
+    }
+  };
 
   const takeFirst = (files: FileList | null) => {
+    if (isLoading) return;
     const file = files?.[0];
     if (file) onFileSelected(file);
   };
@@ -36,15 +47,19 @@ export function ImportFileCard({ fileName, fileMeta, onFileSelected }: ImportFil
       className="h-[144px] shrink-0 rounded-card border border-line bg-surface px-6 pt-5"
     >
       <h2 className="text-[16px] leading-[19px] font-bold text-ink">Файл</h2>
-      <p className="mt-[3px] text-[10.5px] leading-[13px] text-faint">Шаблон .xlsx</p>
+      <p className="mt-[3px] text-[10.5px] leading-[13px] text-faint">
+        {isLoading ? "Проверяем файл…" : "Шаблон .xlsx"}
+      </p>
 
       <button
         type="button"
         onClick={pickFile}
         onDragOver={(event) => event.preventDefault()}
         onDrop={onDrop}
+        disabled={isLoading}
+        aria-busy={isLoading}
         title={fileMeta}
-        className="mt-[14px] flex h-[60px] w-full items-center gap-2.5 rounded-control border border-line px-3.5 text-left hover:bg-surface-soft"
+        className="mt-[14px] flex h-[60px] w-full items-center gap-2.5 rounded-control border border-line px-3.5 text-left hover:bg-surface-soft disabled:cursor-wait disabled:opacity-70"
       >
         <span
           className={cn(
@@ -85,6 +100,7 @@ export function ImportFileCard({ fileName, fileMeta, onFileSelected }: ImportFil
         type="file"
         accept=".xlsx,.csv"
         aria-label="Файл для импорта"
+        disabled={isLoading}
         className="sr-only"
         onChange={(event) => {
           takeFirst(event.target.files);

@@ -527,6 +527,110 @@ export type EmployeeUpdate = {
   is_active?: boolean | null;
 };
 
+export type EmployeeImportMode = "add" | "update" | "merge";
+
+export type EmployeeImportStatus = "preview" | "completed" | "failed";
+
+export type EmployeeImportModeStats = {
+  create: number;
+  update: number;
+  unchanged: number;
+  skip_by_mode: number;
+  error: number;
+};
+
+export type EmployeeImportErrorItem = {
+  row: number;
+  full_name: string;
+  tab_number: string | null;
+  problem: string;
+};
+
+/** Ответ предпросмотра массового импорта сотрудников (POST /employees/import/preview). */
+export type EmployeeImportPreviewResponse = {
+  import_id: number;
+  status: "preview";
+  file_name: string;
+  file_size: number;
+  total_rows: number;
+  new_rows: number;
+  existing_rows: number;
+  error_rows: number;
+  mode_stats: Record<EmployeeImportMode, EmployeeImportModeStats>;
+  ignored_columns: string[];
+  new_departments: string[];
+  new_positions: string[];
+  errors: EmployeeImportErrorItem[];
+  errors_truncated: boolean;
+  created_at: string;
+  expires_at: string;
+};
+
+export type EmployeeImportConfirmRequest = {
+  import_id: number;
+  mode: EmployeeImportMode;
+};
+
+/** Результат подтверждения массового импорта сотрудников (POST /employees/import/confirm). */
+export type EmployeeImportConfirmResponse = {
+  import_id: number;
+  status: "completed";
+  mode: EmployeeImportMode;
+  total_rows: number;
+  created: number;
+  updated: number;
+  unchanged: number;
+  skipped_by_mode: number;
+  error_rows: number;
+  created_departments: string[];
+  created_positions: string[];
+  confirmed_at: string;
+  protocol_url: string;
+};
+
+export type EmployeeImportConflictResponse = {
+  detail: string;
+  import_id: number;
+};
+
+export type EmployeeImportListItemResponse = {
+  id: number;
+  status: EmployeeImportStatus;
+  mode: EmployeeImportMode | null;
+  file_name: string;
+  file_size: number;
+  total_rows: number;
+  created_count: number;
+  updated_count: number;
+  unchanged_count: number;
+  skipped_count: number;
+  error_count: number;
+  error_message: string | null;
+  created_by_account_id: number | null;
+  created_by_name: string;
+  confirmed_by_account_id: number | null;
+  confirmed_by_name: string | null;
+  created_at: string;
+  expires_at: string;
+  confirmed_at: string | null;
+  protocol_url: string | null;
+};
+
+export type EmployeeImportListResponse = {
+  items: EmployeeImportListItemResponse[];
+  total: number;
+  limit: number;
+  offset: number;
+};
+
+export type EmployeeImportDetailResponse = EmployeeImportListItemResponse & {
+  ignored_columns: string[];
+  created_departments: string[];
+  created_positions: string[];
+  errors: EmployeeImportErrorItem[];
+  errors_truncated: boolean;
+};
+
 export type AccountUpdate = {
   system_role?: SystemRole;
   is_active?: boolean;

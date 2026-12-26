@@ -52,8 +52,8 @@ export const NOTIFICATION_TYPE_META: Record<
     label: "Приближается дедлайн",
     roles: ["employee", "manager"],
   },
-  import_completed: { label: "Импорт календаря завершён", roles: ["admin"] },
-  import_failed: { label: "Ошибка импорта календаря", roles: ["admin"] },
+  import_completed: { label: "Импорт сотрудников завершён", roles: ["admin"] },
+  import_failed: { label: "Ошибка импорта сотрудников", roles: ["admin"] },
 };
 
 export const NOTIFICATION_TYPE_LABELS: Record<NotificationType, string> = Object.fromEntries(
@@ -72,7 +72,7 @@ function fallbackLinkForType(type: NotificationType): string {
       return "/admin/campaigns";
     case "import_completed":
     case "import_failed":
-      return "/admin/calendar";
+      return "/admin/employees/import";
     default:
       return "/admin/approvals";
   }
