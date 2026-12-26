@@ -34,8 +34,8 @@ export function YearProvider({ children, defaultYear, enabled }: YearProviderPro
     const calendarYears = calendarQuery.data?.years?.map((item) => item.year) ?? [];
     const campaignYears = campaignsQuery.data?.items?.map((item) => item.year) ?? [];
     return Array.from(
-      new Set([...calendarYears, ...campaignYears, selectedYear, currentYear, currentYear + 1]),
-    ).sort((a, b) => a - b);
+      new Set([...calendarYears, ...campaignYears, selectedYear, currentYear]),
+    ).sort((a, b) => b - a);
   }, [calendarQuery.data?.years, campaignsQuery.data?.items, selectedYear, currentYear]);
 
   const isLoading = shouldFetch

@@ -163,7 +163,7 @@ describe("YearProvider и useSelectedYear", () => {
 
     await waitFor(() => {
       expect(screen.getByTestId("available")).toHaveTextContent(
-        `${currentYear - 2},${currentYear - 1},${currentYear},${currentYear + 1},${currentYear + 2}`,
+        `${currentYear + 2},${currentYear + 1},${currentYear},${currentYear - 1},${currentYear - 2}`,
       );
     });
     expect(screen.getByTestId("loading")).toHaveTextContent("false");
@@ -181,7 +181,20 @@ describe("YearProvider и useSelectedYear", () => {
     fetchMock.mockImplementation((input) => {
       const url = new URL(String(input), "http://localhost");
       if (url.pathname === "/api/v1/calendar") {
-        return Promise.resolve(jsonResponse({ years: [], days: [] }));
+        return Promise.resolve(
+          jsonResponse({
+            years: [
+              {
+                year: currentYear + 1,
+                xml_date: null,
+                lang: "ru",
+                country: "ru",
+                imported_at: "2026-01-01T00:00:00Z",
+              },
+            ],
+            days: [],
+          }),
+        );
       }
       if (url.pathname === "/api/v1/campaigns/current") {
         return deferredCurrentCampaign;
@@ -203,6 +216,11 @@ describe("YearProvider и useSelectedYear", () => {
     const view = renderWithYearProvider(user);
     expect(screen.getByTestId("selected")).toHaveTextContent(String(currentYear));
 
+    await waitFor(() => {
+      expect(
+        screen.getByRole("button", { name: `Выбрать ${currentYear + 1}` }),
+      ).toBeInTheDocument();
+    });
     await userEvent.click(screen.getByRole("button", { name: `Выбрать ${currentYear + 1}` }));
     expect(screen.getByTestId("selected")).toHaveTextContent(String(currentYear + 1));
 
@@ -313,7 +331,7 @@ describe("YearProvider и useSelectedYear", () => {
 
     expect(screen.getByTestId("selected")).toHaveTextContent(String(customDefaultYear));
     expect(screen.getByTestId("available")).toHaveTextContent(
-      `${customDefaultYear},${customDefaultYear + 1},${currentYear + 2}`,
+      `${currentYear + 2},${customDefaultYear}`,
     );
   });
 
@@ -322,8 +340,6 @@ describe("YearProvider и useSelectedYear", () => {
 
     expect(fetchMock).not.toHaveBeenCalled();
     expect(screen.getByTestId("selected")).toHaveTextContent(String(currentYear));
-    expect(screen.getByTestId("available")).toHaveTextContent(
-      `${currentYear},${currentYear + 1}`,
-    );
+    expect(screen.getByTestId("available")).toHaveTextContent(String(currentYear));
   });
 });
