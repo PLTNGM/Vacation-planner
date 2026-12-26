@@ -218,7 +218,7 @@ export function ImportCard({ year, meta, days, onImported }: ImportCardProps) {
     <>
       <section
         aria-label="Загрузка XML"
-        className="scrollbar-subtle block max-h-full min-h-0 w-full max-w-[506px] overflow-y-auto overscroll-contain rounded-card border border-line bg-surface px-6 pt-5"
+        className="scrollbar-subtle block h-full max-h-full min-h-0 w-full max-w-[506px] overflow-y-auto overscroll-contain rounded-card border border-line bg-surface px-6 pt-5"
       >
         <h2 className="text-[18px] leading-[22px] font-bold text-ink">Загрузка XML</h2>
         <p className="mt-1 text-[11.5px] leading-[14px] text-muted">
