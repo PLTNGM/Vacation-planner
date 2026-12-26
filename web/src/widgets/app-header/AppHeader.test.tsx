@@ -146,13 +146,17 @@ describe("AppHeader", () => {
       ).toBeInTheDocument();
     });
     expect(
-      screen.getByRole("menuitemradio", { name: String(currentYear + 1) }),
-    ).toBeInTheDocument();
+      screen.queryByRole("menuitemradio", { name: String(currentYear + 1) }),
+    ).not.toBeInTheDocument();
+    const yearItems = screen
+      .getAllByRole("menuitemradio")
+      .map((item) => Number(item.textContent?.trim()));
+    expect(yearItems).toEqual([currentYear, currentYear - 1]);
 
-    await userEvent.click(screen.getByRole("menuitemradio", { name: String(currentYear + 1) }));
+    await userEvent.click(screen.getByRole("menuitemradio", { name: String(currentYear - 1) }));
 
     expect(
-      screen.getByRole("button", { name: new RegExp(`Год.*${currentYear + 1}`) }),
+      screen.getByRole("button", { name: new RegExp(`Год.*${currentYear - 1}`) }),
     ).toBeInTheDocument();
   });
 

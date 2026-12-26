@@ -324,7 +324,9 @@ describe("RBAC-маршрутизация и домашние редиректы
     const scheduleView = renderRoutes("/my-schedule", makeUser("employee"));
     await waitFor(() => {
       expect(screen.getByTestId("pathname")).toHaveTextContent("/my-schedule");
-      expect(screen.getByRole("heading", { name: "График отпусков" })).toBeInTheDocument();
+      expect(
+        screen.getByRole("heading", { name: "Мой график отпусков" }),
+      ).toBeInTheDocument();
     });
     scheduleView.unmount();
 

@@ -179,13 +179,14 @@ export function ImportCard({ year, meta, days, onImported }: ImportCardProps) {
   };
 
   const displayedImportedAt = importResult?.imported_at ?? meta?.imported_at;
+  const noChangesLabel = "Изменений не было";
   const rows = [
-    { label: "Создано", value: importResult ? importResult.created : "—" },
-    { label: "Обновлено", value: importResult ? importResult.updated : "—" },
-    { label: "Удалено", value: importResult ? importResult.deleted : "—" },
+    { label: "Создано", value: importResult ? importResult.created : noChangesLabel },
+    { label: "Обновлено", value: importResult ? importResult.updated : noChangesLabel },
+    { label: "Удалено", value: importResult ? importResult.deleted : noChangesLabel },
     {
       label: "Пропущено ручных правок",
-      value: importResult ? importResult.skipped_manual : "—",
+      value: importResult ? importResult.skipped_manual : noChangesLabel,
     },
   ];
   const skippedCount = importResult?.skipped_manual ?? 0;
@@ -218,7 +219,7 @@ export function ImportCard({ year, meta, days, onImported }: ImportCardProps) {
     <>
       <section
         aria-label="Загрузка XML"
-        className="flex h-full min-h-0 w-full max-w-[506px] flex-col overflow-hidden rounded-card border border-line bg-surface px-6 pt-5 pb-10"
+        className="scrollbar-subtle block h-full max-h-full min-h-0 w-full max-w-[506px] overflow-y-auto overscroll-contain rounded-card border border-line bg-surface px-6 pt-5"
       >
         <h2 className="text-[18px] leading-[22px] font-bold text-ink">Загрузка XML</h2>
         <p className="mt-1 text-[11.5px] leading-[14px] text-muted">
@@ -259,7 +260,7 @@ export function ImportCard({ year, meta, days, onImported }: ImportCardProps) {
             setIsDragging(false);
           }}
           onDrop={handleDrop}
-          className={`relative mt-[14px] flex h-[150px] w-full shrink-0 cursor-pointer flex-col items-center justify-center rounded-[12px] border bg-surface-soft px-4 py-4 text-center transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+          className={`relative mt-[14px] flex min-h-[140px] w-full shrink-0 cursor-pointer flex-col items-center justify-center rounded-[12px] border bg-surface-soft px-4 py-4 text-center transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
             isDragging ? "border-accent" : "border-[#D9D5C8]"
           }`}
         >
@@ -283,8 +284,8 @@ export function ImportCard({ year, meta, days, onImported }: ImportCardProps) {
           ) : null}
         </div>
 
-        <div className="mt-[30px] flex items-start gap-3.5">
-          <div className="w-[210px] shrink-0">
+        <div className="mt-5 flex flex-wrap items-start gap-x-3.5 gap-y-2">
+          <div className="w-[210px] max-w-full shrink-0">
             <Input
               id="calendar-import-expected-year"
               label="Ожидаемый год"
@@ -315,7 +316,7 @@ export function ImportCard({ year, meta, days, onImported }: ImportCardProps) {
           ) : null}
         </div>
 
-        <label className="mt-6 flex cursor-pointer items-start gap-[10px]">
+        <label className="mt-4 flex cursor-pointer items-start gap-[10px]">
           <span className="relative mt-0.5 block h-5 w-5 shrink-0">
             <input
               type="checkbox"
@@ -346,23 +347,27 @@ export function ImportCard({ year, meta, days, onImported }: ImportCardProps) {
           </span>
         </label>
 
-        <div className="mt-9 border-t border-line" />
+        <div className="mt-6 border-t border-line" />
 
-        <h3 className="mt-[19px] text-[14px] leading-[17px] font-bold text-ink">
+        <h3 className="mt-4 text-[14px] leading-[17px] font-bold text-ink">
           Последний импорт
         </h3>
         <p className="mt-[5px] text-[10px] leading-[12px] text-faint">
           {lastImportMeta}
         </p>
 
-        <div className="mt-5 flex flex-col">
+        <div className="mt-4 flex flex-col">
           {rows.map((row) => (
             <div
               key={row.label}
-              className="flex h-7 items-center justify-between gap-3 text-[12px] leading-[15px]"
+              className="flex min-h-7 items-center justify-between gap-3 py-0.5 text-[12px] leading-[15px]"
             >
               <span className="text-ink-soft">{row.label}</span>
-              <span className="w-[102px] shrink-0 text-right font-semibold text-ink">
+              <span
+                className={`w-[160px] shrink-0 text-right font-semibold ${
+                  importResult ? "text-ink" : "text-faint"
+                }`}
+              >
                 {row.value}
               </span>
             </div>
@@ -397,7 +402,7 @@ export function ImportCard({ year, meta, days, onImported }: ImportCardProps) {
           </div>
         ) : null}
 
-        <div className="mt-auto pt-3">
+        <div className="sticky bottom-0 -mx-6 mt-5 border-t border-line-soft bg-surface px-6 pt-4 pb-5">
           {error ? (
             <div
               role="alert"
@@ -423,7 +428,7 @@ export function ImportCard({ year, meta, days, onImported }: ImportCardProps) {
             {importMutation.isPending ? "Импортируем…" : "Импортировать"}
           </Button>
 
-          <p className="mt-6 text-[10px] leading-[12px] text-faint">
+          <p className="mt-2.5 text-[10px] leading-[12px] text-faint">
             Год в файле должен совпадать с ожидаемым
           </p>
         </div>
