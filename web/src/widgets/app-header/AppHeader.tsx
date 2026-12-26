@@ -103,7 +103,7 @@ export function AppHeader() {
 
   return (
     <header className="relative bg-ink">
-      <div className="mx-auto flex h-[80px] w-full max-w-[1920px] items-center justify-between gap-6 px-8">
+      <div className="mx-auto flex h-[80px] w-full max-w-[1920px] items-center justify-between gap-6 px-4">
         <div className="flex items-center gap-4">
           <Logo />
           <div>
