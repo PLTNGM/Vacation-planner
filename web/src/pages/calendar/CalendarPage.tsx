@@ -319,7 +319,7 @@ export function CalendarPage() {
           onOpenAllDays={() => setAllDaysOpen(true)}
           onAddException={handleOpenAddException}
         />
-        <div ref={importSectionRef} className="w-full">
+        <div ref={importSectionRef} className="w-full self-start">
           <ImportCard key={year} year={year} meta={meta} days={days} />
         </div>
       </div>
