@@ -13,12 +13,19 @@ from src.models.role import Role
 from src.models.vacation_balance import BalanceEntryType, VacationBalanceEntry
 from src.models.vacation_request import VacationRequest, VacationRequestPeriod, VacationRequestStatus
 from src.routers._helpers import get_entity_or_404
+from src.schemas.reports import (
+    FormatIssueField,
+    ReportTemplate,
+    VacationScheduleFormatCheckItem,
+    VacationScheduleFormatCheckResponse,
+    VacationScheduleFormatIssue,
+)
 from src.services.employees import (
     EMPLOYEE_ORDER_BY,
     build_department_filter_condition,
     normalize_department_filter,
 )
-from src.services.scope import employee_id_in_set_condition
+from src.services.scope import employee_id_in_set_condition, is_draft_status
 from src.services.vacation_balances import compute_available_balance, get_balance_aggregates
 from src.services.vacation_schedule_xlsx import (
     ALL_FILTER_LABEL as ALL_FILTER_LABEL,
@@ -60,6 +67,7 @@ from src.services.vacation_schedule_xlsx import (
     VacationScheduleExportRow as VacationScheduleExportRow,
 )
 from src.services.vacation_schedule_xlsx import (
+    render_vacation_schedule_t7_xlsx,
     render_vacation_schedule_xlsx,
 )
 
@@ -201,7 +209,18 @@ async def load_vacation_schedule_export_data(
         control_group_name = group.name
 
     normalized_statuses = normalize_export_statuses(statuses)
+    if exclude_drafts:
+        normalized_statuses = tuple(item for item in normalized_statuses if not is_draft_status(item))
     normalized_department = normalize_department_filter(department)
+
+    if not normalized_statuses:
+        return VacationScheduleExportData(
+            year=year,
+            statuses=normalized_statuses,
+            control_group_name=control_group_name,
+            department=normalized_department,
+            rows=[],
+        )
 
     year_start = date(year, 1, 1)
     year_end = date(year, 12, 31)
@@ -254,8 +273,13 @@ async def load_vacation_schedule_export_data(
 
     export_rows = [
         VacationScheduleExportRow(
+            request_id=request.id,
+            period_id=period.id,
             employee_id=employee.id,
             tab_number=employee.tab_number,
+            last_name=employee.last_name,
+            first_name=employee.first_name,
+            middle_name=employee.middle_name,
             full_name=employee.full_name,
             department=employee.department,
             position=employee.position,
@@ -338,8 +362,14 @@ def _build_employee_summary_rows(data: VacationScheduleExportData) -> list[Summa
     ]
 
 
-def build_vacation_schedule_xlsx(data: VacationScheduleExportData) -> bytes:
-    """Формирует бинарный `.xlsx`-файл с листами «График отпусков» и «Сводка»."""
+def build_vacation_schedule_xlsx(
+    data: VacationScheduleExportData,
+    *,
+    template: ReportTemplate = ReportTemplate.ZUP_3_1,
+) -> bytes:
+    """Формирует бинарный `.xlsx`-файл по выбранному шаблону (`1c-zup-3.1` или `t-7`)."""
+    if template == ReportTemplate.T_7:
+        return render_vacation_schedule_t7_xlsx(data.rows)
     department_rows = _build_department_summary_rows(data.rows)
     employee_rows = _build_employee_summary_rows(data)
     return render_vacation_schedule_xlsx(
@@ -358,6 +388,7 @@ async def export_vacation_schedule_xlsx(
     statuses: Sequence[VacationRequestStatus] | None = None,
     allowed_employee_ids: frozenset[int] | None = None,
     exclude_drafts: bool = False,
+    template: ReportTemplate = ReportTemplate.ZUP_3_1,
 ) -> bytes:
     """Загружает данные графика отпусков и генерирует `.xlsx`-книгу."""
     data = await load_vacation_schedule_export_data(
@@ -369,4 +400,102 @@ async def export_vacation_schedule_xlsx(
         allowed_employee_ids=allowed_employee_ids,
         exclude_drafts=exclude_drafts,
     )
-    return build_vacation_schedule_xlsx(data)
+    return build_vacation_schedule_xlsx(data, template=template)
+
+
+_HR_FIELD_LABELS: dict[FormatIssueField, str] = {
+    "tab_number": "табельный номер",
+    "department": "подразделение",
+    "position": "должность",
+}
+
+
+def _row_hr_values(row: VacationScheduleExportRow) -> tuple[tuple[FormatIssueField, str, str | None], ...]:
+    """Возвращает проверяемые кадровые поля строки в порядке шаблона 1С."""
+    return (
+        ("tab_number", _HR_FIELD_LABELS["tab_number"], row.tab_number),
+        ("department", _HR_FIELD_LABELS["department"], row.department),
+        ("position", _HR_FIELD_LABELS["position"], row.position),
+    )
+
+
+def build_vacation_schedule_1c_format_check(
+    data: VacationScheduleExportData,
+) -> VacationScheduleFormatCheckResponse:
+    """Выполняет сверку выборки графика отпусков с форматом 1С: ЗУП 3.1."""
+    columns_count = len(SCHEDULE_HEADERS)
+    issues: list[VacationScheduleFormatIssue] = []
+    missing_counts: dict[FormatIssueField, int] = dict.fromkeys(_HR_FIELD_LABELS, 0)
+    bad_periods_count = 0
+    unknown_statuses_seen: dict[str, None] = {}
+    for row in data.rows:
+        row_key = f"{row.request_id}-{row.period_id}"
+        for field_name, field_label, value in _row_hr_values(row):
+            if not value or not value.strip():
+                missing_counts[field_name] += 1
+                issues.append(
+                    VacationScheduleFormatIssue(
+                        row_key=row_key,
+                        employee_name=row.full_name,
+                        field=field_name,
+                        field_label=field_label,
+                    )
+                )
+        if row.start_date > row.end_date or row.calendar_days <= 0 or row.vacation_days < 0 or row.excluded_holidays < 0:
+            bad_periods_count += 1
+        if row.status not in REQUEST_STATUS_LABELS:
+            unknown_statuses_seen.setdefault(str(row.status), None)
+
+    hr_summary_parts = [
+        f"{label} — {missing_counts[name]}" for name, label in _HR_FIELD_LABELS.items() if missing_counts[name] > 0
+    ]
+    hr_detail = (
+        f"Не заполнено: {', '.join(hr_summary_parts)}"
+        if hr_summary_parts
+        else "Табельный номер, подразделение и должность заполнены у всех строк"
+    )
+    periods_detail = (
+        f"Проверьте {bad_periods_count} строк с некорректными датами или днями"
+        if bad_periods_count > 0
+        else "Даты в формате ДД.ММ.ГГГГ, дни — целые числа"
+    )
+    statuses_detail = (
+        f"Неизвестный статус заявки: {', '.join(unknown_statuses_seen)}"
+        if unknown_statuses_seen
+        else f"Вид отпуска «{VACATION_TYPE_LABEL}» · статусы переводятся в подписи 1С"
+    )
+    checks: list[VacationScheduleFormatCheckItem] = [
+        VacationScheduleFormatCheckItem(
+            id="structure",
+            label="Структура и заголовки",
+            status="ok",
+            detail=f"Лист «{SCHEDULE_SHEET_NAME}»: {columns_count} колонок в порядке шаблона · лист «{SUMMARY_SHEET_NAME}»",
+        ),
+        VacationScheduleFormatCheckItem(
+            id="hr",
+            label="Кадровые поля",
+            status="warning" if issues else "ok",
+            detail=hr_detail,
+        ),
+        VacationScheduleFormatCheckItem(
+            id="periods",
+            label="Периоды и дни",
+            status="warning" if bad_periods_count > 0 else "ok",
+            detail=periods_detail,
+        ),
+        VacationScheduleFormatCheckItem(
+            id="statuses",
+            label="Статусы и вид отпуска",
+            status="warning" if unknown_statuses_seen else "ok",
+            detail=statuses_detail,
+        ),
+    ]
+    return VacationScheduleFormatCheckResponse(
+        columns_count=columns_count,
+        sheets=[SCHEDULE_SHEET_NAME, SUMMARY_SHEET_NAME],
+        rows_count=len(data.rows),
+        issues_count=len(issues),
+        is_ok=all(check.status == "ok" for check in checks),
+        issues=issues,
+        checks=checks,
+    )

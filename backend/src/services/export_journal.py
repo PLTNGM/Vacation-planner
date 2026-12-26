@@ -9,11 +9,16 @@ from src.models.department import Department
 from src.models.export_journal import DEFAULT_EXPORT_TEMPLATE, ExportJournal
 from src.models.vacation_request import VacationRequestStatus
 from src.schemas.export_journal import ExportJournalEntryResponse, ExportJournalListResponse
+from src.schemas.reports import ReportTemplate
 from src.services.employees import normalize_department_filter
 from src.services.scope import AccessScope
 
 MAX_DOWNLOAD_URL_LENGTH = 500
 EXPORT_DOWNLOAD_PATH = "/api/v1/reports/vacation-schedule.xlsx"
+EXPORT_TEMPLATE_LABELS: dict[ReportTemplate, str] = {
+    ReportTemplate.ZUP_3_1: DEFAULT_EXPORT_TEMPLATE,
+    ReportTemplate.T_7: "Унифицированная форма № Т-7",
+}
 _ALL_REQUEST_STATUS_VALUES: frozenset[str] = frozenset(item.value for item in VacationRequestStatus)
 
 
@@ -35,6 +40,7 @@ def build_export_download_url(
     control_group_id: int | None,
     department: str | None,
     statuses: Sequence[VacationRequestStatus],
+    template: ReportTemplate = ReportTemplate.ZUP_3_1,
 ) -> str | None:
     """Формирует относительную ссылку для повторной генерации `.xlsx` (None при превышении лимита колонки)."""
     params: list[tuple[str, str]] = [("year", str(year))]
@@ -44,6 +50,8 @@ def build_export_download_url(
         params.append(("department", department))
     for item in statuses:
         params.append(("status", item.value))
+    if template != ReportTemplate.ZUP_3_1:
+        params.append(("template", template.value))
     url = f"{EXPORT_DOWNLOAD_PATH}?{urlencode(params)}"
     return url if len(url) <= MAX_DOWNLOAD_URL_LENGTH else None
 
@@ -66,7 +74,7 @@ async def record_export_journal_entry(
     statuses: Sequence[VacationRequestStatus],
     file_name: str,
     file_size: int,
-    template: str = DEFAULT_EXPORT_TEMPLATE,
+    template: ReportTemplate = ReportTemplate.ZUP_3_1,
 ) -> ExportJournal:
     """Создаёт и фиксирует запись метаданных успешной выгрузки `.xlsx` в таблице export_journal."""
     normalized_department = normalize_department_filter(department)
@@ -78,7 +86,7 @@ async def record_export_journal_entry(
         control_group_id=control_group_id,
         control_group_name=control_group_name,
         status_filter=format_export_status_filter(statuses),
-        template=template,
+        template=EXPORT_TEMPLATE_LABELS[template],
         file_name=file_name,
         file_size=file_size,
         download_url=build_export_download_url(
@@ -86,6 +94,7 @@ async def record_export_journal_entry(
             control_group_id=control_group_id,
             department=normalized_department,
             statuses=statuses,
+            template=template,
         ),
     )
     db.add(entry)

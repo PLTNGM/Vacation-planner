@@ -196,6 +196,7 @@ function renderReports(initialEntry = "/admin/reports") {
 describe("ReportsPage / ExportPreviewPage (A10)", () => {
   const fetchMock = vi.fn<typeof fetch>();
   const exportRequests: string[] = [];
+  const formatCheckRequests: string[] = [];
   const journalPostRequests: string[] = [];
   let serverJournalItems: Record<string, unknown>[] = [];
   let employeesData: EmployeeResponse[] = employees;
@@ -203,6 +204,47 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
   let journalHandler:
     | ((url: URL, init?: RequestInit) => Promise<Response> | Response)
     | null = null;
+  let formatCheckHandler:
+    | ((url: URL, init?: RequestInit) => Promise<Response> | Response)
+    | null = null;
+
+  function makeFormatCheckResponse(overrides?: Record<string, unknown>) {
+    return {
+      columns_count: 14,
+      sheets: ["График отпусков", "Сводка"],
+      rows_count: 2,
+      issues_count: 0,
+      is_ok: true,
+      issues: [],
+      checks: [
+        {
+          id: "structure",
+          label: "Структура и заголовки",
+          status: "ok",
+          detail: "Лист «График отпусков»: 14 колонок в порядке шаблона · лист «Сводка»",
+        },
+        {
+          id: "hr",
+          label: "Кадровые поля",
+          status: "ok",
+          detail: "Табельный номер, подразделение и должность заполнены у всех строк",
+        },
+        {
+          id: "periods",
+          label: "Периоды и дни",
+          status: "ok",
+          detail: "Даты в формате ДД.ММ.ГГГГ, дни — целые числа",
+        },
+        {
+          id: "statuses",
+          label: "Статусы и вид отпуска",
+          status: "ok",
+          detail: "Вид отпуска «Ежегодный оплачиваемый» · статусы переводятся в подписи 1С",
+        },
+      ],
+      ...overrides,
+    };
+  }
 
   function makeServerJournalEntry(overrides?: Record<string, unknown>) {
     return {
@@ -225,11 +267,13 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
 
   beforeEach(() => {
     exportRequests.length = 0;
+    formatCheckRequests.length = 0;
     journalPostRequests.length = 0;
     serverJournalItems = [];
     employeesData = employees;
     requestsData = requests;
     journalHandler = null;
+    formatCheckHandler = null;
     window.localStorage.clear();
     vi.stubGlobal("fetch", fetchMock);
     Object.defineProperty(URL, "createObjectURL", {
@@ -295,6 +339,13 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
             offset: 0,
           }),
         );
+      }
+      if (url.pathname === "/api/v1/reports/vacation-schedule/format-check") {
+        formatCheckRequests.push(url.search);
+        if (formatCheckHandler) {
+          return Promise.resolve(formatCheckHandler(url, init));
+        }
+        return Promise.resolve(jsonResponse(makeFormatCheckResponse()));
       }
       if (url.pathname === "/api/v1/reports/vacation-schedule.xlsx") {
         exportRequests.push(url.search);
@@ -417,12 +468,18 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
     expect(within(previewTable).getByText("Платёжный контур (Аналитик)")).toBeInTheDocument();
     expect(within(previewTable).getAllByText("Согласована")).toHaveLength(2);
     expect(screen.getByText("1 заявка ещё не согласована")).toBeInTheDocument();
-    const formatCheck = screen.getByRole("region", {
+    const formatCheck = await screen.findByRole("region", {
       name: "Сверка формата 1С: ЗУП 3.1",
     });
-    expect(formatCheck).toHaveTextContent("Формат соответствует шаблону");
+    await waitFor(() => {
+      expect(formatCheck).toHaveTextContent("Формат соответствует шаблону");
+    });
     expect(formatCheck).toHaveTextContent("14 колонок");
     expect(formatCheck).toHaveTextContent("Табельный номер, подразделение и должность заполнены");
+    expect(formatCheckRequests).toHaveLength(1);
+    expect(formatCheckRequests[0]).toContain("year=2026");
+    expect(formatCheckRequests[0]).toContain("status=approved");
+    expect(formatCheckRequests[0]).toContain("template=1c-zup-3.1");
     const paramsCard = screen.getByRole("region", { name: "Параметры выгрузки" });
     expect(paramsCard).toHaveTextContent("1С: ЗУП 3.1");
     expect(paramsCard).toHaveTextContent("Плоский график и лист «Сводка»");
@@ -625,6 +682,7 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
     expect(
       screen.queryByRole("region", { name: "Сверка формата 1С: ЗУП 3.1" }),
     ).not.toBeInTheDocument();
+    expect(formatCheckRequests).toHaveLength(0);
 
     await userEvent.click(screen.getByRole("button", { name: "Сформировать Excel" }));
     await waitFor(() => {
@@ -653,45 +711,114 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
     expect(journalDialog).toHaveTextContent("Унифицированная форма № Т-7");
   });
 
-  it("сверяет формат 1С: ЗУП 3.1 и предупреждает о незаполненных кадровых полях (#120)", async () => {
-    employeesData = [
-      ...employees,
-      {
-        id: 4,
-        last_name: "Иванов",
-        first_name: "Пётр",
-        middle_name: "Сергеевич",
-        full_name: "Иванов Пётр Сергеевич",
-        email: "ivanov@vacation.ru",
-        tab_number: null,
-        department: "ИТ",
-        position: null,
-        annual_vacation_days: 28,
-        is_active: true,
-        created_at: "2026-01-01T00:00:00Z",
-        updated_at: "2026-01-01T00:00:00Z",
-      },
-    ];
-    requestsData = [
-      ...requests,
-      makeRequest(5, 4, "Иванов Пётр Сергеевич", "2026-08-01", "2026-08-14", "approved"),
-    ];
+  it("сверяет формат 1С: ЗУП 3.1 через серверный API, передаёт фильтры и показывает пропуски (#111, #120)", async () => {
+    formatCheckHandler = () =>
+      jsonResponse(
+        makeFormatCheckResponse({
+          rows_count: 3,
+          issues_count: 2,
+          is_ok: false,
+          issues: [
+            {
+              row_key: "5-50",
+              employee_name: "Иванов Пётр Сергеевич",
+              field: "tab_number",
+              field_label: "табельный номер",
+            },
+            {
+              row_key: "5-50",
+              employee_name: "Иванов Пётр Сергеевич",
+              field: "position",
+              field_label: "должность",
+            },
+          ],
+          checks: [
+            {
+              id: "structure",
+              label: "Структура и заголовки",
+              status: "ok",
+              detail: "Лист «График отпусков»: 14 колонок в порядке шаблона · лист «Сводка»",
+            },
+            {
+              id: "hr",
+              label: "Кадровые поля",
+              status: "warning",
+              detail: "Не заполнено: табельный номер — 1, должность — 1",
+            },
+            {
+              id: "periods",
+              label: "Периоды и дни",
+              status: "ok",
+              detail: "Даты в формате ДД.ММ.ГГГГ, дни — целые числа",
+            },
+            {
+              id: "statuses",
+              label: "Статусы и вид отпуска",
+              status: "ok",
+              detail: "Вид отпуска «Ежегодный оплачиваемый» · статусы переводятся в подписи 1С",
+            },
+          ],
+        }),
+      );
 
-    renderReports("/admin/reports/export/preview?year=2026&template=1c-zup-3.1");
+    renderReports(
+      "/admin/reports/export/preview?year=2026&department=%D0%98%D0%A2&control_group_id=10&status=approved_pending&template=1c-zup-3.1",
+    );
 
-    const previewTable = await screen.findByRole("region", {
-      name: "График отпусков 1С: ЗУП 3.1",
-    });
-    await waitFor(() => {
-      expect(within(previewTable).getByText("Иванов Пётр Сергеевич")).toBeInTheDocument();
-    });
-
-    const formatCheck = screen.getByRole("region", {
+    const formatCheck = await screen.findByRole("region", {
       name: "Сверка формата 1С: ЗУП 3.1",
     });
-    expect(formatCheck).toHaveTextContent("Замечаний: 2");
+    await waitFor(() => {
+      expect(formatCheck).toHaveTextContent("Замечаний: 2");
+    });
+    expect(formatCheck).toHaveTextContent("строк к выгрузке: 3");
     expect(formatCheck).toHaveTextContent("Не заполнено: табельный номер — 1, должность — 1");
     expect(formatCheck).toHaveTextContent("Иванов Пётр Сергеевич — не заполнено: табельный номер, должность");
     expect(formatCheck).toHaveTextContent("Заполните кадровые поля в карточках сотрудников");
+
+    expect(formatCheckRequests).toHaveLength(1);
+    const params = new URLSearchParams(formatCheckRequests[0]);
+    expect(params.get("year")).toBe("2026");
+    expect(params.get("department")).toBe("ИТ");
+    expect(params.get("control_group_id")).toBe("10");
+    expect(params.getAll("status")).toEqual(["approved", "pending"]);
+    expect(params.get("template")).toBe("1c-zup-3.1");
+  });
+
+  it("показывает loading и ошибку серверной сверки формата 1С с повтором запроса (#111, #120)", async () => {
+    const deferred: { resolve?: (response: Response) => void } = {};
+    let attempt = 0;
+    formatCheckHandler = () => {
+      attempt += 1;
+      if (attempt === 1) {
+        return new Promise<Response>((resolve) => {
+          deferred.resolve = resolve;
+        });
+      }
+      return jsonResponse(makeFormatCheckResponse({ rows_count: 2 }));
+    };
+
+    renderReports("/admin/reports/export/preview?year=2026&template=1c-zup-3.1");
+
+    const formatCheck = await screen.findByRole("region", {
+      name: "Сверка формата 1С: ЗУП 3.1",
+    });
+    expect(
+      within(formatCheck).getByLabelText("Загрузка сверки формата 1С"),
+    ).toBeInTheDocument();
+
+    deferred.resolve?.(
+      jsonResponse({ detail: "Сервис сверки временно недоступен" }, 500),
+    );
+    await waitFor(() => {
+      expect(formatCheck).toHaveTextContent("Не удалось выполнить сверку формата 1С");
+    });
+    expect(formatCheck).toHaveTextContent("Сервис сверки временно недоступен");
+
+    await userEvent.click(within(formatCheck).getByRole("button", { name: "Повторить" }));
+    await waitFor(() => {
+      expect(formatCheck).toHaveTextContent("Формат соответствует шаблону");
+    });
+    expect(formatCheckRequests).toHaveLength(2);
   });
 });

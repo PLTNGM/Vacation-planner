@@ -8,8 +8,8 @@ import type {
 
 import {
   REPORT_1C_COLUMNS,
-  buildReport1cFormatCheck,
   buildReport1cRows,
+  mapServerFormatCheck,
   serializeReport1cGroups,
   type Report1cGroupMembership,
   type ReportRow,
@@ -147,32 +147,110 @@ describe("формат выгрузки 1С: ЗУП 3.1 (#120)", () => {
     });
   });
 
-  it("отмечает незаполненные кадровые поля и неизвестные статусы в сверке", () => {
-    const cleanCheck = buildReport1cFormatCheck(buildReport1cRows([makeReportRow()]));
+  it("маппит ответ серверной сверки формата 1С и snake_case поля (#111, #120)", () => {
+    const cleanCheck = mapServerFormatCheck({
+      columns_count: 14,
+      sheets: ["График отпусков", "Сводка"],
+      rows_count: 1,
+      issues_count: 0,
+      is_ok: true,
+      issues: [],
+      checks: [
+        {
+          id: "structure",
+          label: "Структура и заголовки",
+          status: "ok",
+          detail: "Лист «График отпусков»: 14 колонок в порядке шаблона · лист «Сводка»",
+        },
+        {
+          id: "hr",
+          label: "Кадровые поля",
+          status: "ok",
+          detail: "Табельный номер, подразделение и должность заполнены у всех строк",
+        },
+        {
+          id: "periods",
+          label: "Периоды и дни",
+          status: "ok",
+          detail: "Даты в формате ДД.ММ.ГГГГ, дни — целые числа",
+        },
+        {
+          id: "statuses",
+          label: "Статусы и вид отпуска",
+          status: "ok",
+          detail: "Вид отпуска «Ежегодный оплачиваемый» · статусы переводятся в подписи 1С",
+        },
+      ],
+    });
     expect(cleanCheck.isOk).toBe(true);
     expect(cleanCheck.issues).toEqual([]);
     expect(cleanCheck.issuesCount).toBe(0);
     expect(cleanCheck.columnsCount).toBe(14);
+    expect(cleanCheck.rowsCount).toBe(1);
     expect(cleanCheck.sheets).toEqual(["График отпусков", "Сводка"]);
     expect(cleanCheck.checks.every((item) => item.status === "ok")).toBe(true);
 
-    const gapRows = buildReport1cRows([
-      makeReportRow({ tab_number: null, position: null }),
-    ]);
-    const gapCheck = buildReport1cFormatCheck(gapRows);
+    const gapCheck = mapServerFormatCheck({
+      columns_count: 14,
+      sheets: ["График отпусков", "Сводка"],
+      rows_count: 1,
+      issues_count: 3,
+      is_ok: false,
+      issues: [
+        {
+          row_key: "10-100",
+          employee_name: "Кузнецова Анна Ивановна",
+          field: "tab_number",
+          field_label: "табельный номер",
+        },
+        {
+          row_key: "10-100",
+          employee_name: "Кузнецова Анна Ивановна",
+          field: "department",
+          field_label: "подразделение",
+        },
+        {
+          row_key: "10-100",
+          employee_name: "Кузнецова Анна Ивановна",
+          field: "position",
+          field_label: "должность",
+        },
+      ],
+      checks: [
+        {
+          id: "hr",
+          label: "Кадровые поля",
+          status: "warning",
+          detail: "Не заполнено: табельный номер — 1, подразделение — 1, должность — 1",
+        },
+      ],
+    });
     expect(gapCheck.isOk).toBe(false);
-    expect(gapCheck.issuesCount).toBe(2);
-    expect(gapCheck.issues.map((issue) => issue.field)).toEqual([
-      "tabNumber",
-      "position",
-    ]);
-    expect(gapCheck.issues.map((issue) => issue.fieldLabel)).toEqual([
-      "табельный номер",
-      "должность",
+    expect(gapCheck.issuesCount).toBe(3);
+    expect(gapCheck.issues).toEqual([
+      {
+        rowKey: "10-100",
+        employeeName: "Кузнецова Анна Ивановна",
+        field: "tabNumber",
+        fieldLabel: "табельный номер",
+      },
+      {
+        rowKey: "10-100",
+        employeeName: "Кузнецова Анна Ивановна",
+        field: "department",
+        fieldLabel: "подразделение",
+      },
+      {
+        rowKey: "10-100",
+        employeeName: "Кузнецова Анна Ивановна",
+        field: "position",
+        fieldLabel: "должность",
+      },
     ]);
     const hrCheck = gapCheck.checks.find((item) => item.id === "hr");
     expect(hrCheck?.status).toBe("warning");
     expect(hrCheck?.detail).toContain("табельный номер — 1");
+    expect(hrCheck?.detail).toContain("подразделение — 1");
     expect(hrCheck?.detail).toContain("должность — 1");
   });
 });

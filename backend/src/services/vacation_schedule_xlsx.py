@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime
 from io import BytesIO
 
 import openpyxl
-from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
@@ -55,17 +55,27 @@ REQUEST_STATUS_LABELS: dict[VacationRequestStatus, str] = {
 _HEADER_FONT = Font(bold=True)
 _HEADER_FILL = PatternFill(fill_type="solid", start_color="D9E1F2", end_color="D9E1F2")
 _HEADER_ALIGNMENT = Alignment(horizontal="left", vertical="center", wrap_text=True)
+_T7_HEADER_ALIGNMENT = Alignment(horizontal="center", vertical="center", wrap_text=True)
+_THIN_SIDE = Side(style="thin", color="000000")
+_TABLE_BORDER = Border(left=_THIN_SIDE, right=_THIN_SIDE, top=_THIN_SIDE, bottom=_THIN_SIDE)
 
 _COLUMN_WIDTHS: tuple[int, ...] = (18, 30, 24, 24, 36, 24, 14, 15, 17, 17, 20, 18, 18, 32)
 _SUMMARY_COLUMN_WIDTHS: tuple[int, ...] = (22, 30, 24, 24, 20, 14, 18, 18, 16, 18, 26)
+_T7_COLUMN_WIDTHS: tuple[int, ...] = (18, 22, 26, 30, 14, 14, 10, 32)
+_T7_MERGED_HEADERS: tuple[str, ...] = ("A1:A2", "B1:B2", "C1:C2", "D1:D2", "E1:G1", "H1:H2")
 
 
 @dataclass(frozen=True, slots=True)
 class VacationScheduleExportRow:
     """Строка плоской таблицы графика отпусков для выгрузки в Excel и 1С."""
 
+    request_id: int
+    period_id: int
     employee_id: int
     tab_number: str | None
+    last_name: str
+    first_name: str
+    middle_name: str | None
     full_name: str
     department: str | None
     position: str | None
@@ -270,6 +280,13 @@ def _write_summary_sheet(
         ws.column_dimensions[get_column_letter(col_idx)].width = width
 
 
+def _save_workbook(wb: openpyxl.Workbook) -> bytes:
+    """Сериализует книгу openpyxl в байтовое представление `.xlsx`."""
+    buffer = BytesIO()
+    wb.save(buffer)
+    return buffer.getvalue()
+
+
 def render_vacation_schedule_xlsx(
     data: VacationScheduleExportData,
     *,
@@ -290,6 +307,82 @@ def render_vacation_schedule_xlsx(
         employee_rows=employee_rows,
     )
 
-    buffer = BytesIO()
-    wb.save(buffer)
-    return buffer.getvalue()
+    return _save_workbook(wb)
+
+
+def _write_t7_header(ws: Worksheet) -> None:
+    """Формирует двустрочную шапку унифицированной формы № Т-7 с границами на всех ячейках."""
+    ws.cell(row=1, column=1, value="Табельный номер")
+    ws.cell(row=1, column=2, value="Фамилия И.О.")
+    ws.cell(row=1, column=3, value="Структурное подразделение")
+    ws.cell(row=1, column=4, value="Должность (специальность, профессия)")
+    ws.cell(row=1, column=5, value="Отпуск")
+    ws.cell(row=1, column=8, value="Примечание")
+    ws.cell(row=2, column=5, value="с")
+    ws.cell(row=2, column=6, value="по")
+    ws.cell(row=2, column=7, value="дней")
+
+    for cell_range in _T7_MERGED_HEADERS:
+        ws.merge_cells(cell_range)
+
+    ws.row_dimensions[1].height = 28
+    ws.row_dimensions[2].height = 22
+    for row_idx in (1, 2):
+        for col_idx in range(1, 9):
+            cell = ws.cell(row=row_idx, column=col_idx)
+            cell.font = _HEADER_FONT
+            cell.fill = _HEADER_FILL
+            cell.alignment = _T7_HEADER_ALIGNMENT
+            cell.border = _TABLE_BORDER
+
+    for col_idx, width in enumerate(_T7_COLUMN_WIDTHS, start=1):
+        ws.column_dimensions[get_column_letter(col_idx)].width = width
+
+
+def _format_short_name(item: VacationScheduleExportRow) -> str:
+    """Форматирует ФИО в виде 'Фамилия И.О.' (или 'Фамилия И.' без отчества)."""
+    clean_last = item.last_name.strip()
+    clean_first = item.first_name.strip()
+    clean_middle = item.middle_name.strip() if item.middle_name else ""
+    initials = ""
+    if clean_first:
+        initials += f"{clean_first[0].upper()}."
+    if clean_middle:
+        initials += f"{clean_middle[0].upper()}."
+    if initials:
+        return f"{clean_last} {initials}"
+    return clean_last
+
+
+def render_vacation_schedule_t7_xlsx(rows: Sequence[VacationScheduleExportRow]) -> bytes:
+    """Формирует бинарный `.xlsx`-файл печатной формы № Т-7 с одним листом «График отпусков»."""
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.title = SCHEDULE_SHEET_NAME
+    _write_t7_header(ws)
+
+    for row_idx, item in enumerate(rows, start=3):
+        values: list[str | date | int] = [
+            item.tab_number or "",
+            _format_short_name(item),
+            item.department or "",
+            item.position or "",
+            item.start_date,
+            item.end_date,
+            item.calendar_days,
+            item.comment or "",
+        ]
+        for col_idx, value in enumerate(values, start=1):
+            cell = ws.cell(row=row_idx, column=col_idx, value=value)
+            cell.border = _TABLE_BORDER
+        ws.cell(row=row_idx, column=1).number_format = "@"
+        ws.cell(row=row_idx, column=5).number_format = "DD.MM.YYYY"
+        ws.cell(row=row_idx, column=6).number_format = "DD.MM.YYYY"
+        ws.cell(row=row_idx, column=7).number_format = "0"
+
+    ws.freeze_panes = "A3"
+    last_row = len(rows) + 2
+    ws.auto_filter.ref = f"A2:H{last_row}"
+
+    return _save_workbook(wb)
