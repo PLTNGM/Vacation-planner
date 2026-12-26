@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -507,32 +507,40 @@ describe("VacationGraphicsPage", () => {
     });
   });
 
-  it("виртуализирует длинный список сотрудников и находит сотрудника поиском", async () => {
-    const manyMembers = Array.from({ length: 60 }, (_, index) => {
-      const employeeId = index + 1;
-      const fullName = `Сотрудник ${String(employeeId).padStart(2, "0")}`;
-      return {
-        employee_id: employeeId,
-        full_name: fullName,
-        is_active: true,
-        primary_color: "#2D6BFF",
-        roles: [{ id: 1, name: "Аналитик", color: "#2D6BFF" }],
-        vacations:
-          index === 0
-            ? ganttGroup10.members[0].vacations.map((vacation) => ({
-                ...vacation,
-                request_id: 1000 + employeeId,
-              }))
-            : [],
-        compliance: makeCompliance(employeeId, fullName),
-      };
-    });
+  it("виртуализирует 200+ сотрудников по нескольким группам, скроллит, ищет и сворачивает группы (#117)", async () => {
+    const vacationTemplate = ganttGroup10.members[0].vacations[0];
+    const makeMembers = (count: number, prefix: string, startId: number) =>
+      Array.from({ length: count }, (_, index) => {
+        const employeeId = startId + index;
+        const fullName = `${prefix} ${String(index + 1).padStart(3, "0")}`;
+        return {
+          employee_id: employeeId,
+          full_name: fullName,
+          is_active: true,
+          primary_color: "#2D6BFF",
+          roles: [{ id: 1, name: "Аналитик", color: "#2D6BFF" }],
+          vacations:
+            index % 15 === 0
+              ? [
+                  {
+                    ...vacationTemplate,
+                    request_id: 10_000 + employeeId,
+                    period_id: 100_000 + employeeId,
+                  },
+                ]
+              : [],
+          compliance: makeCompliance(employeeId, fullName),
+        };
+      });
+
+    const group10Members = makeMembers(120, "Сотрудник ПК", 1000);
+    const group11Members = makeMembers(130, "Сотрудник ФУ", 2000);
 
     fetchMock.mockImplementation((input) => {
       const url = new URL(String(input), "http://localhost");
       if (url.pathname === "/api/v1/control-groups") {
         return Promise.resolve(
-          jsonResponse({ items: groups.slice(0, 1), total: 1, limit: 200, offset: 0 }),
+          jsonResponse({ items: groups, total: groups.length, limit: 200, offset: 0 }),
         );
       }
       if (url.pathname === "/api/v1/calendar") {
@@ -542,7 +550,16 @@ describe("VacationGraphicsPage", () => {
         return Promise.resolve(
           jsonResponse({
             ...ganttGroup10,
-            members: manyMembers,
+            members: group10Members,
+            collisions: [],
+          }),
+        );
+      }
+      if (url.pathname === "/api/v1/control-groups/11/gantt") {
+        return Promise.resolve(
+          jsonResponse({
+            ...ganttGroup11,
+            members: group11Members,
             collisions: [],
           }),
         );
@@ -554,18 +571,91 @@ describe("VacationGraphicsPage", () => {
 
     const ganttRegion = await screen.findByRole("region", { name: "Диаграмма Ганта" });
     await waitFor(() => {
-      expect(within(ganttRegion).getByText("Сотрудник 01")).toBeInTheDocument();
+      expect(within(ganttRegion).getByText("Сотрудник ПК 001")).toBeInTheDocument();
     });
-    expect(within(ganttRegion).queryByText("Сотрудник 60")).not.toBeInTheDocument();
 
+    const memberRows = () => within(ganttRegion).getAllByTestId("gantt-member-row");
+    // 250 сотрудников в двух группах, но в DOM рендерится только видимое окно.
+    expect(memberRows().length).toBeLessThan(40);
+    expect(within(ganttRegion).queryByText("Сотрудник ПК 120")).not.toBeInTheDocument();
+    expect(within(ganttRegion).queryByText("Сотрудник ФУ 130")).not.toBeInTheDocument();
+
+    // Направляющая под курсором обновляется напрямую в DOM и скрывается при уходе.
+    const firstTrack = memberRows()[0]?.lastElementChild as HTMLElement;
+    firstTrack.getBoundingClientRect = () =>
+      ({
+        left: 0,
+        top: 0,
+        right: 1000,
+        bottom: 44,
+        width: 1000,
+        height: 44,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect;
+    fireEvent.mouseMove(firstTrack, { clientX: 250 });
+    const bodyMonthGuide = ganttRegion.querySelector(
+      '[data-gantt-hover-guide="body-month"]',
+    ) as HTMLElement;
+    expect(bodyMonthGuide.style.display).toBe("");
+    expect(bodyMonthGuide.style.width).not.toBe("");
+    fireEvent.mouseLeave(firstTrack);
+    expect(bodyMonthGuide.style.display).toBe("none");
+
+    // Прокрутка к середине крупной группы подменяет видимые строки.
+    const scrollContainer = within(ganttRegion).getByTestId("gantt-scroll");
+    scrollContainer.scrollTop = 2000;
+    fireEvent.scroll(scrollContainer);
+    await waitFor(() => {
+      expect(within(ganttRegion).getByText("Сотрудник ПК 050")).toBeInTheDocument();
+    });
+    expect(within(ganttRegion).queryByText("Сотрудник ПК 001")).not.toBeInTheDocument();
+    expect(memberRows().length).toBeLessThan(40);
+
+    // Поиск находит сотрудника во второй группе и ограничивает список.
     const searchInput = within(ganttRegion).getByRole("searchbox", {
       name: "Поиск сотрудников",
     });
-    await userEvent.type(searchInput, "Сотрудник 60");
+    await userEvent.type(searchInput, "Сотрудник ФУ 130");
     await waitFor(() => {
-      expect(within(ganttRegion).getByText("Сотрудник 60")).toBeInTheDocument();
+      expect(within(ganttRegion).getByText("Сотрудник ФУ 130")).toBeInTheDocument();
     });
-    expect(within(ganttRegion).queryByText("Сотрудник 01")).not.toBeInTheDocument();
+    expect(within(ganttRegion).queryByText("Сотрудник ПК 001")).not.toBeInTheDocument();
+    expect(memberRows()).toHaveLength(1);
+
+    await userEvent.clear(searchInput);
+    await waitFor(() => {
+      expect(within(ganttRegion).getByText("Сотрудник ПК 001")).toBeInTheDocument();
+    });
+
+    // Сворачивание группы скрывает её сотрудников, вторая группа остаётся.
+    await userEvent.click(
+      within(ganttRegion).getByRole("button", {
+        name: "Свернуть группу «Платёжный контур»",
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        within(ganttRegion).queryByText("Сотрудник ПК 001"),
+      ).not.toBeInTheDocument();
+    });
+    expect(
+      within(ganttRegion).getByRole("button", {
+        name: "Развернуть группу «Платёжный контур»",
+      }),
+    ).toHaveAttribute("aria-expanded", "false");
+    expect(within(ganttRegion).getByText("Сотрудник ФУ 001")).toBeInTheDocument();
+    expect(memberRows().length).toBeLessThan(40);
+
+    await userEvent.click(
+      within(ganttRegion).getByRole("button", {
+        name: "Развернуть группу «Платёжный контур»",
+      }),
+    );
+    await waitFor(() => {
+      expect(within(ganttRegion).getByText("Сотрудник ПК 001")).toBeInTheDocument();
+    });
   });
 
   it("скрывает действия и переписку для read-only участников коллизий", async () => {
