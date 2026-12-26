@@ -116,7 +116,7 @@ export function AdminSidebar() {
         Разделы
       </p>
 
-      <nav className="mt-1 flex flex-col gap-1" aria-label="Разделы">
+      <nav className="mt-2.5 flex flex-col gap-1" aria-label="Разделы">
         {items.map((item) => (
           <NavLink
             key={item.to}
