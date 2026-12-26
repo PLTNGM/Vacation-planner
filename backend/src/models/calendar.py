@@ -6,6 +6,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     Enum,
+    Integer,
     SmallInteger,
     String,
     func,
@@ -38,7 +39,25 @@ class CalendarYear(Base):
     """Метаданные ревизии производственного календаря за календарный год."""
 
     __tablename__ = "calendar_years"
-    __table_args__ = (CheckConstraint(f"year BETWEEN {MIN_YEAR} AND {MAX_YEAR}", name="ck_calendar_years_year_range"),)
+    __table_args__ = (
+        CheckConstraint(f"year BETWEEN {MIN_YEAR} AND {MAX_YEAR}", name="ck_calendar_years_year_range"),
+        CheckConstraint(
+            "last_import_created IS NULL OR last_import_created >= 0",
+            name="ck_calendar_years_last_import_created_non_negative",
+        ),
+        CheckConstraint(
+            "last_import_updated IS NULL OR last_import_updated >= 0",
+            name="ck_calendar_years_last_import_updated_non_negative",
+        ),
+        CheckConstraint(
+            "last_import_deleted IS NULL OR last_import_deleted >= 0",
+            name="ck_calendar_years_last_import_deleted_non_negative",
+        ),
+        CheckConstraint(
+            "last_import_skipped_manual IS NULL OR last_import_skipped_manual >= 0",
+            name="ck_calendar_years_last_import_skipped_manual_non_negative",
+        ),
+    )
 
     year: Mapped[int] = mapped_column(SmallInteger, primary_key=True, autoincrement=False)
     xml_date: Mapped[date | None] = mapped_column(Date, nullable=True)
@@ -49,6 +68,10 @@ class CalendarYear(Base):
         nullable=False,
         server_default=func.now(),
     )
+    last_import_created: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_import_updated: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_import_deleted: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    last_import_skipped_manual: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class CalendarDay(Base):
