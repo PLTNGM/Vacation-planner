@@ -1,16 +1,35 @@
+import { useQueries } from "@tanstack/react-query";
 import { useMemo } from "react";
 
-import { useControlGroupQuery } from "@/entities/control-group";
-import { useAllControlGroupsQuery } from "@/entities/control-group";
+import {
+  controlGroupKeys,
+  getControlGroup,
+  useAllControlGroupsQuery,
+  useControlGroupQuery,
+} from "@/entities/control-group";
 import { useDepartmentsQuery } from "@/entities/department";
 import { useAllEmployeesQuery } from "@/entities/employee";
 import { useAllVacationRequestsQuery } from "@/entities/vacation-request";
 import { isApiError } from "@/shared/api/errors";
 
-import { buildReportDataset, type ReportFilters } from "./report";
+import {
+  buildReportDataset,
+  type Report1cGroupMembership,
+  type Report1cGroupMembershipMap,
+  type ReportFilters,
+} from "./report";
+
+type UseReportDataOptions = {
+  /** Подгрузить активные контрольные группы и роли для предпросмотра формата 1С (#120). */
+  includeGroupMemberships?: boolean;
+};
 
 /** Загружает сотрудников, группы и заявки года и строит предпросмотр выгрузки. */
-export function useReportData(filters: ReportFilters) {
+export function useReportData(
+  filters: ReportFilters,
+  options?: UseReportDataOptions,
+) {
+  const includeGroupMemberships = options?.includeGroupMemberships ?? false;
   const employeesQuery = useAllEmployeesQuery({ status: "all" });
   const departmentsQuery = useDepartmentsQuery("all");
   const groupsQuery = useAllControlGroupsQuery({ status: "all" });
@@ -42,6 +61,38 @@ export function useReportData(filters: ReportFilters) {
     [departmentsQuery.data],
   );
 
+  const activeGroups = useMemo(
+    () => groups.filter((group) => group.is_active),
+    [groups],
+  );
+  const groupDetailQueries = useQueries({
+    queries: includeGroupMemberships
+      ? activeGroups.map((group) => ({
+          queryKey: controlGroupKeys.detail(group.id, { include_archived: true }),
+          queryFn: ({ signal }: { signal: AbortSignal }) =>
+            getControlGroup(group.id, { include_archived: true }, signal),
+          retry: false,
+        }))
+      : [],
+  });
+  const groupMemberships = useMemo<Report1cGroupMembershipMap>(() => {
+    const result = new Map<number, Report1cGroupMembership[]>();
+    if (!includeGroupMemberships) return result;
+    activeGroups.forEach((group, index) => {
+      const detail = groupDetailQueries[index]?.data;
+      if (!detail) return;
+      for (const member of detail.members) {
+        const memberships = result.get(member.employee_id) ?? [];
+        memberships.push({
+          name: group.name,
+          roles: member.roles.map((role) => role.name),
+        });
+        result.set(member.employee_id, memberships);
+      }
+    });
+    return result;
+  }, [activeGroups, groupDetailQueries, includeGroupMemberships]);
+
   const groupMemberIds = useMemo(() => {
     if (filters.controlGroupId == null) return undefined;
     if (!groupQuery.data) return null;
@@ -61,8 +112,16 @@ export function useReportData(filters: ReportFilters) {
   );
 
   const groupLoading = filters.controlGroupId != null && groupQuery.isPending;
+  const membershipsLoading =
+    includeGroupMemberships &&
+    activeGroups.length > 0 &&
+    groupDetailQueries.some((query) => query.isPending);
   const isLoading =
-    employeesQuery.isPending || groupsQuery.isPending || requestsQuery.isPending || groupLoading;
+    employeesQuery.isPending ||
+    groupsQuery.isPending ||
+    requestsQuery.isPending ||
+    groupLoading ||
+    membershipsLoading;
   const isError =
     employeesQuery.isError ||
     groupsQuery.isError ||
@@ -89,6 +148,7 @@ export function useReportData(filters: ReportFilters) {
     groups,
     departments,
     dataset,
+    groupMemberships,
     isLoading,
     isError,
     errorMessage,

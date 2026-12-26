@@ -1,4 +1,4 @@
-import type { ExportJournalEntryResponse } from "@/entities/report";
+import type { ExportJournalEntryResponse, ReportTemplateCode } from "@/entities/report";
 import type {
   ControlGroupListItemResponse,
   EmployeeResponse,
@@ -19,17 +19,30 @@ export const REPORT_STATUS_OPTIONS: {
 ];
 
 export const REPORT_TEMPLATES = [
-  { value: "1c-zup-3.1", label: "1С: ЗУП 3.1" },
-] as const;
+  {
+    value: "1c-zup-3.1",
+    label: "1С: ЗУП 3.1",
+    description: "Плоский график и лист «Сводка»",
+  },
+  {
+    value: "t-7",
+    label: "Унифицированная форма № Т-7",
+    description: "Печатная форма «График отпусков»",
+  },
+] as const satisfies readonly {
+  value: ReportTemplateCode;
+  label: string;
+  description: string;
+}[];
 
-export const DEFAULT_REPORT_TEMPLATE = REPORT_TEMPLATES[0].value;
+export const DEFAULT_REPORT_TEMPLATE: ReportTemplateCode = REPORT_TEMPLATES[0].value;
 
 export type ReportFilters = {
   year: number;
   department: string;
   controlGroupId: number | null;
   statusFilter: ReportStatusFilter;
-  template: string;
+  template: ReportTemplateCode;
 };
 
 export const DEFAULT_REPORT_FILTERS: Omit<ReportFilters, "year"> = {
@@ -56,6 +69,245 @@ export type ReportDataset = {
   employeesCount: number;
   departmentsCount: number;
 };
+
+/**
+ * Эталонный формат листа «График отпусков» для шаблона 1С: ЗУП 3.1 (#120).
+ * Порядок, заголовки и состав колонок синхронизированы с бэкендом
+ * (`backend/src/services/vacation_schedule_xlsx.py`, issue #111).
+ */
+export const REPORT_1C_COLUMNS = [
+  { key: "tabNumber", label: "Табельный номер", numeric: false },
+  { key: "fullName", label: "ФИО", numeric: false },
+  { key: "department", label: "Подразделение", numeric: false },
+  { key: "position", label: "Должность", numeric: false },
+  { key: "controlGroups", label: "Контрольные группы (роли)", numeric: false },
+  { key: "vacationType", label: "Вид отпуска", numeric: false },
+  { key: "startDate", label: "Дата начала", numeric: false },
+  { key: "endDate", label: "Дата окончания", numeric: false },
+  { key: "calendarDays", label: "Календарных дней", numeric: true },
+  { key: "vacationDays", label: "Списываемых дней", numeric: true },
+  { key: "excludedHolidays", label: "Исключено праздников", numeric: true },
+  { key: "requestStatus", label: "Статус заявки", numeric: false },
+  { key: "employeeStatus", label: "Статус сотрудника", numeric: false },
+  { key: "comment", label: "Комментарий", numeric: false },
+] as const;
+
+export type Report1cColumnKey = (typeof REPORT_1C_COLUMNS)[number]["key"];
+
+export const REPORT_1C_VACATION_TYPE = "Ежегодный оплачиваемый";
+
+/** Подписи статусов заявок в выгрузке для 1С (совпадают с бэкендом). */
+export const REPORT_1C_REQUEST_STATUS_LABELS: Readonly<Record<string, string>> = {
+  draft: "Черновик",
+  pending: "На согласовании",
+  revision: "На доработке",
+  approved: "Согласована",
+  rejected: "Отклонена",
+  withdrawn: "Отозвана",
+  cancelled: "Отменена",
+};
+
+export function report1cStatusLabel(status: string): string {
+  return REPORT_1C_REQUEST_STATUS_LABELS[status] ?? status;
+}
+
+export type Report1cGroupMembership = {
+  name: string;
+  roles: readonly string[];
+};
+
+export type Report1cGroupMembershipMap = ReadonlyMap<
+  number,
+  readonly Report1cGroupMembership[]
+>;
+
+/** Сериализует активные контрольные группы и роли в формат 1С: «Группа 1 (Роль 1, Роль 2); Группа 2 (Роль 3)». */
+export function serializeReport1cGroups(
+  memberships: readonly Report1cGroupMembership[],
+): string {
+  return [...memberships]
+    .sort((left, right) => compareText(left.name.toLowerCase(), right.name.toLowerCase()))
+    .map((membership) => {
+      const roles = [...membership.roles].sort((left, right) =>
+        compareText(left.toLowerCase(), right.toLowerCase()),
+      );
+      return roles.length > 0
+        ? `${membership.name} (${roles.join(", ")})`
+        : membership.name;
+    })
+    .join("; ");
+}
+
+export type Report1cRow = {
+  key: string;
+  row: ReportRow;
+  tabNumber: string;
+  fullName: string;
+  department: string;
+  position: string;
+  controlGroups: string;
+  vacationType: string;
+  startDate: string;
+  endDate: string;
+  calendarDays: number;
+  vacationDays: number;
+  excludedHolidays: number;
+  requestStatus: string;
+  employeeStatus: string;
+  comment: string;
+};
+
+/** Строит строки листа «График отпусков» в формате 1С: ЗУП 3.1 по строкам выгрузки. */
+export function buildReport1cRows(
+  rows: readonly ReportRow[],
+  groupMemberships?: Report1cGroupMembershipMap,
+): Report1cRow[] {
+  return rows.map(({ request, period, employee }) => ({
+    key: `${request.id}-${period.id}`,
+    row: { request, period, employee },
+    tabNumber: employee.tab_number?.trim() ?? "",
+    fullName: employee.full_name,
+    department: employee.department?.trim() ?? "",
+    position: employee.position?.trim() ?? "",
+    controlGroups: serializeReport1cGroups(groupMemberships?.get(employee.id) ?? []),
+    vacationType: REPORT_1C_VACATION_TYPE,
+    startDate: formatDateShort(period.start_date),
+    endDate: formatDateShort(period.end_date),
+    calendarDays: period.calendar_days,
+    vacationDays: period.vacation_days,
+    excludedHolidays: period.excluded_holidays,
+    requestStatus: report1cStatusLabel(request.status),
+    employeeStatus: employee.is_active ? "Активен" : "В архиве",
+    comment: request.comment?.trim() ?? "",
+  }));
+}
+
+export type Report1cFormatIssueField = "tabNumber" | "department" | "position";
+
+export type Report1cFormatIssue = {
+  rowKey: string;
+  employeeName: string;
+  field: Report1cFormatIssueField;
+  fieldLabel: string;
+};
+
+export type Report1cFormatCheckItem = {
+  id: "structure" | "hr" | "periods" | "statuses";
+  label: string;
+  status: "ok" | "warning";
+  detail: string;
+};
+
+export type Report1cFormatCheck = {
+  columnsCount: number;
+  sheets: readonly string[];
+  rowsCount: number;
+  issues: readonly Report1cFormatIssue[];
+  issuesCount: number;
+  isOk: boolean;
+  checks: readonly Report1cFormatCheckItem[];
+};
+
+const REPORT_1C_HR_FIELDS: readonly {
+  field: Report1cFormatIssueField;
+  label: string;
+  value: (row: Report1cRow) => string;
+}[] = [
+  { field: "tabNumber", label: "табельный номер", value: (row) => row.tabNumber },
+  { field: "department", label: "подразделение", value: (row) => row.department },
+  { field: "position", label: "должность", value: (row) => row.position },
+];
+
+/**
+ * Локальная сверка данных с эталонным форматом 1С: ЗУП 3.1 (#120).
+ * Пока бэкенд не отдаёт серверную проверку (issue #111), проверка считается на клиенте.
+ */
+export function buildReport1cFormatCheck(
+  rows: readonly Report1cRow[],
+): Report1cFormatCheck {
+  const issues: Report1cFormatIssue[] = [];
+  for (const row of rows) {
+    for (const field of REPORT_1C_HR_FIELDS) {
+      if (!field.value(row)) {
+        issues.push({
+          rowKey: row.key,
+          employeeName: row.fullName,
+          field: field.field,
+          fieldLabel: field.label,
+        });
+      }
+    }
+  }
+
+  const hrCounts = REPORT_1C_HR_FIELDS.map((field) => ({
+    label: field.label,
+    count: issues.filter((issue) => issue.field === field.field).length,
+  })).filter((item) => item.count > 0);
+  const hrStatus = issues.length > 0 ? "warning" : "ok";
+
+  const badPeriods = rows.filter(
+    (row) =>
+      !row.startDate ||
+      !row.endDate ||
+      row.calendarDays <= 0 ||
+      row.vacationDays < 0 ||
+      row.excludedHolidays < 0,
+  );
+
+  const unknownStatuses = Array.from(
+    new Set(
+      rows
+        .filter((row) => !(row.row.request.status in REPORT_1C_REQUEST_STATUS_LABELS))
+        .map((row) => row.row.request.status),
+    ),
+  );
+
+  const checks: Report1cFormatCheckItem[] = [
+    {
+      id: "structure",
+      label: "Структура и заголовки",
+      status: "ok",
+      detail: `Лист «График отпусков»: ${REPORT_1C_COLUMNS.length} колонок в порядке шаблона · лист «Сводка»`,
+    },
+    {
+      id: "hr",
+      label: "Кадровые поля",
+      status: hrStatus,
+      detail:
+        hrCounts.length > 0
+          ? `Не заполнено: ${hrCounts.map((item) => `${item.label} — ${item.count}`).join(", ")}`
+          : "Табельный номер, подразделение и должность заполнены у всех строк",
+    },
+    {
+      id: "periods",
+      label: "Периоды и дни",
+      status: badPeriods.length > 0 ? "warning" : "ok",
+      detail:
+        badPeriods.length > 0
+          ? `Проверьте ${badPeriods.length} строк с некорректными датами или днями`
+          : "Даты в формате ДД.ММ.ГГГГ, дни — целые числа",
+    },
+    {
+      id: "statuses",
+      label: "Статусы и вид отпуска",
+      status: unknownStatuses.length > 0 ? "warning" : "ok",
+      detail:
+        unknownStatuses.length > 0
+          ? `Неизвестный статус заявки: ${unknownStatuses.join(", ")}`
+          : `Вид отпуска «${REPORT_1C_VACATION_TYPE}» · статусы переводятся в подписи 1С`,
+    },
+  ];
+
+  return {
+    columnsCount: REPORT_1C_COLUMNS.length,
+    sheets: ["График отпусков", "Сводка"],
+    rowsCount: rows.length,
+    issues,
+    issuesCount: issues.length,
+    isOk: checks.every((check) => check.status === "ok"),
+    checks,
+  };
+}
 
 export function statusesForFilter(
   filter: string,
@@ -287,10 +539,7 @@ export function parseReportFilters(
   const statusRaw = searchParams.get("status");
   const statusFilter: ReportStatusFilter =
     statusRaw === "approved_pending" ? "approved_pending" : "approved";
-  const templateRaw = searchParams.get("template");
-  const template = REPORT_TEMPLATES.some((item) => item.value === templateRaw)
-    ? (templateRaw as string)
-    : DEFAULT_REPORT_TEMPLATE;
+  const template = normalizeReportTemplate(searchParams.get("template"));
   return {
     year,
     department: (searchParams.get("department") ?? "").trim(),
@@ -298,6 +547,41 @@ export function parseReportFilters(
     statusFilter,
     template,
   };
+}
+
+/** Приводит код шаблона из URL или журнала (включая человекочитаемые подписи бэкенда) к коду API. */
+export function normalizeReportTemplate(
+  value: string | null | undefined,
+): ReportTemplateCode {
+  const normalized = (value ?? "").trim().toLowerCase();
+  if (!normalized) return DEFAULT_REPORT_TEMPLATE;
+  if (
+    normalized === "t-7" ||
+    normalized === "t7" ||
+    normalized.includes("т-7") ||
+    normalized.includes("т 7") ||
+    normalized.includes("унифицированная")
+  ) {
+    return "t-7";
+  }
+  if (
+    normalized === "1c-zup-3.1" ||
+    normalized.includes("1с") ||
+    normalized.includes("зуп")
+  ) {
+    return "1c-zup-3.1";
+  }
+  return DEFAULT_REPORT_TEMPLATE;
+}
+
+/** Имя файла на случай, если сервер не прислал Content-Disposition. */
+export function defaultReportFileName(
+  year: number,
+  template: string,
+): string {
+  return normalizeReportTemplate(template) === "t-7"
+    ? `vacation-schedule-t7-${year}.xlsx`
+    : `vacation-schedule-${year}.xlsx`;
 }
 
 export function groupNameFor(
@@ -323,7 +607,27 @@ export function statusLabelFor(filter: string): string {
 }
 
 export function templateLabelFor(template: string): string {
-  return REPORT_TEMPLATES.find((item) => item.value === template)?.label ?? template;
+  const matched = REPORT_TEMPLATES.find((item) => item.value === template);
+  if (matched) return matched.label;
+  const normalized = template.trim().toLowerCase();
+  if (
+    normalized.includes("т-7") ||
+    normalized.includes("т 7") ||
+    normalized.includes("унифицированная")
+  ) {
+    return REPORT_TEMPLATES[1].label;
+  }
+  if (normalized.includes("1с") || normalized.includes("зуп")) {
+    return REPORT_TEMPLATES[0].label;
+  }
+  return template;
+}
+
+export function templateDescriptionFor(template: string): string {
+  const normalized = normalizeReportTemplate(template);
+  return (
+    REPORT_TEMPLATES.find((item) => item.value === normalized)?.description ?? ""
+  );
 }
 
 export function formatReportGeneratedAt(iso: string): string {

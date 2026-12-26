@@ -5,10 +5,15 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useSelectedYear } from "@/app/providers/useSelectedYear";
 import { useToast } from "@/app/providers/useToast";
 import {
+  buildReport1cFormatCheck,
+  buildReport1cRows,
   parseReportFilters,
+  Report1cFormatCheckCard,
+  Report1cPreviewTable,
   ReportParamsSummaryCard,
   statusLabelFor,
   T7PreviewTable,
+  templateLabelFor,
   useReportData,
   useReportExport,
 } from "@/features/export-to-excel";
@@ -33,10 +38,19 @@ export function ExportPreviewPage() {
   );
 
   const [page, setPage] = useState(1);
-  const { groups, dataset, isLoading, isError, errorMessage, retry } =
-    useReportData(filters);
+  const isOneCTemplate = filters.template === "1c-zup-3.1";
+  const { groups, dataset, groupMemberships, isLoading, isError, errorMessage, retry } =
+    useReportData(filters, { includeGroupMemberships: isOneCTemplate });
   const { isExporting, error, clearError, retry: retryExport, exportForFilters } =
     useReportExport();
+  const oneCRows = useMemo(
+    () => (isOneCTemplate ? buildReport1cRows(dataset.rows, groupMemberships) : []),
+    [dataset.rows, groupMemberships, isOneCTemplate],
+  );
+  const oneCFormatCheck = useMemo(
+    () => buildReport1cFormatCheck(oneCRows),
+    [oneCRows],
+  );
 
   const pendingWarning =
     !isLoading && !isError && filters.statusFilter === "approved" && dataset.pendingCount > 0;
@@ -71,7 +85,8 @@ export function ExportPreviewPage() {
           <h1 className="text-h1 font-bold text-ink">Предпросмотр выгрузки</h1>
           <p className="mt-2 text-body text-muted">
             {filters.year} · {departmentLabel.toLowerCase()} ·{" "}
-            {groupLabel.toLowerCase()} · {statusLabelFor(filters.statusFilter).toLowerCase()}
+            {groupLabel.toLowerCase()} · {statusLabelFor(filters.statusFilter).toLowerCase()} ·{" "}
+            {templateLabelFor(filters.template).toLowerCase()}
           </p>
         </div>
 
@@ -105,6 +120,12 @@ export function ExportPreviewPage() {
           onEdit={() => navigate("/admin/reports")}
         />
       </div>
+
+      {isOneCTemplate && !isLoading && !isError ? (
+        <div className="mt-3">
+          <Report1cFormatCheckCard check={oneCFormatCheck} />
+        </div>
+      ) : null}
 
       {pendingWarning ? (
         <div
@@ -194,17 +215,31 @@ export function ExportPreviewPage() {
       ) : null}
 
       <div className="mt-3">
-        <T7PreviewTable
-          rows={dataset.rows}
-          total={dataset.rows.length}
-          page={page}
-          pageSize={PREVIEW_PAGE_SIZE}
-          onPageChange={setPage}
-          isLoading={isLoading}
-          isError={isError}
-          errorMessage={errorMessage}
-          onRetry={retry}
-        />
+        {isOneCTemplate ? (
+          <Report1cPreviewTable
+            rows={oneCRows}
+            total={oneCRows.length}
+            page={page}
+            pageSize={PREVIEW_PAGE_SIZE}
+            onPageChange={setPage}
+            isLoading={isLoading}
+            isError={isError}
+            errorMessage={errorMessage}
+            onRetry={retry}
+          />
+        ) : (
+          <T7PreviewTable
+            rows={dataset.rows}
+            total={dataset.rows.length}
+            page={page}
+            pageSize={PREVIEW_PAGE_SIZE}
+            onPageChange={setPage}
+            isLoading={isLoading}
+            isError={isError}
+            errorMessage={errorMessage}
+            onRetry={retry}
+          />
+        )}
       </div>
     </div>
   );

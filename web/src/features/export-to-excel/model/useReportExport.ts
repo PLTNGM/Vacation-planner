@@ -7,7 +7,9 @@ import { isApiError } from "@/shared/api/errors";
 import type { ControlGroupListItemResponse, VacationRequestStatus } from "@/shared/api/types";
 
 import {
+  defaultReportFileName,
   groupNameFor,
+  normalizeReportTemplate,
   statusesForFilter,
   type ExportJournalEntry,
   type ReportFilters,
@@ -46,13 +48,15 @@ export function useReportExport() {
     setError(undefined);
     setIsExporting(true);
     try {
+      const template = normalizeReportTemplate(filters.template);
       const { blob, fileName } = await exportVacationScheduleXlsx({
         year: filters.year,
         department: filters.department.trim() || undefined,
         controlGroupId: filters.controlGroupId,
         statuses: statusesOverride ?? statusesForFilter(filters.statusFilter),
+        template,
       });
-      const finalName = fileName || `vacation-schedule-${filters.year}.xlsx`;
+      const finalName = fileName || defaultReportFileName(filters.year, template);
       saveBlob(blob, finalName);
       // Запись в export_journal создаётся сервером внутри GET /vacation-schedule.xlsx;
       // инвалидируем список журнала, чтобы UI получил свежие данные.
@@ -98,7 +102,7 @@ export function useReportExport() {
         controlGroupId: entry.controlGroupId,
         statusFilter:
           entry.statusFilter === "approved_pending" ? "approved_pending" : "approved",
-        template: entry.template,
+        template: normalizeReportTemplate(entry.template),
       },
       entry.controlGroupName,
       statusesForFilter(entry.statusFilter),
