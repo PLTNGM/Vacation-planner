@@ -1,3 +1,6 @@
+from io import BytesIO
+
+import openpyxl
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import func, select
@@ -141,7 +144,7 @@ async def test_render_exception_does_not_create_journal_entry(
 ) -> None:
     """Ошибка при генерации .xlsx не создаёт запись в export_journal."""
 
-    def _boom(_data: object) -> bytes:
+    def _boom(_data: object, *, template: object = None) -> bytes:
         raise RuntimeError("xlsx render failure")
 
     monkeypatch.setattr(reports_router, "build_vacation_schedule_xlsx", _boom)
@@ -365,3 +368,65 @@ async def test_export_journal_status_filter_6_statuses_and_all(client: AsyncClie
     assert len(expected_six) > 50
     assert by_year[2027] == expected_six
     assert by_year[2028] == "all"
+
+
+async def test_export_journal_t7_and_default_template_labels_and_download_urls(
+    client: AsyncClient,
+    db_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Для 1c-zup-3.1 параметр template не попадает в download_url, а для t-7 сохраняется подпись Т-7 и template=t-7."""
+    group = await create_control_group(client, "Команда Т-7")
+
+    bad_resp = await client.get(
+        "/api/v1/reports/vacation-schedule.xlsx",
+        params={"year": 2027, "template": "invalid"},
+    )
+    assert bad_resp.status_code == 422
+
+    zup_resp = await client.get(
+        "/api/v1/reports/vacation-schedule.xlsx",
+        params={"year": 2027, "template": "1c-zup-3.1", "control_group_id": group["id"]},
+    )
+    assert zup_resp.status_code == 200
+    assert zup_resp.headers["content-disposition"] == 'attachment; filename="vacation-schedule-2027.xlsx"'
+
+    t7_resp = await client.get(
+        "/api/v1/reports/vacation-schedule.xlsx",
+        params=[
+            ("year", "2027"),
+            ("control_group_id", str(group["id"])),
+            ("department", "  ИТ  "),
+            ("status", "pending"),
+            ("status", "approved"),
+            ("template", "t-7"),
+        ],
+    )
+    assert t7_resp.status_code == 200
+    assert t7_resp.headers["content-disposition"] == 'attachment; filename="vacation-schedule-t7-2027.xlsx"'
+
+    async with db_session_factory() as session:
+        count = (await session.execute(select(func.count(ExportJournal.id)))).scalar_one()
+    assert count == 2
+
+    journal = (await client.get("/api/v1/reports/export-journal")).json()["items"]
+    assert len(journal) == 2
+    t7_entry, zup_entry = journal[0], journal[1]
+
+    assert zup_entry["template"] == "1С: ЗУП 3.1"
+    assert zup_entry["file_name"] == "vacation-schedule-2027.xlsx"
+    assert "template=" not in zup_entry["download_url"]
+
+    assert t7_entry["template"] == "Унифицированная форма № Т-7"
+    assert t7_entry["file_name"] == "vacation-schedule-t7-2027.xlsx"
+    assert t7_entry["file_size"] == len(t7_resp.content)
+    assert t7_entry["download_url"].startswith("/api/v1/reports/vacation-schedule.xlsx?")
+    assert "template=t-7" in t7_entry["download_url"]
+    assert "year=2027" in t7_entry["download_url"]
+    assert f"control_group_id={group['id']}" in t7_entry["download_url"]
+    assert "status=pending" in t7_entry["download_url"]
+    assert "status=approved" in t7_entry["download_url"]
+
+    redownload = await client.get(t7_entry["download_url"])
+    assert redownload.status_code == 200
+    assert redownload.headers["content-disposition"] == 'attachment; filename="vacation-schedule-t7-2027.xlsx"'
+    assert openpyxl.load_workbook(BytesIO(redownload.content)).sheetnames == ["График отпусков"]

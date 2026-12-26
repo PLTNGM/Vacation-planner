@@ -1,11 +1,15 @@
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from io import BytesIO
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
 
 import openpyxl
 from httpx import AsyncClient
 from openpyxl.worksheet.worksheet import Worksheet
 
+from src.models.account import ResponsibilityScope, SystemRole
+from tests.conftest import AuthClientFactory
 from tests.vacation_schedule_export._helpers import (
     accrue_year,
     adjust_balance,
@@ -722,3 +726,261 @@ async def test_summary_sheet_employee_totals_balances_sorting_and_cross_sheet_co
         == _sum_int_column(ws_sum, dept_row_indices, 5)
         == _sum_int_column(ws_sched, sched_rows, 10)
     )
+
+
+async def test_export_t7_empty_schedule_header_merges_borders_and_invalid_template(client: AsyncClient) -> None:
+    """Пустая выгрузка t-7 возвращает один лист с двустрочной шапкой и границами; неизвестный шаблон -> 422."""
+    bad_template = await client.get(
+        "/api/v1/reports/vacation-schedule.xlsx",
+        params={"year": 2026, "template": "unknown"},
+    )
+    assert bad_template.status_code == 422
+
+    response = await client.get(
+        "/api/v1/reports/vacation-schedule.xlsx",
+        params={"year": 2026, "template": "t-7"},
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"] == XLSX_CONTENT_TYPE
+    assert response.headers["content-disposition"] == 'attachment; filename="vacation-schedule-t7-2026.xlsx"'
+
+    wb = openpyxl.load_workbook(BytesIO(response.content))
+    assert wb.sheetnames == ["График отпусков"]
+    ws = wb["График отпусков"]
+
+    assert ws.max_row == 2
+    assert ws.max_column == 8
+    assert ws.freeze_panes == "A3"
+    assert ws.auto_filter.ref == "A2:H2"
+    assert {str(rng) for rng in ws.merged_cells.ranges} == {
+        "A1:A2",
+        "B1:B2",
+        "C1:C2",
+        "D1:D2",
+        "E1:G1",
+        "H1:H2",
+    }
+    assert [ws.cell(row=1, column=col).value for col in range(1, 9)] == [
+        "Табельный номер",
+        "Фамилия И.О.",
+        "Структурное подразделение",
+        "Должность (специальность, профессия)",
+        "Отпуск",
+        None,
+        None,
+        "Примечание",
+    ]
+    assert [ws.cell(row=2, column=col).value for col in range(1, 9)] == [
+        None,
+        None,
+        None,
+        None,
+        "с",
+        "по",
+        "дней",
+        None,
+    ]
+    with ZipFile(BytesIO(response.content)) as archive:
+        ns = {"main": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+        styles_root = ET.fromstring(archive.read("xl/styles.xml"))
+        sheet_root = ET.fromstring(archive.read("xl/worksheets/sheet1.xml"))
+        borders = styles_root.findall("./main:borders/main:border", ns)
+        cell_xfs = styles_root.findall("./main:cellXfs/main:xf", ns)
+        header_cells = {
+            cell.attrib["r"]: cell.attrib.get("s")
+            for cell in sheet_root.findall("./main:sheetData/main:row/main:c", ns)
+            if cell.attrib["r"] in {f"{col}{row}" for col in "ABCDEFGH" for row in (1, 2)}
+        }
+        assert len(header_cells) == 16
+        for coord, style_idx_raw in header_cells.items():
+            assert style_idx_raw is not None, f"Отсутствует стиль у ячейки {coord}"
+            border_idx = int(cell_xfs[int(style_idx_raw)].attrib["borderId"])
+            border_el = borders[border_idx]
+            for side_name in ("left", "right", "top", "bottom"):
+                side_el = border_el.find(f"main:{side_name}", ns)
+                assert side_el is not None and side_el.attrib.get("style") == "thin", (
+                    f"Нет тонкой границы {side_name} у ячейки {coord}"
+                )
+    for coord in ("A1", "B1", "C1", "D1", "E1", "E2", "F2", "G2", "H1"):
+        header_cell = ws[coord]
+        assert header_cell.font.bold is True
+        assert header_cell.alignment.wrap_text is True
+        assert header_cell.fill.fill_type == "solid"
+
+
+async def test_export_t7_rows_initials_calendar_days_cross_year_sorting_and_formats(client: AsyncClient) -> None:
+    """Выгрузка Т-7 формирует Фамилия И.О./И., календарные дни без обрезки переходящих периодов, форматы и границы."""
+    await import_calendar_2027(client)
+
+    role_dev = await create_role(client, "Разработчик")
+    group = await create_control_group(client, "Альфа")
+
+    emp_ivanov = await create_employee(
+        client,
+        "Иванов",
+        "Иван",
+        "ivanov_t7@example.com",
+        middle_name="Иванович",
+        tab_number="00042",
+        department="Разработка",
+        position="Ведущий программист",
+    )
+    emp_sidorov = await create_employee(
+        client,
+        "Сидоров",
+        "Сергей",
+        "sidorov_t7@example.com",
+        department="Аналитика",
+        position="Аналитик",
+    )
+    emp_petrov = await create_employee(
+        client,
+        "Петров",
+        "Пётр",
+        "petrov_t7@example.com",
+    )
+    await assign_member_roles(client, group["id"], emp_ivanov["id"], [role_dev["id"]])
+    for emp in (emp_ivanov, emp_sidorov, emp_petrov):
+        await accrue_year(client, emp["id"], 2026)
+        await accrue_year(client, emp["id"], 2027)
+
+    # Майский отпуск с 2 праздниками: calendar_days=10, vacation_days=8, excluded_holidays=2
+    req_may = await create_vacation_request(
+        client,
+        emp_ivanov["id"],
+        "2027-05-01",
+        "2027-05-10",
+        comment="Майский отпуск",
+    )
+    await approve_vacation_request(client, req_may["id"])
+    # Ожидающая заявка не должна попасть в выборку по умолчанию
+    await create_vacation_request(client, emp_ivanov["id"], "2027-08-01", "2027-08-03")
+
+    # Архивный сотрудник с утверждённой заявкой включается на общих основаниях
+    req_sid = await create_vacation_request(client, emp_sidorov["id"], "2027-07-01", "2027-07-05")
+    await approve_vacation_request(client, req_sid["id"])
+    await archive_employee(client, emp_sidorov["id"])
+
+    # Заявка полностью в 2026 не попадает в 2027, а переходящая не обрезается
+    req_2026 = await create_vacation_request(client, emp_petrov["id"], "2026-10-01", "2026-10-03")
+    await approve_vacation_request(client, req_2026["id"])
+    req_cross = await create_vacation_request(client, emp_petrov["id"], "2026-12-28", "2027-01-10")
+    await approve_vacation_request(client, req_cross["id"])
+
+    response = await client.get(
+        "/api/v1/reports/vacation-schedule.xlsx",
+        params={"year": 2027, "template": "t-7"},
+    )
+    assert response.status_code == 200
+    assert response.headers["content-disposition"] == 'attachment; filename="vacation-schedule-t7-2027.xlsx"'
+
+    wb = openpyxl.load_workbook(BytesIO(response.content))
+    assert wb.sheetnames == ["График отпусков"]
+    ws = wb["График отпусков"]
+
+    assert ws.max_row == 5
+    assert ws.max_column == 8
+    assert ws.freeze_panes == "A3"
+    assert ws.auto_filter.ref == "A2:H5"
+
+    rows = [[ws.cell(row=r, column=c).value for c in range(1, 9)] for r in range(3, 6)]
+    assert rows == [
+        [None, "Сидоров С.", "Аналитика", "Аналитик", datetime(2027, 7, 1, 0, 0), datetime(2027, 7, 5, 0, 0), 5, None],
+        [
+            "00042",
+            "Иванов И.И.",
+            "Разработка",
+            "Ведущий программист",
+            datetime(2027, 5, 1, 0, 0),
+            datetime(2027, 5, 10, 0, 0),
+            10,
+            "Майский отпуск",
+        ],
+        [None, "Петров П.", None, None, datetime(2026, 12, 28, 0, 0), datetime(2027, 1, 10, 0, 0), 14, None],
+    ]
+
+    assert ws.cell(row=4, column=1).number_format == "@"
+    assert ws.cell(row=4, column=1).data_type == "s"
+    for row_idx in range(3, 6):
+        assert ws.cell(row=row_idx, column=1).number_format == "@"
+        assert ws.cell(row=row_idx, column=5).number_format == "DD.MM.YYYY"
+        assert ws.cell(row=row_idx, column=6).number_format == "DD.MM.YYYY"
+        assert ws.cell(row=row_idx, column=7).number_format == "0"
+        for col_idx in range(1, 9):
+            border = ws.cell(row=row_idx, column=col_idx).border
+            assert border.left.style == "thin"
+            assert border.right.style == "thin"
+            assert border.top.style == "thin"
+            assert border.bottom.style == "thin"
+
+    all_text = {cell_value for row in rows for cell_value in row if isinstance(cell_value, str)}
+    for forbidden in ("Альфа", "Разработчик", "Ежегодный оплачиваемый", "Согласована", "Активен", "В архиве"):
+        assert all(forbidden not in text for text in all_text)
+
+
+async def test_export_t7_filters_and_responsibility_scope(
+    client: AsyncClient,
+    auth_client_factory: AuthClientFactory,
+) -> None:
+    """Выгрузка Т-7 применяет фильтры control_group_id/department/status и ограничения области ответственности."""
+    await import_calendar_2027(client)
+    role = await create_role(client, "Разработчик")
+    group_a = await create_control_group(client, "Группа А")
+    group_b = await create_control_group(client, "Группа Б")
+
+    emp_a = await create_employee(client, "Орлов", "Олег", "orlov_t7@example.com", department="Платформа")
+    emp_b = await create_employee(client, "Соколов", "Сергей", "sokolov_t7@example.com", department="Финансы")
+    await assign_member_roles(client, group_a["id"], emp_a["id"], [role["id"]])
+    await assign_member_roles(client, group_b["id"], emp_b["id"], [role["id"]])
+    for emp in (emp_a, emp_b):
+        await accrue_year(client, emp["id"], 2027)
+
+    req_a = await create_vacation_request(client, emp_a["id"], "2027-07-01", "2027-07-03")
+    await approve_vacation_request(client, req_a["id"])
+    await create_vacation_request(client, emp_a["id"], "2027-08-01", "2027-08-02")
+    req_b = await create_vacation_request(client, emp_b["id"], "2027-07-05", "2027-07-07")
+    await approve_vacation_request(client, req_b["id"])
+
+    mgr_a, _ = await auth_client_factory(
+        system_role=SystemRole.MANAGER,
+        create_employee=True,
+        responsibility_scope=ResponsibilityScope.GROUPS,
+        scope_group_ids=[group_a["id"]],
+    )
+
+    assert (
+        await mgr_a.get(
+            "/api/v1/reports/vacation-schedule.xlsx",
+            params={"year": 2027, "template": "t-7", "control_group_id": group_b["id"]},
+        )
+    ).status_code == 403
+    assert (
+        await client.get(
+            "/api/v1/reports/vacation-schedule.xlsx",
+            params={"year": 2027, "template": "t-7", "control_group_id": 999999},
+        )
+    ).status_code == 404
+
+    scoped_resp = await mgr_a.get(
+        "/api/v1/reports/vacation-schedule.xlsx",
+        params={"year": 2027, "template": "t-7"},
+    )
+    assert scoped_resp.status_code == 200
+    ws_scoped = openpyxl.load_workbook(BytesIO(scoped_resp.content))["График отпусков"]
+    assert ws_scoped.max_row == 3
+    assert ws_scoped.cell(row=3, column=2).value == "Орлов О."
+
+    resp = await mgr_a.get(
+        "/api/v1/reports/vacation-schedule.xlsx",
+        params=[
+            ("year", "2027"),
+            ("template", "t-7"),
+            ("department", "  платформа  "),
+            ("status", "pending"),
+            ("status", "approved"),
+        ],
+    )
+    assert resp.status_code == 200
+    ws = openpyxl.load_workbook(BytesIO(resp.content))["График отпусков"]
+    assert ws.max_row == 4
+    assert [ws.cell(row=r, column=2).value for r in (3, 4)] == ["Орлов О.", "Орлов О."]

@@ -13,6 +13,7 @@ from src.models.role import Role
 from src.models.vacation_balance import BalanceEntryType, VacationBalanceEntry
 from src.models.vacation_request import VacationRequest, VacationRequestPeriod, VacationRequestStatus
 from src.routers._helpers import get_entity_or_404
+from src.schemas.reports import ReportTemplate
 from src.services.employees import (
     EMPLOYEE_ORDER_BY,
     build_department_filter_condition,
@@ -60,6 +61,7 @@ from src.services.vacation_schedule_xlsx import (
     VacationScheduleExportRow as VacationScheduleExportRow,
 )
 from src.services.vacation_schedule_xlsx import (
+    render_vacation_schedule_t7_xlsx,
     render_vacation_schedule_xlsx,
 )
 
@@ -256,6 +258,9 @@ async def load_vacation_schedule_export_data(
         VacationScheduleExportRow(
             employee_id=employee.id,
             tab_number=employee.tab_number,
+            last_name=employee.last_name,
+            first_name=employee.first_name,
+            middle_name=employee.middle_name,
             full_name=employee.full_name,
             department=employee.department,
             position=employee.position,
@@ -338,8 +343,14 @@ def _build_employee_summary_rows(data: VacationScheduleExportData) -> list[Summa
     ]
 
 
-def build_vacation_schedule_xlsx(data: VacationScheduleExportData) -> bytes:
-    """Формирует бинарный `.xlsx`-файл с листами «График отпусков» и «Сводка»."""
+def build_vacation_schedule_xlsx(
+    data: VacationScheduleExportData,
+    *,
+    template: ReportTemplate = ReportTemplate.ZUP_3_1,
+) -> bytes:
+    """Формирует бинарный `.xlsx`-файл по выбранному шаблону (`1c-zup-3.1` или `t-7`)."""
+    if template == ReportTemplate.T_7:
+        return render_vacation_schedule_t7_xlsx(data.rows)
     department_rows = _build_department_summary_rows(data.rows)
     employee_rows = _build_employee_summary_rows(data)
     return render_vacation_schedule_xlsx(
@@ -358,6 +369,7 @@ async def export_vacation_schedule_xlsx(
     statuses: Sequence[VacationRequestStatus] | None = None,
     allowed_employee_ids: frozenset[int] | None = None,
     exclude_drafts: bool = False,
+    template: ReportTemplate = ReportTemplate.ZUP_3_1,
 ) -> bytes:
     """Загружает данные графика отпусков и генерирует `.xlsx`-книгу."""
     data = await load_vacation_schedule_export_data(
@@ -369,4 +381,4 @@ async def export_vacation_schedule_xlsx(
         allowed_employee_ids=allowed_employee_ids,
         exclude_drafts=exclude_drafts,
     )
-    return build_vacation_schedule_xlsx(data)
+    return build_vacation_schedule_xlsx(data, template=template)

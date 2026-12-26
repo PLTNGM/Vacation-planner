@@ -11,6 +11,7 @@ from src.models.control_group import ControlGroup
 from src.models.vacation_request import VacationRequestStatus
 from src.routers._helpers import get_entity_or_404
 from src.schemas.export_journal import ExportJournalListResponse
+from src.schemas.reports import ReportTemplate
 from src.services.export_journal import list_export_journal_entries, record_export_journal_entry
 from src.services.scope import ensure_group_in_scope, is_draft_status, resolve_access_scope
 from src.services.vacation_schedule_export import (
@@ -45,8 +46,9 @@ async def download_vacation_schedule_xlsx(
     control_group_id: Annotated[int | None, Query(ge=1)] = None,
     department: Annotated[str | None, Query()] = None,
     statuses: Annotated[list[VacationRequestStatus] | None, Query(alias="status")] = None,
+    template: Annotated[ReportTemplate, Query()] = ReportTemplate.ZUP_3_1,
 ) -> Response:
-    """Выгружает график отпусков за указанный год в формате `.xlsx` для 1С в пределах области ответственности."""
+    """Выгружает график отпусков за год в `.xlsx` (`1c-zup-3.1` или `t-7`) в пределах области ответственности."""
     scope = await resolve_access_scope(db, current_account)
     if control_group_id is not None:
         await get_entity_or_404(db, ControlGroup, control_group_id, f"Контрольная группа с id={control_group_id} не найдена")
@@ -64,8 +66,8 @@ async def download_vacation_schedule_xlsx(
         allowed_employee_ids=scope.employee_ids,
         exclude_drafts=exclude_drafts,
     )
-    content = build_vacation_schedule_xlsx(data)
-    file_name = f"vacation-schedule-{year}.xlsx"
+    content = build_vacation_schedule_xlsx(data, template=template)
+    file_name = f"vacation-schedule-t7-{year}.xlsx" if template == ReportTemplate.T_7 else f"vacation-schedule-{year}.xlsx"
     await record_export_journal_entry(
         db,
         current_account=current_account,
@@ -76,6 +78,7 @@ async def download_vacation_schedule_xlsx(
         statuses=data.statuses,
         file_name=file_name,
         file_size=len(content),
+        template=template,
     )
     return Response(
         content=content,
