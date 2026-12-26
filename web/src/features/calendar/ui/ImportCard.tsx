@@ -363,7 +363,11 @@ export function ImportCard({ year, meta, days, onImported }: ImportCardProps) {
               className="flex min-h-7 items-center justify-between gap-3 py-0.5 text-[12px] leading-[15px]"
             >
               <span className="text-ink-soft">{row.label}</span>
-              <span className="w-[160px] shrink-0 text-right font-semibold text-ink">
+              <span
+                className={`w-[160px] shrink-0 text-right font-semibold ${
+                  importResult ? "text-ink" : "text-faint"
+                }`}
+              >
                 {row.value}
               </span>
             </div>
