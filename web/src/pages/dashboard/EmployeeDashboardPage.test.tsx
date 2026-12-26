@@ -254,9 +254,9 @@ describe("EmployeeDashboardPage", () => {
 
     renderEmployeeDashboard(employeeUser);
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "График отпусков" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Мой график" })).toBeInTheDocument();
     });
-    await userEvent.click(screen.getByRole("button", { name: "График отпусков" }));
+    await userEvent.click(screen.getByRole("button", { name: "Мой график" }));
     expect(await screen.findByText("График отпусков сотрудника")).toBeInTheDocument();
   });
 

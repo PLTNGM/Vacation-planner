@@ -372,34 +372,9 @@ export function ImportCard({ year, meta, days, onImported }: ImportCardProps) {
             ))}
           </div>
         ) : (
-          <div className="mt-3 flex items-start gap-2.5 rounded-[10px] border border-dashed border-line bg-surface-soft px-3.5 py-3">
-            <Info
-              aria-hidden
-              size={16}
-              strokeWidth={1.6}
-              className="mt-0.5 shrink-0 text-muted"
-            />
-            <div className="min-w-0">
-              <p className="text-[11.5px] leading-[14px] font-semibold text-ink">
-                {meta
-                  ? "Детальная статистика доступна после импорта"
-                  : "Календарь ещё не импортировался"}
-              </p>
-              <p className="mt-1 text-[10.5px] leading-[13px] text-muted">
-                {meta
-                  ? `В календаре: ${days.length} ${pluralize(days.length, [
-                      "день",
-                      "дня",
-                      "дней",
-                    ])} · ${manualCount} ${pluralize(manualCount, [
-                      "ручная правка",
-                      "ручные правки",
-                      "ручных правок",
-                    ])}. Счётчики созданных, обновлённых и удалённых дней появятся после загрузки XML.`
-                  : "Загрузите XML-файл — здесь появятся дата импорта, редакция и статистика по созданным, обновлённым и удалённым дням."}
-              </p>
-            </div>
-          </div>
+          <p className="mt-4 text-[12px] leading-[15px] text-ink-soft">
+            Изменений не было
+          </p>
         )}
 
         {infoCount > 0 ? (

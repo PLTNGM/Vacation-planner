@@ -103,10 +103,10 @@ export function AppHeader() {
 
   return (
     <header className="relative bg-ink">
-      <div className="mx-auto flex h-[80px] w-full max-w-[1920px] items-center justify-between gap-6 px-4">
-        <div className="flex items-center gap-4">
+      <div className="mx-auto flex h-16 w-full max-w-[1920px] items-center justify-between gap-3 px-4 sm:gap-6 xl:h-[80px]">
+        <div className="flex min-w-0 items-center gap-4">
           <Logo />
-          <div>
+          <div className="hidden md:block">
             <p className="text-brand font-bold text-onDark">Планирование отпусков</p>
             <p className="mt-0.5 text-cell text-onDark-muted">
               {getWorkspaceTitleForRole(user?.systemRole)}
@@ -114,7 +114,7 @@ export function AppHeader() {
           </div>
         </div>
 
-        <div className="flex items-center gap-4">
+        <div className="flex shrink-0 items-center gap-2 sm:gap-4">
           <div className="relative">
             <button
               type="button"
@@ -213,7 +213,7 @@ export function AppHeader() {
             <div
               aria-hidden={!notificationsOpen}
               className={cn(
-                "absolute top-full right-0 z-50 mt-2 w-[360px] origin-top-right rounded-card border border-white/10 bg-dark-elevated p-2 transition-[opacity,transform] duration-200 ease-out",
+                "absolute top-full right-0 z-50 mt-2 w-[min(360px,calc(100vw-2rem))] origin-top-right rounded-card border border-white/10 bg-dark-elevated p-2 transition-[opacity,transform] duration-200 ease-out",
                 notificationsOpen
                   ? "pointer-events-auto translate-y-0 scale-100 opacity-100"
                   : "pointer-events-none -translate-y-1 scale-95 opacity-0",

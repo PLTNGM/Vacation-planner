@@ -47,7 +47,7 @@ export const adminNavigation: NavItem[] = [
   },
   {
     to: "/my-schedule",
-    label: "График отпусков",
+    label: "Мой график",
     icon: ChartGantt,
     role: "employee",
     roles: ["employee"],

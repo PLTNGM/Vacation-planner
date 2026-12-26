@@ -207,7 +207,7 @@ export function EmployeeDashboardPage() {
                   {hasPendingRequest ? "Продолжить заполнение" : "Заполнить пожелания"}
                 </Button>
                 <Button variant="secondary" onClick={() => navigate("/my-schedule")}>
-                  График отпусков
+                  Мой график
                 </Button>
               </div>
             </div>

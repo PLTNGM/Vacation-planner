@@ -295,7 +295,9 @@ describe("MySchedulePage (C5)", () => {
     mockApi();
     renderPage();
 
-    expect(await screen.findByRole("heading", { name: "График отпусков" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: "Мой график отпусков" }),
+    ).toBeInTheDocument();
     const gantt = await screen.findByRole("region", { name: "Диаграмма Ганта" });
 
     await waitFor(() => {

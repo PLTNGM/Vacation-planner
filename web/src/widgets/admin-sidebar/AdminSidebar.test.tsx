@@ -146,7 +146,7 @@ describe("AdminSidebar", () => {
       "href",
       "/my-vacations",
     );
-    expect(screen.getByRole("link", { name: "График отпусков" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Мой график" })).toHaveAttribute(
       "href",
       "/my-schedule",
     );

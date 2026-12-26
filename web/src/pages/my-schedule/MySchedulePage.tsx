@@ -48,7 +48,7 @@ function calendarDaysBetween(startDate: string, endDate: string): number {
 }
 
 /**
- * C5 · «График отпусков» сотрудника (`/my-schedule`).
+ * C5 · «Мой график отпусков» сотрудника (`/my-schedule`).
  * Отдельная read-only страница: только свои контрольные группы, своя строка выделена,
  * свои периоды во всех статусах, периоды коллег без черновиков.
  */
@@ -161,7 +161,7 @@ export function MySchedulePage() {
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <header className="shrink-0">
-          <h1 className="text-h1 font-bold text-ink">График отпусков</h1>
+          <h1 className="text-h1 font-bold text-ink">Мой график отпусков</h1>
           <p className="mt-2 text-body text-muted">
             Ваши отпуска и отпуска коллег в контрольных группах
           </p>
@@ -180,7 +180,7 @@ export function MySchedulePage() {
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <header className="flex shrink-0 flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="text-h1 font-bold text-ink">График отпусков</h1>
+          <h1 className="text-h1 font-bold text-ink">Мой график отпусков</h1>
           <p className="mt-2 text-body text-muted">
             Ваши периоды во всех статусах и отпуска коллег в контрольных группах · {selectedYear} год
           </p>
@@ -232,7 +232,7 @@ export function MySchedulePage() {
             highlightEmployeeId={employeeId}
             allowedGroupIds={ownGroupIds}
             extraVacationsByEmployee={extraVacationsByEmployee}
-            title="График отпусков"
+            title="Мой график отпусков"
             subtitle={`Ваши контрольные группы и отпуска коллег за ${selectedYear} год`}
           />
         )}
