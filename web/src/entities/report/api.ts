@@ -3,14 +3,18 @@ import { endpoints } from "@/shared/api/endpoints";
 import { withQueryString } from "@/shared/api/query-params";
 import type { VacationRequestStatus } from "@/shared/api/types";
 
+/** Код шаблона выгрузки графика отпусков (передаётся в query-параметре `template`). */
+export type ReportTemplateCode = "1c-zup-3.1" | "t-7";
+
 export type ExportVacationScheduleParams = {
   year: number;
   department?: string;
   controlGroupId?: number | null;
   statuses?: VacationRequestStatus[];
+  template?: ReportTemplateCode;
 };
 
-/** Скачивает .xlsx-выгрузку графика отпусков для 1С. */
+/** Скачивает .xlsx-выгрузку графика отпусков (1С или печатная форма Т-7). */
 export function exportVacationScheduleXlsx(
   params: ExportVacationScheduleParams,
 ): Promise<DownloadedFile> {
@@ -25,6 +29,9 @@ export function exportVacationScheduleXlsx(
   }
   for (const status of params.statuses ?? []) {
     query.append("status", status);
+  }
+  if (params.template) {
+    query.set("template", params.template);
   }
   return api.getBlob(
     `${endpoints.reports.vacationScheduleXlsx}?${query.toString()}`,

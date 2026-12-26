@@ -3,6 +3,7 @@ import { formatNumber, pluralize } from "@/shared/lib/format";
 import {
   groupNameFor,
   statusLabelFor,
+  templateDescriptionFor,
   templateLabelFor,
   type ReportFilters,
 } from "../model/report";
@@ -51,13 +52,13 @@ export function ReportParamsSummaryCard({
         ))}
         <div className="min-w-0">
           <p className="text-[11.5px] leading-[14px] font-semibold text-muted">
-            Шаблон 1С
+            Шаблон выгрузки
           </p>
           <p className="mt-[6px] truncate text-[13px] leading-[16px] font-semibold text-ink">
             {templateLabelFor(filters.template)}
           </p>
           <p className="mt-[3px] truncate text-[10px] leading-[12px] text-muted">
-            Унифицированная форма № Т-7
+            {templateDescriptionFor(filters.template)}
           </p>
         </div>
       </div>

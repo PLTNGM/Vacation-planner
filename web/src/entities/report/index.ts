@@ -5,5 +5,6 @@ export {
   type ExportJournalListResponse,
   type ExportJournalParams,
   type ExportVacationScheduleParams,
+  type ReportTemplateCode,
 } from "./api";
 export { reportKeys, useExportJournalQuery } from "./queries";

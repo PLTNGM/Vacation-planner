@@ -4,6 +4,7 @@ import {
   formatFileSize,
   formatJournalDate,
   statusLabelFor,
+  templateLabelFor,
   type ExportJournalEntry,
 } from "../model/report";
 import { Button, EmptyState, Modal, Skeleton } from "@/shared/ui";
@@ -34,7 +35,7 @@ export function ExportJournalModal({
       title="Журнал выгрузок"
       description="Серверный журнал сформированных Excel-файлов"
       onClose={onClose}
-      className="max-w-[840px]"
+      className="max-w-[960px]"
       footer={
         <Button variant="secondary" onClick={onClose}>
           Закрыть
@@ -73,7 +74,7 @@ export function ExportJournalModal({
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-[150px_130px_minmax(0,1fr)_200px] gap-3 border-b border-line py-2 text-[9.5px] leading-[11px] font-bold tracking-[0.05em] text-faint uppercase">
+            <div className="grid grid-cols-[140px_120px_minmax(0,1fr)_200px] gap-3 border-b border-line py-2 text-[9.5px] leading-[11px] font-bold tracking-[0.05em] text-faint uppercase">
               <span>Дата</span>
               <span>Автор</span>
               <span>Параметры</span>
@@ -83,13 +84,14 @@ export function ExportJournalModal({
               {entries.map((entry) => (
                 <li
                   key={entry.id}
-                  className="grid grid-cols-[150px_130px_minmax(0,1fr)_200px] items-center gap-3 border-b border-line-soft py-2.5 text-[11.5px] leading-[15px] last:border-b-0"
+                  className="grid grid-cols-[140px_120px_minmax(0,1fr)_200px] items-center gap-3 border-b border-line-soft py-2.5 text-[11.5px] leading-[15px] last:border-b-0"
                 >
                   <span className="text-ink-soft">{formatJournalDate(entry.createdAt)}</span>
                   <span className="truncate text-ink-soft">{entry.userName}</span>
                   <span className="min-w-0 truncate text-muted">
                     {entry.year} · {entry.department || "Все подразделения"} ·{" "}
-                    {entry.controlGroupName} · {statusLabelFor(entry.statusFilter)}
+                    {entry.controlGroupName} · {statusLabelFor(entry.statusFilter)} ·{" "}
+                    {templateLabelFor(entry.template)}
                   </span>
                   <span className="min-w-0">
                     <span className="block truncate font-medium text-ink">{entry.fileName}</span>

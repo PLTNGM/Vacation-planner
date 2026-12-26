@@ -260,7 +260,13 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
         const deptParam = url.searchParams.get("department");
         const groupParam = url.searchParams.get("control_group_id");
         const statuses = url.searchParams.getAll("status");
-        const fileName = `vacation-schedule-${yearParam}.xlsx`;
+        const template = url.searchParams.get("template");
+        const templateLabel =
+          template === "t-7" ? "Унифицированная форма № Т-7" : "1С: ЗУП 3.1";
+        const fileName =
+          template === "t-7"
+            ? `vacation-schedule-t7-${yearParam}.xlsx`
+            : `vacation-schedule-${yearParam}.xlsx`;
         serverJournalItems = [
           makeServerJournalEntry({
             id: 700 + exportRequests.length,
@@ -273,6 +279,7 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
               statuses.length === 2 && statuses.includes("approved") && statuses.includes("pending")
                 ? "approved_pending"
                 : statuses.join(",") || "approved",
+            template: templateLabel,
             file_name: fileName,
             file_size: 10,
             download_url: `${url.pathname}${url.search}`,
@@ -363,7 +370,7 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
     expect(screen.getByText("1 заявка ещё не согласована")).toBeInTheDocument();
     const paramsCard = screen.getByRole("region", { name: "Параметры выгрузки" });
     expect(paramsCard).toHaveTextContent("1С: ЗУП 3.1");
-    expect(paramsCard).toHaveTextContent("Унифицированная форма № Т-7");
+    expect(paramsCard).toHaveTextContent("Плоский график и лист «Сводка»");
 
     await userEvent.click(screen.getByRole("button", { name: "Сформировать Excel" }));
 
@@ -373,6 +380,7 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
     expect(exportRequests).toHaveLength(1);
     expect(exportRequests[0]).toContain("year=2026");
     expect(exportRequests[0]).toContain("status=approved");
+    expect(exportRequests[0]).toContain("template=1c-zup-3.1");
     expect(journalPostRequests).toEqual([]);
     expect(window.localStorage.getItem("vacation-planner:reports:export-journal")).toBeNull();
 
@@ -524,5 +532,62 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
     await waitFor(() => {
       expect(within(dialog).getByText("vacation-schedule-2026.xlsx")).toBeInTheDocument();
     });
+  });
+
+  it("позволяет выбрать печатную форму Т-7 и передаёт шаблон в API, имя файла и журнал (#119)", async () => {
+    renderReports();
+    await waitFor(() => {
+      expect(screen.getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
+    });
+
+    const templateSelect = screen.getByRole("combobox", {
+      name: "Шаблон выгрузки",
+    });
+    expect(
+      within(templateSelect).getByRole("option", { name: "1С: ЗУП 3.1" }),
+    ).toBeInTheDocument();
+    expect(
+      within(templateSelect).getByRole("option", {
+        name: "Унифицированная форма № Т-7",
+      }),
+    ).toBeInTheDocument();
+
+    await userEvent.selectOptions(templateSelect, "t-7");
+    await userEvent.click(screen.getByRole("button", { name: "Предпросмотр" }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: "Предпросмотр выгрузки" }),
+      ).toBeInTheDocument();
+    });
+    const paramsCard = screen.getByRole("region", { name: "Параметры выгрузки" });
+    expect(paramsCard).toHaveTextContent("Унифицированная форма № Т-7");
+    expect(paramsCard).toHaveTextContent("Печатная форма «График отпусков»");
+
+    await userEvent.click(screen.getByRole("button", { name: "Сформировать Excel" }));
+    await waitFor(() => {
+      expect(screen.getByText("Excel сформирован")).toBeInTheDocument();
+    });
+    expect(exportRequests).toHaveLength(1);
+    expect(exportRequests[0]).toContain("template=t-7");
+
+    await userEvent.click(screen.getByRole("button", { name: "Назад к параметрам" }));
+    const lastCard = await screen.findByRole("region", {
+      name: "Последняя выгрузка",
+    });
+    await waitFor(() => {
+      expect(lastCard).toHaveTextContent("vacation-schedule-t7-2026.xlsx");
+    });
+
+    await userEvent.click(within(lastCard).getByRole("button", { name: "Скачать" }));
+    await waitFor(() => {
+      expect(exportRequests).toHaveLength(2);
+    });
+    // Повторное скачивание из журнала (там шаблон хранится подписью) также шлёт код t-7.
+    expect(exportRequests[1]).toContain("template=t-7");
+
+    await userEvent.click(within(lastCard).getByRole("button", { name: "Журнал выгрузок" }));
+    const journalDialog = await screen.findByRole("dialog", { name: "Журнал выгрузок" });
+    expect(journalDialog).toHaveTextContent("Унифицированная форма № Т-7");
   });
 });

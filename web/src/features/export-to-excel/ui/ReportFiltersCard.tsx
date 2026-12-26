@@ -152,9 +152,11 @@ export function ReportFiltersCard({
       </SelectField>
 
       <SelectField
-        label="Шаблон 1С"
+        label="Шаблон выгрузки"
         value={filters.template}
-        onChange={(value) => onChange({ template: value })}
+        onChange={(value) =>
+          onChange({ template: value as ReportFilters["template"] })
+        }
         className="w-[280px]"
         disabled={disabled}
       >

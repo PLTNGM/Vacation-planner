@@ -1,4 +1,4 @@
-import type { ExportJournalEntryResponse } from "@/entities/report";
+import type { ExportJournalEntryResponse, ReportTemplateCode } from "@/entities/report";
 import type {
   ControlGroupListItemResponse,
   EmployeeResponse,
@@ -19,17 +19,30 @@ export const REPORT_STATUS_OPTIONS: {
 ];
 
 export const REPORT_TEMPLATES = [
-  { value: "1c-zup-3.1", label: "1С: ЗУП 3.1" },
-] as const;
+  {
+    value: "1c-zup-3.1",
+    label: "1С: ЗУП 3.1",
+    description: "Плоский график и лист «Сводка»",
+  },
+  {
+    value: "t-7",
+    label: "Унифицированная форма № Т-7",
+    description: "Печатная форма «График отпусков»",
+  },
+] as const satisfies readonly {
+  value: ReportTemplateCode;
+  label: string;
+  description: string;
+}[];
 
-export const DEFAULT_REPORT_TEMPLATE = REPORT_TEMPLATES[0].value;
+export const DEFAULT_REPORT_TEMPLATE: ReportTemplateCode = REPORT_TEMPLATES[0].value;
 
 export type ReportFilters = {
   year: number;
   department: string;
   controlGroupId: number | null;
   statusFilter: ReportStatusFilter;
-  template: string;
+  template: ReportTemplateCode;
 };
 
 export const DEFAULT_REPORT_FILTERS: Omit<ReportFilters, "year"> = {
@@ -287,10 +300,7 @@ export function parseReportFilters(
   const statusRaw = searchParams.get("status");
   const statusFilter: ReportStatusFilter =
     statusRaw === "approved_pending" ? "approved_pending" : "approved";
-  const templateRaw = searchParams.get("template");
-  const template = REPORT_TEMPLATES.some((item) => item.value === templateRaw)
-    ? (templateRaw as string)
-    : DEFAULT_REPORT_TEMPLATE;
+  const template = normalizeReportTemplate(searchParams.get("template"));
   return {
     year,
     department: (searchParams.get("department") ?? "").trim(),
@@ -298,6 +308,41 @@ export function parseReportFilters(
     statusFilter,
     template,
   };
+}
+
+/** Приводит код шаблона из URL или журнала (включая человекочитаемые подписи бэкенда) к коду API. */
+export function normalizeReportTemplate(
+  value: string | null | undefined,
+): ReportTemplateCode {
+  const normalized = (value ?? "").trim().toLowerCase();
+  if (!normalized) return DEFAULT_REPORT_TEMPLATE;
+  if (
+    normalized === "t-7" ||
+    normalized === "t7" ||
+    normalized.includes("т-7") ||
+    normalized.includes("т 7") ||
+    normalized.includes("унифицированная")
+  ) {
+    return "t-7";
+  }
+  if (
+    normalized === "1c-zup-3.1" ||
+    normalized.includes("1с") ||
+    normalized.includes("зуп")
+  ) {
+    return "1c-zup-3.1";
+  }
+  return DEFAULT_REPORT_TEMPLATE;
+}
+
+/** Имя файла на случай, если сервер не прислал Content-Disposition. */
+export function defaultReportFileName(
+  year: number,
+  template: string,
+): string {
+  return normalizeReportTemplate(template) === "t-7"
+    ? `vacation-schedule-t7-${year}.xlsx`
+    : `vacation-schedule-${year}.xlsx`;
 }
 
 export function groupNameFor(
@@ -323,7 +368,27 @@ export function statusLabelFor(filter: string): string {
 }
 
 export function templateLabelFor(template: string): string {
-  return REPORT_TEMPLATES.find((item) => item.value === template)?.label ?? template;
+  const matched = REPORT_TEMPLATES.find((item) => item.value === template);
+  if (matched) return matched.label;
+  const normalized = template.trim().toLowerCase();
+  if (
+    normalized.includes("т-7") ||
+    normalized.includes("т 7") ||
+    normalized.includes("унифицированная")
+  ) {
+    return REPORT_TEMPLATES[1].label;
+  }
+  if (normalized.includes("1с") || normalized.includes("зуп")) {
+    return REPORT_TEMPLATES[0].label;
+  }
+  return template;
+}
+
+export function templateDescriptionFor(template: string): string {
+  const normalized = normalizeReportTemplate(template);
+  return (
+    REPORT_TEMPLATES.find((item) => item.value === normalized)?.description ?? ""
+  );
 }
 
 export function formatReportGeneratedAt(iso: string): string {
