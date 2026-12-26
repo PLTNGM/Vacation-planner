@@ -69,6 +69,8 @@ _T7_MERGED_HEADERS: tuple[str, ...] = ("A1:A2", "B1:B2", "C1:C2", "D1:D2", "E1:G
 class VacationScheduleExportRow:
     """Строка плоской таблицы графика отпусков для выгрузки в Excel и 1С."""
 
+    request_id: int
+    period_id: int
     employee_id: int
     tab_number: str | None
     last_name: str
