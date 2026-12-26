@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, Clock, Download, Layers, Users } from "lucide-react";
+import { AlertCircle, CheckCircle2, Clock, Layers, Users } from "lucide-react";
 import { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 
@@ -19,7 +19,6 @@ import { isApiError } from "@/shared/api/errors";
 import type { CampaignResponse } from "@/shared/api/types";
 import { formatDateShort } from "@/shared/lib/date";
 import { formatNumber, pluralize } from "@/shared/lib/format";
-import { Button } from "@/shared/ui";
 
 function getHeaderSubtitle(
   selectedYear: number,
@@ -116,12 +115,6 @@ export function AdminDashboardPage() {
           </p>
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2.5">
-          <Button variant="secondary" onClick={() => navigate("/admin/reports")}>
-            <Download aria-hidden size={16} strokeWidth={1.5} className="text-ink" />
-            Выгрузить в Excel
-          </Button>
-        </div>
       </header>
 
       <section

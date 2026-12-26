@@ -256,9 +256,12 @@ describe("CalendarPage", () => {
       expect(screen.getByRole("button", { name: new RegExp(`^${month} 2026:`) })).toBeInTheDocument();
     }
 
-    // Панель импорта XML
+    // Панель импорта XML: до импорта показываем empty state вместо строк с прочерками
     expect(screen.getByRole("region", { name: "Загрузка XML" })).toBeInTheDocument();
-    expect(screen.getByText("Создано")).toBeInTheDocument();
+    expect(
+      screen.getByText("Детальная статистика доступна после импорта"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Создано")).not.toBeInTheDocument();
   });
 
   it("открывает модалку «Все дни года» со всеми 8 строками и переходит к дню месяца", async () => {

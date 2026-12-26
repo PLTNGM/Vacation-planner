@@ -351,23 +351,56 @@ export function ImportCard({ year, meta, days, onImported }: ImportCardProps) {
         <h3 className="mt-4 text-[14px] leading-[17px] font-bold text-ink">
           Последний импорт
         </h3>
-        <p className="mt-[5px] text-[10px] leading-[12px] text-faint">
-          {lastImportMeta}
-        </p>
+        {meta || importResult ? (
+          <p className="mt-[5px] text-[10px] leading-[12px] text-faint">
+            {lastImportMeta}
+          </p>
+        ) : null}
 
-        <div className="mt-4 flex flex-col">
-          {rows.map((row) => (
-            <div
-              key={row.label}
-              className="flex h-7 items-center justify-between gap-3 text-[12px] leading-[15px]"
-            >
-              <span className="text-ink-soft">{row.label}</span>
-              <span className="w-[102px] shrink-0 text-right font-semibold text-ink">
-                {row.value}
-              </span>
+        {importResult ? (
+          <div className="mt-4 flex flex-col">
+            {rows.map((row) => (
+              <div
+                key={row.label}
+                className="flex h-7 items-center justify-between gap-3 text-[12px] leading-[15px]"
+              >
+                <span className="text-ink-soft">{row.label}</span>
+                <span className="w-[102px] shrink-0 text-right font-semibold text-ink">
+                  {row.value}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="mt-3 flex items-start gap-2.5 rounded-[10px] border border-dashed border-line bg-surface-soft px-3.5 py-3">
+            <Info
+              aria-hidden
+              size={16}
+              strokeWidth={1.6}
+              className="mt-0.5 shrink-0 text-muted"
+            />
+            <div className="min-w-0">
+              <p className="text-[11.5px] leading-[14px] font-semibold text-ink">
+                {meta
+                  ? "Детальная статистика доступна после импорта"
+                  : "Календарь ещё не импортировался"}
+              </p>
+              <p className="mt-1 text-[10.5px] leading-[13px] text-muted">
+                {meta
+                  ? `В календаре: ${days.length} ${pluralize(days.length, [
+                      "день",
+                      "дня",
+                      "дней",
+                    ])} · ${manualCount} ${pluralize(manualCount, [
+                      "ручная правка",
+                      "ручные правки",
+                      "ручных правок",
+                    ])}. Счётчики созданных, обновлённых и удалённых дней появятся после загрузки XML.`
+                  : "Загрузите XML-файл — здесь появятся дата импорта, редакция и статистика по созданным, обновлённым и удалённым дням."}
+              </p>
             </div>
-          ))}
-        </div>
+          </div>
+        )}
 
         {infoCount > 0 ? (
           <div className="relative mt-1 flex min-h-16 items-start gap-2.5 rounded-[10px] border border-accent-border bg-accent-soft py-3 pr-[108px] pl-3.5">

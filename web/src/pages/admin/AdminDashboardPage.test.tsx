@@ -756,7 +756,7 @@ describe("AdminDashboardPage", () => {
       expect(screen.getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
     });
 
-    await userEvent.click(screen.getByRole("button", { name: "Выгрузить в Excel" }));
+    await userEvent.click(screen.getByRole("button", { name: "Excel" }));
     await waitFor(() => {
       expect(screen.getByText("Отчёты и выгрузка")).toBeInTheDocument();
     });
