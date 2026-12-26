@@ -31,6 +31,10 @@
 | `lang` | `VARCHAR(10)` | `NULL` | Атрибут `lang` из XML (например, `ru`) |
 | `country` | `VARCHAR(10)` | `NULL` | Атрибут `country` из XML (`ru`) |
 | `imported_at` | `TIMESTAMPTZ` | `NOT NULL`, `DEFAULT now()` | Момент последнего успешного импорта XML за год |
+| `last_import_created` | `INTEGER` | `NULL`, `CHECK (last_import_created IS NULL OR last_import_created >= 0)` | Создано дней при последнем импорте XML |
+| `last_import_updated` | `INTEGER` | `NULL`, `CHECK (last_import_updated IS NULL OR last_import_updated >= 0)` | Обновлено дней при последнем импорте XML |
+| `last_import_deleted` | `INTEGER` | `NULL`, `CHECK (last_import_deleted IS NULL OR last_import_deleted >= 0)` | Удалено дней при последнем импорте XML |
+| `last_import_skipped_manual` | `INTEGER` | `NULL`, `CHECK (last_import_skipped_manual IS NULL OR last_import_skipped_manual >= 0)` | Пропущено ручных правок при последнем импорте XML |
 
 ### 2.2. Таблица `calendar_days` (разреженные дни-исключения)
 
@@ -91,7 +95,7 @@
 
 ### 3.3. Транзакционная синхронизация при импорте
 Все операции выполняются в единой транзакции БД:
-1. Upsert строки в `calendar_years` по `year` (`xml_date`, `lang`, `country`, `imported_at = now()`).
+1. Upsert строки в `calendar_years` по `year` (`xml_date`, `lang`, `country`, `imported_at = now()`), затем после расчёта изменений обновление счётчиков `last_import_created`, `last_import_updated`, `last_import_deleted`, `last_import_skipped_manual`.
 2. Названия праздников из `<holidays>` не создают отдельных сущностей: при записи дня типа `holiday` `title` сохраняется напрямую в `calendar_days.title`.
 3. **Режим `overwrite_manual = false` (по умолчанию):**
    - удаляются записи `calendar_days` в диапазоне `[year-01-01, year-12-31]` с `source = 'xml_import'`, даты которых отсутствуют в новом XML (считаем `deleted`);
@@ -147,6 +151,10 @@ CalendarYearMetaResponse:
   lang: str | None
   country: str | None
   imported_at: datetime
+  last_import_created: int | None
+  last_import_updated: int | None
+  last_import_deleted: int | None
+  last_import_skipped_manual: int | None
 
 CalendarDayResponse:
   day_date: date

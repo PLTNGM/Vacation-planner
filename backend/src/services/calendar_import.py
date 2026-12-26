@@ -5,7 +5,7 @@ from xml.etree.ElementTree import Element, ParseError
 
 import defusedxml.ElementTree as DefusedET
 from defusedxml import DefusedXmlException
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -448,6 +448,18 @@ async def _persist_calendar_import(
             existing.updated_at = datetime.now(UTC)
             updated += 1
 
+    skipped_manual_count = len(skipped_manual_dates)
+    await db.execute(
+        update(CalendarYear)
+        .where(CalendarYear.year == parsed.year)
+        .values(
+            last_import_created=created,
+            last_import_updated=updated,
+            last_import_deleted=deleted,
+            last_import_skipped_manual=skipped_manual_count,
+        )
+    )
+
     await reconcile_collision_notifications(db)
     await db.commit()
 
@@ -459,7 +471,7 @@ async def _persist_calendar_import(
         created=created,
         updated=updated,
         deleted=deleted,
-        skipped_manual=len(skipped_manual_dates),
+        skipped_manual=skipped_manual_count,
         skipped_manual_dates=sorted(skipped_manual_dates),
     )
 

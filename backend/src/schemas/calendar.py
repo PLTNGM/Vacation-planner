@@ -15,6 +15,10 @@ class CalendarYearMetaResponse(BaseModel):
     lang: str | None
     country: str | None
     imported_at: datetime
+    last_import_created: int | None = None
+    last_import_updated: int | None = None
+    last_import_deleted: int | None = None
+    last_import_skipped_manual: int | None = None
 
 
 class CalendarDayResponse(BaseModel):
