@@ -179,13 +179,14 @@ export function ImportCard({ year, meta, days, onImported }: ImportCardProps) {
   };
 
   const displayedImportedAt = importResult?.imported_at ?? meta?.imported_at;
+  const noChangesLabel = "Изменений не было";
   const rows = [
-    { label: "Создано", value: importResult ? importResult.created : "—" },
-    { label: "Обновлено", value: importResult ? importResult.updated : "—" },
-    { label: "Удалено", value: importResult ? importResult.deleted : "—" },
+    { label: "Создано", value: importResult ? importResult.created : noChangesLabel },
+    { label: "Обновлено", value: importResult ? importResult.updated : noChangesLabel },
+    { label: "Удалено", value: importResult ? importResult.deleted : noChangesLabel },
     {
       label: "Пропущено ручных правок",
-      value: importResult ? importResult.skipped_manual : "—",
+      value: importResult ? importResult.skipped_manual : noChangesLabel,
     },
   ];
   const skippedCount = importResult?.skipped_manual ?? 0;
@@ -351,31 +352,23 @@ export function ImportCard({ year, meta, days, onImported }: ImportCardProps) {
         <h3 className="mt-4 text-[14px] leading-[17px] font-bold text-ink">
           Последний импорт
         </h3>
-        {meta || importResult ? (
-          <p className="mt-[5px] text-[10px] leading-[12px] text-faint">
-            {lastImportMeta}
-          </p>
-        ) : null}
+        <p className="mt-[5px] text-[10px] leading-[12px] text-faint">
+          {lastImportMeta}
+        </p>
 
-        {importResult ? (
-          <div className="mt-4 flex flex-col">
-            {rows.map((row) => (
-              <div
-                key={row.label}
-                className="flex h-7 items-center justify-between gap-3 text-[12px] leading-[15px]"
-              >
-                <span className="text-ink-soft">{row.label}</span>
-                <span className="w-[102px] shrink-0 text-right font-semibold text-ink">
-                  {row.value}
-                </span>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="mt-4 text-[12px] leading-[15px] text-ink-soft">
-            Изменений не было
-          </p>
-        )}
+        <div className="mt-4 flex flex-col">
+          {rows.map((row) => (
+            <div
+              key={row.label}
+              className="flex min-h-7 items-center justify-between gap-3 py-0.5 text-[12px] leading-[15px]"
+            >
+              <span className="text-ink-soft">{row.label}</span>
+              <span className="w-[160px] shrink-0 text-right font-semibold text-ink">
+                {row.value}
+              </span>
+            </div>
+          ))}
+        </div>
 
         {infoCount > 0 ? (
           <div className="relative mt-1 flex min-h-16 items-start gap-2.5 rounded-[10px] border border-accent-border bg-accent-soft py-3 pr-[108px] pl-3.5">
