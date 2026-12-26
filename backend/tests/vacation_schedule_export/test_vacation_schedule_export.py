@@ -1,14 +1,24 @@
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from io import BytesIO
+from typing import cast
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 import openpyxl
 from httpx import AsyncClient
 from openpyxl.worksheet.worksheet import Worksheet
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.models.account import ResponsibilityScope, SystemRole
+from src.models.export_journal import ExportJournal
+from src.models.vacation_request import VacationRequestStatus
+from src.services.vacation_schedule_export import (
+    VacationScheduleExportData,
+    VacationScheduleExportRow,
+    build_vacation_schedule_1c_format_check,
+)
 from tests.conftest import AuthClientFactory
 from tests.vacation_schedule_export._helpers import (
     accrue_year,
@@ -984,3 +994,430 @@ async def test_export_t7_filters_and_responsibility_scope(
     ws = openpyxl.load_workbook(BytesIO(resp.content))["График отпусков"]
     assert ws.max_row == 4
     assert [ws.cell(row=r, column=2).value for r in (3, 4)] == ["Орлов О.", "Орлов О."]
+
+
+async def test_format_check_empty_returns_ok_contract(client: AsyncClient) -> None:
+    """Пустая выборка в format-check возвращает 200 OK и все 4 проверки в статусе ok."""
+    response = await client.get("/api/v1/reports/vacation-schedule/format-check", params={"year": 2027})
+    assert response.status_code == 200
+    assert response.json() == {
+        "columns_count": 14,
+        "sheets": ["График отпусков", "Сводка"],
+        "rows_count": 0,
+        "issues_count": 0,
+        "is_ok": True,
+        "issues": [],
+        "checks": [
+            {
+                "id": "structure",
+                "label": "Структура и заголовки",
+                "status": "ok",
+                "detail": "Лист «График отпусков»: 14 колонок в порядке шаблона · лист «Сводка»",
+            },
+            {
+                "id": "hr",
+                "label": "Кадровые поля",
+                "status": "ok",
+                "detail": "Табельный номер, подразделение и должность заполнены у всех строк",
+            },
+            {
+                "id": "periods",
+                "label": "Периоды и дни",
+                "status": "ok",
+                "detail": "Даты в формате ДД.ММ.ГГГГ, дни — целые числа",
+            },
+            {
+                "id": "statuses",
+                "label": "Статусы и вид отпуска",
+                "status": "ok",
+                "detail": "Вид отпуска «Ежегодный оплачиваемый» · статусы переводятся в подписи 1С",
+            },
+        ],
+    }
+
+
+async def test_format_check_hr_issues_row_key_and_no_journal_write(
+    client: AsyncClient,
+    db_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """format-check выявляет пропуски кадровых полей с row_key={request_id}-{period_id} и не пишет в export_journal."""
+    await import_calendar_2027(client)
+    emp_full = await create_employee(
+        client,
+        "Иванов",
+        "Иван",
+        "ivanov_fc@example.com",
+        middle_name="Иванович",
+        tab_number="00010",
+        department="Аналитика",
+        position="Аналитик",
+    )
+    emp_partial = await create_employee(
+        client,
+        "Петров",
+        "Пётр",
+        "petrov_fc@example.com",
+        department="Разработка",
+    )
+    emp_empty = await create_employee(
+        client,
+        "Сидоров",
+        "Сергей",
+        "sidorov_fc@example.com",
+    )
+    for emp in (emp_full, emp_partial, emp_empty):
+        await accrue_year(client, emp["id"], 2027)
+
+    req_full = await create_vacation_request(client, emp_full["id"], "2027-07-01", "2027-07-05")
+    await approve_vacation_request(client, req_full["id"])
+    req_partial = await create_vacation_request(client, emp_partial["id"], "2027-07-06", "2027-07-08")
+    await approve_vacation_request(client, req_partial["id"])
+    req_empty = await create_vacation_request(client, emp_empty["id"], "2027-07-10", "2027-07-12")
+    await approve_vacation_request(client, req_empty["id"])
+
+    # При фильтре только по полностью заполненному подразделению все проверки ok
+    ok_resp = await client.get(
+        "/api/v1/reports/vacation-schedule/format-check",
+        params={"year": 2027, "department": "Аналитика"},
+    )
+    assert ok_resp.status_code == 200
+    ok_data = ok_resp.json()
+    assert ok_data["rows_count"] == 1
+    assert ok_data["issues_count"] == 0
+    assert ok_data["is_ok"] is True
+    assert ok_data["issues"] == []
+
+    # Полная выборка: у Петрова нет tab_number и position, у Сидорова нет всех 3 полей
+    response = await client.get(
+        "/api/v1/reports/vacation-schedule/format-check",
+        params={"year": 2027},
+    )
+    assert response.status_code == 200
+    partial_key = f"{req_partial['id']}-{req_partial['periods'][0]['id']}"
+    empty_key = f"{req_empty['id']}-{req_empty['periods'][0]['id']}"
+    assert response.json() == {
+        "columns_count": 14,
+        "sheets": ["График отпусков", "Сводка"],
+        "rows_count": 3,
+        "issues_count": 5,
+        "is_ok": False,
+        "issues": [
+            {
+                "row_key": partial_key,
+                "employee_name": "Петров Пётр",
+                "field": "tab_number",
+                "field_label": "табельный номер",
+            },
+            {
+                "row_key": partial_key,
+                "employee_name": "Петров Пётр",
+                "field": "position",
+                "field_label": "должность",
+            },
+            {
+                "row_key": empty_key,
+                "employee_name": "Сидоров Сергей",
+                "field": "tab_number",
+                "field_label": "табельный номер",
+            },
+            {
+                "row_key": empty_key,
+                "employee_name": "Сидоров Сергей",
+                "field": "department",
+                "field_label": "подразделение",
+            },
+            {
+                "row_key": empty_key,
+                "employee_name": "Сидоров Сергей",
+                "field": "position",
+                "field_label": "должность",
+            },
+        ],
+        "checks": [
+            {
+                "id": "structure",
+                "label": "Структура и заголовки",
+                "status": "ok",
+                "detail": "Лист «График отпусков»: 14 колонок в порядке шаблона · лист «Сводка»",
+            },
+            {
+                "id": "hr",
+                "label": "Кадровые поля",
+                "status": "warning",
+                "detail": "Не заполнено: табельный номер — 2, подразделение — 1, должность — 2",
+            },
+            {
+                "id": "periods",
+                "label": "Периоды и дни",
+                "status": "ok",
+                "detail": "Даты в формате ДД.ММ.ГГГГ, дни — целые числа",
+            },
+            {
+                "id": "statuses",
+                "label": "Статусы и вид отпуска",
+                "status": "ok",
+                "detail": "Вид отпуска «Ежегодный оплачиваемый» · статусы переводятся в подписи 1С",
+            },
+        ],
+    }
+
+    async with db_session_factory() as session:
+        journal_count = (await session.execute(select(func.count()).select_from(ExportJournal))).scalar_one()
+    assert journal_count == 0
+
+
+async def test_format_check_auth_scope_and_validation(
+    client: AsyncClient,
+    anon_client: AsyncClient,
+    employee_client: AsyncClient,
+    auth_client_factory: AuthClientFactory,
+) -> None:
+    """format-check проверяет 401/403/404/422 (включая template=t-7) и фильтрует по responsibility_scope."""
+    await import_calendar_2027(client)
+    assert (await anon_client.get("/api/v1/reports/vacation-schedule/format-check", params={"year": 2027})).status_code == 401
+    assert (await employee_client.get("/api/v1/reports/vacation-schedule/format-check", params={"year": 2027})).status_code == 403
+    assert (
+        await client.get("/api/v1/reports/vacation-schedule/format-check", params={"year": 2027, "template": "t-7"})
+    ).status_code == 422
+    assert (
+        await client.get("/api/v1/reports/vacation-schedule/format-check", params={"year": 2027, "template": "unknown"})
+    ).status_code == 422
+    assert (await client.get("/api/v1/reports/vacation-schedule/format-check")).status_code == 422
+    assert (await client.get("/api/v1/reports/vacation-schedule/format-check", params={"year": 1899})).status_code == 422
+    assert (await client.get("/api/v1/reports/vacation-schedule/format-check", params={"year": 2101})).status_code == 422
+    assert (
+        await client.get(
+            "/api/v1/reports/vacation-schedule/format-check",
+            params={"year": 2027, "control_group_id": 999999},
+        )
+    ).status_code == 404
+
+    role = await create_role(client, "Разработчик")
+    group_a = await create_control_group(client, "Группа А")
+    group_b = await create_control_group(client, "Группа Б")
+
+    emp_a = await create_employee(
+        client,
+        "Орлов",
+        "Олег",
+        "orlov_fc@example.com",
+        tab_number="00101",
+        department="Платформа",
+        position="Инженер",
+    )
+    emp_b = await create_employee(client, "Соколов", "Сергей", "sokolov_fc@example.com")
+    await assign_member_roles(client, group_a["id"], emp_a["id"], [role["id"]])
+    await assign_member_roles(client, group_b["id"], emp_b["id"], [role["id"]])
+    for emp in (emp_a, emp_b):
+        await accrue_year(client, emp["id"], 2027)
+        req = await create_vacation_request(client, emp["id"], "2027-07-01", "2027-07-03")
+        await approve_vacation_request(client, req["id"])
+
+    mgr_a, _ = await auth_client_factory(
+        system_role=SystemRole.MANAGER,
+        create_employee=True,
+        responsibility_scope=ResponsibilityScope.GROUPS,
+        scope_group_ids=[group_a["id"]],
+    )
+
+    assert (
+        await mgr_a.get(
+            "/api/v1/reports/vacation-schedule/format-check",
+            params={"year": 2027, "control_group_id": group_b["id"]},
+        )
+    ).status_code == 403
+    assert (
+        await mgr_a.get(
+            "/api/v1/reports/vacation-schedule/format-check",
+            params={"year": 2027, "control_group_id": 999999},
+        )
+    ).status_code == 404
+
+    scoped_resp = await mgr_a.get(
+        "/api/v1/reports/vacation-schedule/format-check",
+        params={"year": 2027},
+    )
+    assert scoped_resp.status_code == 200
+    scoped_data = scoped_resp.json()
+    assert scoped_data["rows_count"] == 1
+    assert scoped_data["issues_count"] == 0
+    assert scoped_data["is_ok"] is True
+
+    explicit_template_resp = await mgr_a.get(
+        "/api/v1/reports/vacation-schedule/format-check",
+        params={"year": 2027, "template": "1c-zup-3.1", "control_group_id": group_a["id"]},
+    )
+    assert explicit_template_resp.status_code == 200
+    assert explicit_template_resp.json()["rows_count"] == 1
+
+
+async def test_manager_draft_status_filter_returns_empty_without_approved_fallback(
+    client: AsyncClient,
+    auth_client_factory: AuthClientFactory,
+) -> None:
+    """Для manager явный status=draft возвращает пустую выборку без подмены на approved в xlsx и format-check."""
+    await import_calendar_2027(client)
+    emp = await create_employee(
+        client,
+        "Кузнецов",
+        "Кирилл",
+        "kuznetsov_draft@example.com",
+        tab_number="00301",
+        department="Разработка",
+        position="Разработчик",
+    )
+    await accrue_year(client, emp["id"], 2027)
+
+    req_approved = await create_vacation_request(client, emp["id"], "2027-07-01", "2027-07-03")
+    await approve_vacation_request(client, req_approved["id"])
+    req_draft = await create_vacation_request(client, emp["id"], "2027-08-01", "2027-08-02", submit=False)
+    assert req_draft["status"] == "draft"
+
+    mgr_client, _ = await auth_client_factory(
+        system_role=SystemRole.MANAGER,
+        create_employee=True,
+        responsibility_scope=ResponsibilityScope.ALL,
+    )
+
+    # Admin видит черновик при явном status=draft
+    admin_draft_fc = await client.get(
+        "/api/v1/reports/vacation-schedule/format-check",
+        params={"year": 2027, "status": "draft"},
+    )
+    assert admin_draft_fc.status_code == 200
+    assert admin_draft_fc.json()["rows_count"] == 1
+
+    # Manager с одним status=draft получает пустую выборку в format-check и в .xlsx
+    mgr_draft_fc = await mgr_client.get(
+        "/api/v1/reports/vacation-schedule/format-check",
+        params={"year": 2027, "status": "draft"},
+    )
+    assert mgr_draft_fc.status_code == 200
+    assert mgr_draft_fc.json()["rows_count"] == 0
+    assert mgr_draft_fc.json()["issues_count"] == 0
+    assert mgr_draft_fc.json()["is_ok"] is True
+
+    mgr_draft_xlsx = await mgr_client.get(
+        "/api/v1/reports/vacation-schedule.xlsx",
+        params={"year": 2027, "status": "draft"},
+    )
+    assert mgr_draft_xlsx.status_code == 200
+    ws_draft = openpyxl.load_workbook(BytesIO(mgr_draft_xlsx.content))["График отпусков"]
+    assert ws_draft.max_row == 1
+    assert ws_draft.auto_filter.ref == "A1:N1"
+
+    # Manager с status=draft и status=approved получает только approved
+    mgr_mixed_fc = await mgr_client.get(
+        "/api/v1/reports/vacation-schedule/format-check",
+        params=[("year", "2027"), ("status", "draft"), ("status", "approved")],
+    )
+    assert mgr_mixed_fc.status_code == 200
+    assert mgr_mixed_fc.json()["rows_count"] == 1
+
+    mgr_mixed_xlsx = await mgr_client.get(
+        "/api/v1/reports/vacation-schedule.xlsx",
+        params=[("year", "2027"), ("status", "draft"), ("status", "approved")],
+    )
+    assert mgr_mixed_xlsx.status_code == 200
+    ws_mixed = openpyxl.load_workbook(BytesIO(mgr_mixed_xlsx.content))["График отпусков"]
+    assert ws_mixed.max_row == 2
+    assert ws_mixed.cell(row=2, column=12).value == "Согласована"
+
+    # Manager без параметра status по умолчанию получает approved
+    mgr_default_fc = await mgr_client.get(
+        "/api/v1/reports/vacation-schedule/format-check",
+        params={"year": 2027},
+    )
+    assert mgr_default_fc.status_code == 200
+    assert mgr_default_fc.json()["rows_count"] == 1
+
+    mgr_default_xlsx = await mgr_client.get(
+        "/api/v1/reports/vacation-schedule.xlsx",
+        params={"year": 2027},
+    )
+    assert mgr_default_xlsx.status_code == 200
+    ws_default = openpyxl.load_workbook(BytesIO(mgr_default_xlsx.content))["График отпусков"]
+    assert ws_default.max_row == 2
+    assert ws_default.cell(row=2, column=12).value == "Согласована"
+
+
+def _make_export_row(
+    *,
+    request_id: int,
+    period_id: int,
+    start_date: date = date(2027, 7, 1),
+    end_date: date = date(2027, 7, 5),
+    calendar_days: int = 5,
+    vacation_days: int = 5,
+    excluded_holidays: int = 0,
+    status: VacationRequestStatus = VacationRequestStatus.APPROVED,
+) -> VacationScheduleExportRow:
+    """Конструирует валидную строку выгрузки для прямых тестов логики сверки формата."""
+    return VacationScheduleExportRow(
+        request_id=request_id,
+        period_id=period_id,
+        employee_id=1,
+        tab_number="00001",
+        last_name="Иванов",
+        first_name="Иван",
+        middle_name="Иванович",
+        full_name="Иванов Иван Иванович",
+        department="Разработка",
+        position="Инженер",
+        is_active=True,
+        annual_vacation_days=28,
+        control_groups_display="",
+        start_date=start_date,
+        end_date=end_date,
+        calendar_days=calendar_days,
+        vacation_days=vacation_days,
+        excluded_holidays=excluded_holidays,
+        status=status,
+        comment=None,
+    )
+
+
+def test_format_check_periods_and_statuses_warning_branches() -> None:
+    """Прямой тест format-check проверяет warning-ветки periods и statuses без добавления записей в issues."""
+    bad_rows = [
+        _make_export_row(request_id=1, period_id=10, start_date=date(2027, 7, 10), end_date=date(2027, 7, 5)),
+        _make_export_row(request_id=2, period_id=20, calendar_days=0),
+        _make_export_row(request_id=3, period_id=30, vacation_days=-1),
+        _make_export_row(request_id=4, period_id=40, excluded_holidays=-2),
+        _make_export_row(
+            request_id=5,
+            period_id=50,
+            status=cast(VacationRequestStatus, "custom_pending"),
+        ),
+        _make_export_row(
+            request_id=6,
+            period_id=60,
+            status=cast(VacationRequestStatus, "custom_pending"),
+        ),
+        _make_export_row(
+            request_id=7,
+            period_id=70,
+            status=cast(VacationRequestStatus, "legacy_state"),
+        ),
+    ]
+    data = VacationScheduleExportData(
+        year=2027,
+        statuses=(VacationRequestStatus.APPROVED,),
+        control_group_name=None,
+        department=None,
+        rows=bad_rows,
+    )
+
+    result = build_vacation_schedule_1c_format_check(data)
+    assert result.rows_count == 7
+    assert result.issues == []
+    assert result.issues_count == 0
+    assert result.is_ok is False
+
+    checks_by_id = {check.id: check for check in result.checks}
+    assert checks_by_id["structure"].status == "ok"
+    assert checks_by_id["hr"].status == "ok"
+    assert checks_by_id["periods"].status == "warning"
+    assert checks_by_id["periods"].detail == "Проверьте 4 строк с некорректными датами или днями"
+    assert checks_by_id["statuses"].status == "warning"
+    assert checks_by_id["statuses"].detail == "Неизвестный статус заявки: custom_pending, legacy_state"
