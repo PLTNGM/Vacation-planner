@@ -16,15 +16,19 @@
 ### В рамках модуля
 - Расширение модели `Employee` (`employees`), Alembic-миграции, Pydantic-схем и эндпоинтов `/api/v1/employees` полями `tab_number`, `department`, `position` (все опциональные, `NULL` по умолчанию).
 - Поддержка фильтрации `GET /api/v1/employees` по `department` и расширение поиска `q` на `tab_number`, `department`, `position`.
-- Сервис генерации `.xlsx`-книги (на базе `openpyxl`) с двумя листами: плоским листом `График отпусков` (для импорта в 1С) и листом `Сводка` (метаданные + агрегаты по подразделениям и сотрудникам).
-- Новый endpoint `GET /api/v1/reports/vacation-schedule.xlsx` с фильтрами `year`, `control_group_id`, `department`, `status`.
+- Сервис генерации `.xlsx`-книги (на базе `openpyxl`):
+  - шаблон по умолчанию `1c-zup-3.1` — два листа: плоский лист `График отпусков` (14 колонок для импорта в 1С) и лист `Сводка` (метаданные + агрегаты по подразделениям и сотрудникам);
+  - шаблон `t-7` (`#110`) — один табличный лист `График отпусков` по графам унифицированной формы № Т-7 (8 физических столбцов, объединённая шапка `Отпуск`: `с`, `по`, `дней`).
+- Endpoint `GET /api/v1/reports/vacation-schedule.xlsx` с фильтрами `year`, `control_group_id`, `department`, `status`, `template` (`1c-zup-3.1 | t-7`).
+- Endpoint серверной сверки формата `GET /api/v1/reports/vacation-schedule/format-check` для шаблона `1c-zup-3.1` (`#111`).
 
 ### Вне рамок модуля
 - Поле `manager_id` и иерархия руководителей.
-- Отдельные таблицы-справочники подразделений и должностей (`departments`, `positions`).
-- Печатная форма Т-7, массовый импорт сотрудников из Excel (сценарий A3), журнал аудита скачиваний в БД.
+- Отдельные таблицы-справочники подразделений и должностей (`departments`, `positions`). *(Пересмотрено в ADR 0008 / ADR 0009.)*
+- Реквизитная шапка утверждения и блок подписей в печатной форме Т-7.
+- Массовый импорт сотрудников из Excel (сценарий A3). *(Реализован отдельно в `#109` / PR `#130`.)*
 - Поле `vacation_type` в `vacation_requests` (в выгрузке используется константа `Ежегодный оплачиваемый`).
-- Клиентский интерфейс `web/`.
+- Клиентский интерфейс `web/` (переключение карточки сверки `#120` на `format-check` вынесено в отдельный PR).
 
 ### Новая зависимость (`backend/pyproject.toml`)
 - `openpyxl` — генерация `.xlsx` в памяти (`BytesIO`) и чтение в интеграционных тестах.
@@ -73,7 +77,7 @@
 
 ### 4.1. Правила отбора данных
 - **Временной охват (`year`):** обязательный параметр в диапазоне `1900..2100`. Включаются все заявки, календарный период которых пересекается с выбранным годом: `start_date <= date(year, 12, 31) AND end_date >= date(year, 1, 1)`. Даты и снэпшоты дней (`calendar_days`, `vacation_days`, `excluded_holidays`) выгружаются **как есть, без обрезки по 31 декабря**.
-- **Статус заявки (`status`):** опциональный повторяемый query-параметр (`list[VacationRequestStatus]`). Если не передан или передан пустой список — по умолчанию используется `["approved"]`; дубликаты убираются с сохранением порядка.
+- **Статус заявки (`status`):** опциональный повторяемый query-параметр (`list[VacationRequestStatus]`). Если не передан или передан пустой список — по умолчанию используется `["approved"]`; дубликаты убираются с сохранением порядка. Для роли `manager` статус `draft` всегда исключается из выборки отчёта (`exclude_drafts = True`): если `manager` явно передал только `status=draft` и эффективный список статусов опустел, возвращается пустая выборка (без тихой подмены на `approved`).
 - **Контрольная группа (`control_group_id`):** опциональный `int >= 1`. Если группа с таким ID не найдена в БД → `404 Not Found` (архивная группа `is_active = false` допустима и не вызывает ошибку). При указании `control_group_id` в выборку попадают только заявки сотрудников, состоящих в этой группе (`EXISTS` по `group_role_assignments`).
 - **Подразделение (`department`):** опциональный `str`. После `.strip()`, если непустой, фильтрует сотрудников по `LOWER(employees.department) = LOWER(:department)`. Если подходящих сотрудников нет — возвращается пустой `.xlsx` (`200 OK`).
 - **Архивные сотрудники:** включаются в выгрузку на общих основаниях, если их заявки удовлетворяют выбранным фильтрам (год, статус, группа, подразделение).
@@ -139,6 +143,43 @@
    - `Начислено за {year}` (сумма `days_delta` по `entry_type = 'annual_accrual'` и `accrual_year = year`, или `0`)
    - `Текущий доступный баланс` (`available_balance` из `get_balance_aggregates`, или `0`)
 
+### 4.4. Печатная форма № Т-7 (`template=t-7`, `#110`)
+- Используются те же правила отбора данных, `responsibility_scope`, детерминированная сортировка и запрет обрезки переходящих периодов (п. 4.1).
+- В книге создаётся **один** лист `График отпусков` без реквизитной шапки утверждения/подписей и без листа `Сводка`.
+- Контрольные группы, роли, вид отпуска, статусы заявок/сотрудников, `vacation_days` и `excluded_holidays` не выгружаются.
+- Шапка двустрочная (8 физических столбцов, 6 логических граф Т-7), с переносом по словам, заливкой/жирным шрифтом и границами ячеек таблицы:
+
+| Колонка | Объединение шапки | Заголовок | Тип в Excel / Формат | Источник / Правило формирования |
+| --- | --- | --- | --- | --- |
+| `A` | `A1:A2` | `Табельный номер` | Текст (`@`) | `employee.tab_number` или `""` |
+| `B` | `B1:B2` | `Фамилия И.О.` | Текст | `last_name` + инициалы без пробела (`Иванов И.И.`, без отчества `Иванов И.`) |
+| `C` | `C1:C2` | `Структурное подразделение` | Текст | `employee.department` или `""` |
+| `D` | `D1:D2` | `Должность (специальность, профессия)` | Текст | `employee.position` или `""` |
+| `E` | `E1:G1` (`Отпуск`), `E2` | `с` | Дата (`DD.MM.YYYY`) | Нативный `date` из `period.start_date` |
+| `F` | `E1:G1` (`Отпуск`), `F2` | `по` | Дата (`DD.MM.YYYY`) | Нативный `date` из `period.end_date` |
+| `G` | `E1:G1` (`Отпуск`), `G2` | `дней` | Целое (`0`) | `period.calendar_days` |
+| `H` | `H1:H2` | `Примечание` | Текст | `request.comment` или `""` |
+
+- `freeze_panes = "A3"`, автофильтр на строке 2: `A2:H{N+2}` (при `0` строках данных — `A2:H2`).
+- При пустой выборке возвращается `200 OK` с двустрочной шапкой.
+
+### 4.5. Запись шаблона в журнал выгрузок (`export_journal`)
+- Миграция БД не требуется: колонка `export_journal.template` (`VARCHAR(50) NOT NULL`, без `CHECK`) вмещает обе подписи.
+- Для `template=1c-zup-3.1` сохраняется `"1С: ЗУП 3.1"`, имя файла `vacation-schedule-{year}.xlsx`, в `download_url` параметр `template` не добавляется (обратная совместимость).
+- Для `template=t-7` сохраняется `"Унифицированная форма № Т-7"`, имя файла `vacation-schedule-t7-{year}.xlsx`, в `download_url` обязательно добавляется `template=t-7`.
+
+### 4.6. Серверная сверка формата 1С: ЗУП 3.1 (`format-check`, `#111`)
+- Read-only проверка выполняется по той же отфильтрованной выборке заявок и в том же `responsibility_scope`, что и скачивание `.xlsx`; запись в `export_journal` **не создаётся**.
+- Поддерживается только `template=1c-zup-3.1`; передача `template=t-7` или неизвестного кода возвращает `422 Unprocessable Entity`.
+- Текущие правила формата `1c-zup-3.1` сохраняются без изменений: 14 колонок + лист `Сводка`, нативный `date` с `number_format = "DD.MM.YYYY"`, `tab_number` с `@`, пустые строковые поля записываются как `""` (при обратном чтении пустых ячеек `openpyxl` возвращает `None`).
+- Проверки (`checks[]`, `status: "ok" | "warning"`):
+  1. `structure` — `14` колонок листа `График отпусков` и лист `Сводка` (`ok`).
+  2. `hr` — незаполненные `tab_number`, `department`, `position` (`warning` при наличии пропусков; каждое пустое поле добавляется в `issues[]`).
+  3. `periods` — `start_date <= end_date`, `calendar_days > 0`, `vacation_days >= 0`, `excluded_holidays >= 0` (`warning` при нарушениях; в `issues[]` не включается).
+  4. `statuses` — присутствие всех статусов в `REQUEST_STATUS_LABELS` (`warning` при неизвестном статусе).
+- `issues[]` содержит только пропуски кадровых полей (`field`: `"tab_number" | "department" | "position"` в `snake_case`, `row_key`: `"{request_id}-{period_id}"`).
+- `issues_count = len(issues)`; `is_ok = all(check.status == "ok" for check in checks)`.
+
 ---
 
 ## 5. REST API и OpenAPI-контракт
@@ -167,15 +208,64 @@ EmployeeResponse:
 
 Также обновляется `GET /api/v1/employees`: добавляется query-параметр `department: str | None = None`.
 
-### 5.2. Новый endpoint выгрузки отчёта
+### 5.2. Эндпоинты отчётов
 
 | Метод и путь | Тег | Назначение | Параметры Query | Коды ответов |
 | --- | --- | --- | --- | --- |
-| `GET /api/v1/reports/vacation-schedule.xlsx` | `reports` | Скачать график отпусков в `.xlsx` для 1С и сводку | `year: int (1900..2100)`, `control_group_id: int \| None`, `department: str \| None`, `status: list[VacationRequestStatus] \| None` | `200`, `404`, `422` |
+| `GET /api/v1/reports/vacation-schedule.xlsx` | `reports` | Скачать график отпусков в `.xlsx` (`1c-zup-3.1` или `t-7`) | `year: int (1900..2100)`, `control_group_id: int \| None`, `department: str \| None`, `status: list[VacationRequestStatus] \| None`, `template: ReportTemplate = "1c-zup-3.1"` | `200`, `401`, `403`, `404`, `422` |
+| `GET /api/v1/reports/vacation-schedule/format-check` | `reports` | Серверная сверка выборки с форматом `1c-zup-3.1` (без записи в журнал) | `year: int (1900..2100)`, `control_group_id: int \| None`, `department: str \| None`, `status: list[VacationRequestStatus] \| None`, `template: ReportTemplate = "1c-zup-3.1"` | `200`, `401`, `403`, `404`, `422` |
 
-**Заголовки ответа `200 OK`:**
+`ReportTemplate` — строгий `StrEnum` со значениями `"1c-zup-3.1"` и `"t-7"`. Неизвестное значение `template` в обоих эндпоинтах возвращает `422 Unprocessable Entity`; в `format-check` значение `"t-7"` также возвращает `422`.
+
+**Заголовки ответа `200 OK` для `vacation-schedule.xlsx`:**
 - `Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`
-- `Content-Disposition: attachment; filename="vacation-schedule-{year}.xlsx"`
+- `Content-Disposition: attachment; filename="vacation-schedule-{year}.xlsx"` (для `1c-zup-3.1`)
+- `Content-Disposition: attachment; filename="vacation-schedule-t7-{year}.xlsx"` (для `t-7`)
+
+**Ответ `200 OK` для `vacation-schedule/format-check`:**
+```json
+{
+  "columns_count": 14,
+  "sheets": ["График отпусков", "Сводка"],
+  "rows_count": 1,
+  "issues_count": 1,
+  "is_ok": false,
+  "issues": [
+    {
+      "row_key": "10-100",
+      "employee_name": "Кузнецова Анна Ивановна",
+      "field": "tab_number",
+      "field_label": "табельный номер"
+    }
+  ],
+  "checks": [
+    {
+      "id": "structure",
+      "label": "Структура и заголовки",
+      "status": "ok",
+      "detail": "Лист «График отпусков»: 14 колонок в порядке шаблона · лист «Сводка»"
+    },
+    {
+      "id": "hr",
+      "label": "Кадровые поля",
+      "status": "warning",
+      "detail": "Не заполнено: табельный номер — 1"
+    },
+    {
+      "id": "periods",
+      "label": "Периоды и дни",
+      "status": "ok",
+      "detail": "Даты в формате ДД.ММ.ГГГГ, дни — целые числа"
+    },
+    {
+      "id": "statuses",
+      "label": "Статусы и вид отпуска",
+      "status": "ok",
+      "detail": "Вид отпуска «Ежегодный оплачиваемый» · статусы переводятся в подписи 1С"
+    }
+  ]
+}
+```
 
 ---
 
@@ -218,3 +308,20 @@ Epic-issue: `#34`.
   - добавление листа `Сводка` в генератор `.xlsx` строго по выборке первого листа (блок параметров выгрузки в UTC, таблица «По подразделениям» с группой `Без подразделения` в конце, таблица «По сотрудникам»);
   - пакетная загрузка годовых начислений (`annual_accrual` за `year`) и сквозного баланса через `get_balance_aggregates` (`0` при отсутствии записей);
   - расширение сквозных HTTP-тестов в `backend/tests/vacation_schedule_export/` для проверки второго листа, согласованности агрегатов между листами, группы `Без подразделения`, нулевых балансов и пустой выборки.
+
+### Тикет 4 (`#110`). Генерация печатной формы Т-7 в Excel
+- **Связано (web):** `#119`.
+- **Объём работ:**
+  - `StrEnum` `ReportTemplate` (`1c-zup-3.1 | t-7`, по умолчанию `1c-zup-3.1`), строгий `422` на неизвестное значение;
+  - генератор листа `График отпусков` для `t-7` по п. 4.4 (`A1:H{N+2}`, объединённая шапка `Отпуск` → `с`, `по`, `дней`, `Фамилия И.О.`, `calendar_days`, `comment`, `freeze_panes = "A3"`, автофильтр `A2:H{N+2}`, `200 OK` на пустой выборке, без обрезки переходящих периодов);
+  - имя файла `vacation-schedule-t7-{year}.xlsx`, подпись `"Унифицированная форма № Т-7"` в `export_journal.template` и `template=t-7` в `download_url`;
+  - тесты в `backend/tests/vacation_schedule_export/` и `backend/tests/export_journal/`.
+
+### Тикет 5 (`#111`). Сверка и адаптация формата выгрузки под 1С: ЗУП 3.1
+- **Связано (web):** `#120`.
+- **Объём работ:**
+  - исправление обработки `status=draft` для `manager`: пустая выборка без тихой подмены на `approved` (при сохранении `exclude_drafts = True`);
+  - добавление `request_id` и `period_id` в `VacationScheduleExportRow` (для `row_key = "{request_id}-{period_id}"`; прямых конструкторов в тестах нет);
+  - endpoint `GET /api/v1/reports/vacation-schedule/format-check` по п. 4.6 и п. 5.2 (`manager+`, тот же `responsibility_scope`, без записи в `export_journal`, `template=t-7` → `422`, `checks[].status: "ok" | "warning"`, `issues[].field` в `snake_case`, `issues` только по кадровым полям, `is_ok` = все проверки `ok`);
+  - переключение карточки `#120` в `web/` на `format-check` вынесено в отдельный PR;
+  - тесты в `backend/tests/vacation_schedule_export/` (структура, `hr`-пропуски, `periods`, `statuses`, `scope`, `401/403/404/422`, отсутствие записи в `export_journal`, `manager` + `status=draft`).
