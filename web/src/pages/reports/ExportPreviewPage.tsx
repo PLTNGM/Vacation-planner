@@ -5,7 +5,6 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useSelectedYear } from "@/app/providers/useSelectedYear";
 import { useToast } from "@/app/providers/useToast";
 import {
-  buildReport1cFormatCheck,
   buildReport1cRows,
   parseReportFilters,
   Report1cFormatCheckCard,
@@ -14,6 +13,7 @@ import {
   statusLabelFor,
   T7PreviewTable,
   templateLabelFor,
+  useReport1cFormatCheck,
   useReportData,
   useReportExport,
 } from "@/features/export-to-excel";
@@ -47,10 +47,9 @@ export function ExportPreviewPage() {
     () => (isOneCTemplate ? buildReport1cRows(dataset.rows, groupMemberships) : []),
     [dataset.rows, groupMemberships, isOneCTemplate],
   );
-  const oneCFormatCheck = useMemo(
-    () => buildReport1cFormatCheck(oneCRows),
-    [oneCRows],
-  );
+  const oneCFormatCheck = useReport1cFormatCheck(filters, {
+    enabled: isOneCTemplate,
+  });
 
   const pendingWarning =
     !isLoading && !isError && filters.statusFilter === "approved" && dataset.pendingCount > 0;
@@ -123,7 +122,13 @@ export function ExportPreviewPage() {
 
       {isOneCTemplate && !isLoading && !isError ? (
         <div className="mt-3">
-          <Report1cFormatCheckCard check={oneCFormatCheck} />
+          <Report1cFormatCheckCard
+            check={oneCFormatCheck.check}
+            isLoading={oneCFormatCheck.isLoading}
+            isError={oneCFormatCheck.isError}
+            errorMessage={oneCFormatCheck.errorMessage}
+            onRetry={oneCFormatCheck.retry}
+          />
         </div>
       ) : null}
 

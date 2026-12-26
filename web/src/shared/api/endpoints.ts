@@ -92,6 +92,8 @@ export const endpoints = {
   },
   reports: {
     vacationScheduleXlsx: "/reports/vacation-schedule.xlsx",
+    /** Серверная сверка формата выгрузки 1С: ЗУП 3.1 (#111, #120). */
+    vacationScheduleFormatCheck: "/reports/vacation-schedule/format-check",
     /** Контракт серверного журнала выгрузок (R6, ожидает backend-реализации). */
     exportJournal: "/reports/export-journal",
   },

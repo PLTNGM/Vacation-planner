@@ -1,4 +1,9 @@
-import type { ExportJournalEntryResponse, ReportTemplateCode } from "@/entities/report";
+import type {
+  ExportJournalEntryResponse,
+  Report1cFormatIssueFieldApi,
+  ReportTemplateCode,
+  VacationScheduleFormatCheckResponse,
+} from "@/entities/report";
 import type {
   ControlGroupListItemResponse,
   EmployeeResponse,
@@ -208,104 +213,36 @@ export type Report1cFormatCheck = {
   checks: readonly Report1cFormatCheckItem[];
 };
 
-const REPORT_1C_HR_FIELDS: readonly {
-  field: Report1cFormatIssueField;
-  label: string;
-  value: (row: Report1cRow) => string;
-}[] = [
-  { field: "tabNumber", label: "табельный номер", value: (row) => row.tabNumber },
-  { field: "department", label: "подразделение", value: (row) => row.department },
-  { field: "position", label: "должность", value: (row) => row.position },
-];
+const FORMAT_ISSUE_FIELD_MAP: Readonly<
+  Record<Report1cFormatIssueFieldApi, Report1cFormatIssueField>
+> = {
+  tab_number: "tabNumber",
+  department: "department",
+  position: "position",
+};
 
-/**
- * Локальная сверка данных с эталонным форматом 1С: ЗУП 3.1 (#120).
- * Пока бэкенд не отдаёт серверную проверку (issue #111), проверка считается на клиенте.
- */
-export function buildReport1cFormatCheck(
-  rows: readonly Report1cRow[],
+/** Преобразует ответ серверной сверки формата 1С: ЗУП 3.1 (#111, #120) в модель UI. */
+export function mapServerFormatCheck(
+  response: VacationScheduleFormatCheckResponse,
 ): Report1cFormatCheck {
-  const issues: Report1cFormatIssue[] = [];
-  for (const row of rows) {
-    for (const field of REPORT_1C_HR_FIELDS) {
-      if (!field.value(row)) {
-        issues.push({
-          rowKey: row.key,
-          employeeName: row.fullName,
-          field: field.field,
-          fieldLabel: field.label,
-        });
-      }
-    }
-  }
-
-  const hrCounts = REPORT_1C_HR_FIELDS.map((field) => ({
-    label: field.label,
-    count: issues.filter((issue) => issue.field === field.field).length,
-  })).filter((item) => item.count > 0);
-  const hrStatus = issues.length > 0 ? "warning" : "ok";
-
-  const badPeriods = rows.filter(
-    (row) =>
-      !row.startDate ||
-      !row.endDate ||
-      row.calendarDays <= 0 ||
-      row.vacationDays < 0 ||
-      row.excludedHolidays < 0,
-  );
-
-  const unknownStatuses = Array.from(
-    new Set(
-      rows
-        .filter((row) => !(row.row.request.status in REPORT_1C_REQUEST_STATUS_LABELS))
-        .map((row) => row.row.request.status),
-    ),
-  );
-
-  const checks: Report1cFormatCheckItem[] = [
-    {
-      id: "structure",
-      label: "Структура и заголовки",
-      status: "ok",
-      detail: `Лист «График отпусков»: ${REPORT_1C_COLUMNS.length} колонок в порядке шаблона · лист «Сводка»`,
-    },
-    {
-      id: "hr",
-      label: "Кадровые поля",
-      status: hrStatus,
-      detail:
-        hrCounts.length > 0
-          ? `Не заполнено: ${hrCounts.map((item) => `${item.label} — ${item.count}`).join(", ")}`
-          : "Табельный номер, подразделение и должность заполнены у всех строк",
-    },
-    {
-      id: "periods",
-      label: "Периоды и дни",
-      status: badPeriods.length > 0 ? "warning" : "ok",
-      detail:
-        badPeriods.length > 0
-          ? `Проверьте ${badPeriods.length} строк с некорректными датами или днями`
-          : "Даты в формате ДД.ММ.ГГГГ, дни — целые числа",
-    },
-    {
-      id: "statuses",
-      label: "Статусы и вид отпуска",
-      status: unknownStatuses.length > 0 ? "warning" : "ok",
-      detail:
-        unknownStatuses.length > 0
-          ? `Неизвестный статус заявки: ${unknownStatuses.join(", ")}`
-          : `Вид отпуска «${REPORT_1C_VACATION_TYPE}» · статусы переводятся в подписи 1С`,
-    },
-  ];
-
   return {
-    columnsCount: REPORT_1C_COLUMNS.length,
-    sheets: ["График отпусков", "Сводка"],
-    rowsCount: rows.length,
-    issues,
-    issuesCount: issues.length,
-    isOk: checks.every((check) => check.status === "ok"),
-    checks,
+    columnsCount: response.columns_count,
+    sheets: response.sheets,
+    rowsCount: response.rows_count,
+    issuesCount: response.issues_count,
+    isOk: response.is_ok,
+    issues: response.issues.map((issue) => ({
+      rowKey: issue.row_key,
+      employeeName: issue.employee_name,
+      field: FORMAT_ISSUE_FIELD_MAP[issue.field],
+      fieldLabel: issue.field_label,
+    })),
+    checks: response.checks.map((item) => ({
+      id: item.id,
+      label: item.label,
+      status: item.status,
+      detail: item.detail,
+    })),
   };
 }
 

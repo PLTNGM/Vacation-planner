@@ -27,14 +27,77 @@ function groupIssuesByRow(issues: readonly Report1cFormatIssue[]) {
 }
 
 type Report1cFormatCheckCardProps = {
-  check: Report1cFormatCheck;
+  check: Report1cFormatCheck | null;
+  isLoading?: boolean;
+  isError?: boolean;
+  errorMessage?: string | null;
+  onRetry?: () => void;
 };
 
 /**
- * A10 · сверка данных с эталонным форматом 1С: ЗУП 3.1 (#120).
- * Проверка выполняется на клиенте до появления серверного валидатора (issue #111).
+ * A10 · сверка данных с эталонным форматом 1С: ЗУП 3.1 (#111, #120).
  */
-export function Report1cFormatCheckCard({ check }: Report1cFormatCheckCardProps) {
+export function Report1cFormatCheckCard({
+  check,
+  isLoading = false,
+  isError = false,
+  errorMessage = null,
+  onRetry,
+}: Report1cFormatCheckCardProps) {
+  if (isLoading) {
+    return (
+      <section
+        aria-label="Сверка формата 1С: ЗУП 3.1"
+        aria-busy="true"
+        className="flex w-full shrink-0 flex-col rounded-card border border-line bg-surface px-6 py-4"
+      >
+        <h2 className="text-[16px] leading-[19px] font-bold text-ink">
+          Сверка формата 1С: ЗУП 3.1
+        </h2>
+        <p
+          role="status"
+          aria-label="Загрузка сверки формата 1С"
+          className="mt-1.5 text-[11px] leading-[14px] text-muted"
+        >
+          Проверяем формат данных…
+        </p>
+      </section>
+    );
+  }
+
+  if (isError) {
+    return (
+      <section
+        aria-label="Сверка формата 1С: ЗУП 3.1"
+        className="flex w-full shrink-0 flex-col rounded-card border border-line bg-surface px-6 py-4"
+      >
+        <h2 className="text-[16px] leading-[19px] font-bold text-ink">
+          Сверка формата 1С: ЗУП 3.1
+        </h2>
+        <div
+          role="alert"
+          className="mt-3 flex min-h-11 shrink-0 items-center justify-between gap-3 rounded-[10px] border border-danger-border bg-danger-soft px-3.5 py-2.5 text-[11.5px] leading-[15px] text-danger"
+        >
+          <span>
+            Не удалось выполнить сверку формата 1С
+            {errorMessage ? `: ${errorMessage}` : ""}
+          </span>
+          {onRetry ? (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="shrink-0 font-semibold underline"
+            >
+              Повторить
+            </button>
+          ) : null}
+        </div>
+      </section>
+    );
+  }
+
+  if (!check) return null;
+
   const issueRows = groupIssuesByRow(check.issues);
   const shownIssues = issueRows.slice(0, 5);
   const hiddenIssuesCount = issueRows.length - shownIssues.length;
