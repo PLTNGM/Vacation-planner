@@ -1,11 +1,13 @@
 from datetime import UTC, date, datetime, timedelta
 
+import pytest
 from httpx import AsyncClient
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.models.account import ResponsibilityScope, SystemRole
 from src.models.planning_campaign import CampaignStatus, PlanningCampaign
+from src.services import vacation_requests as vacation_requests_service
 from tests.conftest import AuthClientFactory
 from tests.vacation_requests_and_balances._helpers import accrue_year, create_employee, get_vacation_balance
 
@@ -186,6 +188,7 @@ async def test_revision_patch_and_resubmit_rules_and_flag_reset(
     client: AsyncClient,
     auth_client_factory: AuthClientFactory,
     db_session_factory: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """В revision PATCH не задваивает резерв и ловит самопересечения; submit сбрасывает флаги и учитывает окна кампании."""
     emp_client, emp_acc = await auth_client_factory(system_role=SystemRole.EMPLOYEE, create_employee=True)
@@ -257,7 +260,15 @@ async def test_revision_patch_and_resubmit_rules_and_flag_reset(
     assert patched.json()["total_vacation_days"] == 16
 
     # Активная кампания с закрытым окном приёма, но открытым окном согласования, и max_periods=2.
-    today = date.today()
+    # Фиксируем today внутри 2026 года, чтобы тест не зависел от системной даты на стыке лет.
+    today = date(2026, 6, 15)
+
+    class _FrozenDate(date):
+        @classmethod
+        def today(cls) -> "_FrozenDate":
+            return cls(today.year, today.month, today.day)
+
+    monkeypatch.setattr(vacation_requests_service, "date", _FrozenDate)
     async with db_session_factory() as session:
         session.add(
             PlanningCampaign(
