@@ -144,6 +144,31 @@ const requests: VacationRequestResponse[] = [
   makeRequest(4, 1, "Кузнецова Анна Ивановна", "2027-03-01", "2027-03-14", "approved"),
 ];
 
+const controlGroupDetail = {
+  ...groups[0],
+  members: [
+    {
+      employee_id: 1,
+      last_name: "Кузнецова",
+      first_name: "Анна",
+      middle_name: "Ивановна",
+      full_name: "Кузнецова Анна Ивановна",
+      is_active: true,
+      roles: [{ id: 1, name: "Аналитик", color: "#6B768F" }],
+    },
+    {
+      employee_id: 3,
+      last_name: "Соколов",
+      first_name: "Дмитрий",
+      middle_name: "Олегович",
+      full_name: "Соколов Дмитрий Олегович",
+      is_active: true,
+      roles: [{ id: 2, name: "Программист", color: "#2D6BFF" }],
+    },
+  ],
+  role_summary: [],
+};
+
 function renderReports(initialEntry = "/admin/reports") {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -173,6 +198,8 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
   const exportRequests: string[] = [];
   const journalPostRequests: string[] = [];
   let serverJournalItems: Record<string, unknown>[] = [];
+  let employeesData: EmployeeResponse[] = employees;
+  let requestsData: VacationRequestResponse[] = requests;
   let journalHandler:
     | ((url: URL, init?: RequestInit) => Promise<Response> | Response)
     | null = null;
@@ -200,6 +227,8 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
     exportRequests.length = 0;
     journalPostRequests.length = 0;
     serverJournalItems = [];
+    employeesData = employees;
+    requestsData = requests;
     journalHandler = null;
     window.localStorage.clear();
     vi.stubGlobal("fetch", fetchMock);
@@ -215,7 +244,12 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
       const url = new URL(String(input), "http://localhost");
       if (url.pathname === "/api/v1/employees") {
         return Promise.resolve(
-          jsonResponse({ items: employees, total: employees.length, limit: 200, offset: 0 }),
+          jsonResponse({
+            items: employeesData,
+            total: employeesData.length,
+            limit: 200,
+            offset: 0,
+          }),
         );
       }
       if (url.pathname === "/api/v1/departments") {
@@ -244,6 +278,9 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
           ]),
         );
       }
+      if (url.pathname === "/api/v1/control-groups/10") {
+        return Promise.resolve(jsonResponse(controlGroupDetail));
+      }
       if (url.pathname === "/api/v1/control-groups") {
         return Promise.resolve(
           jsonResponse({ items: groups, total: groups.length, limit: 200, offset: 0 }),
@@ -251,7 +288,12 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
       }
       if (url.pathname === "/api/v1/vacation-requests") {
         return Promise.resolve(
-          jsonResponse({ items: requests, total: requests.length, limit: 200, offset: 0 }),
+          jsonResponse({
+            items: requestsData,
+            total: requestsData.length,
+            limit: 200,
+            offset: 0,
+          }),
         );
       }
       if (url.pathname === "/api/v1/reports/vacation-schedule.xlsx") {
@@ -350,7 +392,7 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
     expect(countBox).toHaveTextContent("2 строки");
   });
 
-  it("переходит к предпросмотру Т-7, формирует Excel и сохраняет запись в журнале", async () => {
+  it("переходит к предпросмотру 1С: ЗУП 3.1, формирует Excel и сохраняет запись в журнале", async () => {
     renderReports();
     await waitFor(() => {
       expect(screen.getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
@@ -363,11 +405,24 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
       ).toBeInTheDocument();
     });
 
-    await waitFor(() => {
-      expect(screen.getByText("Кузнецова А.И.")).toBeInTheDocument();
+    const previewTable = await screen.findByRole("region", {
+      name: "График отпусков 1С: ЗУП 3.1",
     });
-    expect(screen.getByText("Соколов Д.О.")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(within(previewTable).getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
+    });
+    expect(within(previewTable).getByText("Соколов Дмитрий Олегович")).toBeInTheDocument();
+    expect(within(previewTable).getByText("Контрольные группы (роли)")).toBeInTheDocument();
+    expect(within(previewTable).getAllByText("Ежегодный оплачиваемый")).toHaveLength(2);
+    expect(within(previewTable).getByText("Платёжный контур (Аналитик)")).toBeInTheDocument();
+    expect(within(previewTable).getAllByText("Согласована")).toHaveLength(2);
     expect(screen.getByText("1 заявка ещё не согласована")).toBeInTheDocument();
+    const formatCheck = screen.getByRole("region", {
+      name: "Сверка формата 1С: ЗУП 3.1",
+    });
+    expect(formatCheck).toHaveTextContent("Формат соответствует шаблону");
+    expect(formatCheck).toHaveTextContent("14 колонок");
+    expect(formatCheck).toHaveTextContent("Табельный номер, подразделение и должность заполнены");
     const paramsCard = screen.getByRole("region", { name: "Параметры выгрузки" });
     expect(paramsCard).toHaveTextContent("1С: ЗУП 3.1");
     expect(paramsCard).toHaveTextContent("Плоский график и лист «Сводка»");
@@ -563,6 +618,13 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
     const paramsCard = screen.getByRole("region", { name: "Параметры выгрузки" });
     expect(paramsCard).toHaveTextContent("Унифицированная форма № Т-7");
     expect(paramsCard).toHaveTextContent("Печатная форма «График отпусков»");
+    const t7Table = await screen.findByRole("region", { name: "График отпусков" });
+    await waitFor(() => {
+      expect(within(t7Table).getByText("Кузнецова А.И.")).toBeInTheDocument();
+    });
+    expect(
+      screen.queryByRole("region", { name: "Сверка формата 1С: ЗУП 3.1" }),
+    ).not.toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Сформировать Excel" }));
     await waitFor(() => {
@@ -589,5 +651,47 @@ describe("ReportsPage / ExportPreviewPage (A10)", () => {
     await userEvent.click(within(lastCard).getByRole("button", { name: "Журнал выгрузок" }));
     const journalDialog = await screen.findByRole("dialog", { name: "Журнал выгрузок" });
     expect(journalDialog).toHaveTextContent("Унифицированная форма № Т-7");
+  });
+
+  it("сверяет формат 1С: ЗУП 3.1 и предупреждает о незаполненных кадровых полях (#120)", async () => {
+    employeesData = [
+      ...employees,
+      {
+        id: 4,
+        last_name: "Иванов",
+        first_name: "Пётр",
+        middle_name: "Сергеевич",
+        full_name: "Иванов Пётр Сергеевич",
+        email: "ivanov@vacation.ru",
+        tab_number: null,
+        department: "ИТ",
+        position: null,
+        annual_vacation_days: 28,
+        is_active: true,
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      },
+    ];
+    requestsData = [
+      ...requests,
+      makeRequest(5, 4, "Иванов Пётр Сергеевич", "2026-08-01", "2026-08-14", "approved"),
+    ];
+
+    renderReports("/admin/reports/export/preview?year=2026&template=1c-zup-3.1");
+
+    const previewTable = await screen.findByRole("region", {
+      name: "График отпусков 1С: ЗУП 3.1",
+    });
+    await waitFor(() => {
+      expect(within(previewTable).getByText("Иванов Пётр Сергеевич")).toBeInTheDocument();
+    });
+
+    const formatCheck = screen.getByRole("region", {
+      name: "Сверка формата 1С: ЗУП 3.1",
+    });
+    expect(formatCheck).toHaveTextContent("Замечаний: 2");
+    expect(formatCheck).toHaveTextContent("Не заполнено: табельный номер — 1, должность — 1");
+    expect(formatCheck).toHaveTextContent("Иванов Пётр Сергеевич — не заполнено: табельный номер, должность");
+    expect(formatCheck).toHaveTextContent("Заполните кадровые поля в карточках сотрудников");
   });
 });
