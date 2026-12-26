@@ -64,12 +64,16 @@
 
 ## 4. Импорт сотрудников (A3)
 
-**Статус:** интерфейс работает на демонстрационных данных; реальный парсинг файла не подключён.
+**Статус:** фронтенд подключён к реальным эндпоинтам (issue #118).
 
-Сейчас при выборе любого валидного `.xlsx`/`.csv` подставляется `defaultImportPreview` (248 строк, 21 новая, 218 обновляемых, 9 ошибок) — это мок. Скачивание шаблона также формируется на клиенте.
+Используемые запросы:
+- `GET /api/v1/employees/import/template` — скачивание шаблона `.xlsx` (`Blob` + имя из `Content-Disposition`);
+- `POST /api/v1/employees/import/preview` — `multipart/form-data` с полем `file`, `200` с `EmployeeImportPreviewResponse` (`import_id`, `status: "preview"`, `total_rows`, `new_rows`, `existing_rows`, `error_rows`, `mode_stats` по режимам `add | update | merge` со счётчиками `create/update/unchanged/skip_by_mode/error`, `ignored_columns`, `new_departments`, `new_positions`, `errors[]` с реальным номером строки файла, ФИО, табельным и проблемой, `errors_truncated`, `created_at`, `expires_at`); `413` — файл > 5 МБ, `422` — неверный формат/структура/пустой файл/> 10 000 строк;
+- `POST /api/v1/employees/import/confirm` — JSON `{ import_id, mode }`, `200` с `EmployeeImportConfirmResponse` (`created`, `updated`, `unchanged`, `skipped_by_mode`, `error_rows`, `created_departments`, `created_positions`, `protocol_url`); `404` — сессия не найдена, `409` — сессия истекла, уже завершена или ни одна строка не применена (тело `{ detail, import_id }`, протокол остаётся доступен);
+- `GET /api/v1/employees/import/{id}/protocol` — CSV-протокол всех строк сессии (`409` для незавершённого предпросмотра);
+- `GET /api/v1/employees/import/{id}` — карточка сессии для перехода по ссылке из уведомлений (`/admin/employees/import?import_id={id}`).
 
-Для подключения бэкенда требуются:
-- `POST /api/v1/employees/import/preview` (`multipart/form-data`, поле `file`) — разбор `.xlsx`/`.csv`, проверка колонок и строк, возврат статистики (`total_rows`, `new_rows`, `updated_rows`, `error_rows`, `errors[]` с номером строки, ФИО, табельным номером и текстом ошибки) и режима (`add | update | merge`);
-- `POST /api/v1/employees/import/confirm` — применение импорта с выбранным режимом, возврат итогов и протокола;
-- при необходимости `GET /api/v1/employees/import/template` — выдача шаблона `.xlsx` с сервера;
-- ограничения: файл до 5 МБ, форматы `.xlsx`/`.csv`, дубли email и табельного номера, обязательные ФИО/email, корректная норма отпуска.
+Поведение интерфейса:
+- предпросмотр → выбор режима без повторной загрузки: плитки и итог пересчитываются из `mode_stats`;
+- подтверждение показывает результат (`created/updated/unchanged/skipped_by_mode/error_rows`, созданные подразделения и должности) и позволяет скачать протокол;
+- клиент валидирует расширение (`.xlsx` / `.csv`) и размер до 5 МБ; ошибки `413/422/403/404/409` выводятся тостом и inline-сообщением.

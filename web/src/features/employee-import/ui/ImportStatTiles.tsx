@@ -1,38 +1,38 @@
+import type { EmployeeImportModeStats } from "@/shared/api/types";
 import { cn } from "@/shared/lib/cn";
 
-import type { ImportPreview } from "../model/import-data";
-
 type ImportStatTilesProps = {
-  preview: ImportPreview;
+  totalRows: number;
+  stats: EmployeeImportModeStats;
 };
 
 /**
- * Сводка предпросмотра (A3): всего строк, новые, обновляемые и строки с ошибками.
- * Размер плитки повторяет макет — `228 × 69`, подпись стоит в строку со значением.
+ * Сводка предпросмотра (A3) для выбранного режима: всего строк, новые,
+ * обновляемые и строки с ошибками. Размер плитки повторяет макет — `228 × 69`.
  */
-export function ImportStatTiles({ preview }: ImportStatTilesProps) {
+export function ImportStatTiles({ totalRows, stats }: ImportStatTilesProps) {
   const tiles = [
     {
       label: "Всего строк",
-      value: preview.totalRows,
+      value: totalRows,
       caption: "в файле",
       tone: "neutral" as const,
     },
     {
       label: "Новые",
-      value: preview.newRows,
+      value: stats.create,
       caption: "будут созданы",
       tone: "neutral" as const,
     },
     {
       label: "Обновление",
-      value: preview.updatedRows,
-      caption: "совпали по табельному",
+      value: stats.update,
+      caption: "есть отличия",
       tone: "neutral" as const,
     },
     {
       label: "Ошибки",
-      value: preview.errorRows,
+      value: stats.error,
       caption: "не попадут в импорт",
       tone: "accent" as const,
     },

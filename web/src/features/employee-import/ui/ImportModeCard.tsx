@@ -1,19 +1,24 @@
-import type { ImportMode, ImportModeOption } from "../model/import-data";
 import { cn } from "@/shared/lib/cn";
+
+import type { ImportMode, ImportModeOption } from "../model/import-data";
 
 type ImportModeCardProps = {
   options: ImportModeOption[];
   value: ImportMode;
   onChange: (mode: ImportMode) => void;
+  disabled?: boolean;
 };
 
 /**
  * Карточка «Режим импорта» (A3): что делать с совпадениями по табельному
  * номеру или e-mail. Тонкие строки-радио, выбранная — тёмный маркер.
  */
-export function ImportModeCard({ options, value, onChange }: ImportModeCardProps) {
+export function ImportModeCard({ options, value, onChange, disabled = false }: ImportModeCardProps) {
   return (
-    <fieldset className="h-[210px] shrink-0 rounded-card border border-line bg-surface px-6 pt-5">
+    <fieldset
+      className="h-[210px] shrink-0 rounded-card border border-line bg-surface px-6 pt-5"
+      disabled={disabled}
+    >
       <legend className="sr-only">Режим импорта</legend>
 
       <p className="text-[16px] font-bold leading-[19px] text-ink">Режим импорта</p>
@@ -24,12 +29,19 @@ export function ImportModeCard({ options, value, onChange }: ImportModeCardProps
           const selected = option.value === value;
 
           return (
-            <label key={option.value} className="flex h-[30px] cursor-pointer items-center gap-2.5">
+            <label
+              key={option.value}
+              className={cn(
+                "flex h-[30px] items-center gap-2.5",
+                disabled ? "cursor-default opacity-70" : "cursor-pointer",
+              )}
+            >
               <input
                 type="radio"
                 name="import-mode"
                 value={option.value}
                 checked={selected}
+                disabled={disabled}
                 onChange={() => onChange(option.value)}
                 className="peer sr-only"
               />

@@ -71,6 +71,12 @@ export const endpoints = {
     list: "/employees",
     detail: (id: number | string) => `/employees/${id}`,
     responsibleManagers: (id: number | string) => `/employees/${id}/responsible-managers`,
+    importTemplate: "/employees/import/template",
+    importPreview: "/employees/import/preview",
+    importConfirm: "/employees/import/confirm",
+    importList: "/employees/import",
+    importDetail: (id: number | string) => `/employees/import/${id}`,
+    importProtocol: (id: number | string) => `/employees/import/${id}/protocol`,
   },
   accounts: {
     list: "/accounts",
