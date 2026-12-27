@@ -1,5 +1,11 @@
 import { Check, Info, Upload } from "lucide-react";
-import { useRef, useState, type DragEvent, type KeyboardEvent } from "react";
+import {
+  useRef,
+  useState,
+  type DragEvent,
+  type KeyboardEvent,
+  type RefObject,
+} from "react";
 
 import { useToast } from "@/app/providers/useToast";
 import { useImportCalendarMutation } from "@/entities/calendar";
@@ -22,6 +28,7 @@ type ImportCardProps = {
   meta?: CalendarYearMetaResponse;
   days: readonly CalendarDayResponse[];
   onImported?: (result: CalendarImportResponse) => void;
+  fileInputRef?: RefObject<HTMLInputElement | null>;
 };
 
 function formatFileSize(bytes: number): string {
@@ -31,10 +38,17 @@ function formatFileSize(bytes: number): string {
 }
 
 /** A6 · панель загрузки XML производственного календаря. */
-export function ImportCard({ year, meta, days, onImported }: ImportCardProps) {
+export function ImportCard({
+  year,
+  meta,
+  days,
+  onImported,
+  fileInputRef: externalFileInputRef,
+}: ImportCardProps) {
   const { notify } = useToast();
   const importMutation = useImportCalendarMutation();
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const localFileInputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = externalFileInputRef ?? localFileInputRef;
 
   const [file, setFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string>();
@@ -179,23 +193,35 @@ export function ImportCard({ year, meta, days, onImported }: ImportCardProps) {
   };
 
   const displayedImportedAt = importResult?.imported_at ?? meta?.imported_at;
-  const noChangesLabel = "Изменений не было";
+  const importStats = importResult
+    ? {
+        created: importResult.created,
+        updated: importResult.updated,
+        deleted: importResult.deleted,
+        skippedManual: importResult.skipped_manual,
+      }
+    : meta
+      ? {
+          created: meta.last_import_created,
+          updated: meta.last_import_updated,
+          deleted: meta.last_import_deleted,
+          skippedManual: meta.last_import_skipped_manual,
+        }
+      : null;
+  const formatImportStat = (value: number | null | undefined): number | string =>
+    value == null ? "—" : value;
   const rows = [
-    { label: "Создано", value: importResult ? importResult.created : noChangesLabel },
-    { label: "Обновлено", value: importResult ? importResult.updated : noChangesLabel },
-    { label: "Удалено", value: importResult ? importResult.deleted : noChangesLabel },
+    { label: "Создано", value: formatImportStat(importStats?.created) },
+    { label: "Обновлено", value: formatImportStat(importStats?.updated) },
+    { label: "Удалено", value: formatImportStat(importStats?.deleted) },
     {
       label: "Пропущено ручных правок",
-      value: importResult ? importResult.skipped_manual : noChangesLabel,
+      value: formatImportStat(importStats?.skippedManual),
     },
   ];
-  const skippedCount = importResult?.skipped_manual ?? 0;
-  const skippedDates = importResult?.skipped_manual_dates ?? [];
-  const infoFromImport = Boolean(importResult && skippedCount > 0);
-  const infoCount = infoFromImport ? skippedCount : manualCount;
-  const infoDates = infoFromImport
-    ? skippedDates
-    : manualDays.map((day) => day.day_date);
+  const lastImportSkippedCount =
+    importResult?.skipped_manual ?? meta?.last_import_skipped_manual ?? null;
+  const infoDates = manualDays.map((day) => day.day_date);
   const expectedYearNumber = Number(expectedYear);
   const yearMatches =
     expectedYear.trim() !== "" &&
@@ -365,7 +391,7 @@ export function ImportCard({ year, meta, days, onImported }: ImportCardProps) {
               <span className="text-ink-soft">{row.label}</span>
               <span
                 className={`w-[160px] shrink-0 text-right font-semibold ${
-                  importResult ? "text-ink" : "text-faint"
+                  typeof row.value === "number" ? "text-ink" : "text-faint"
                 }`}
               >
                 {row.value}
@@ -374,22 +400,27 @@ export function ImportCard({ year, meta, days, onImported }: ImportCardProps) {
           ))}
         </div>
 
-        {infoCount > 0 ? (
+        {manualCount > 0 ? (
           <div className="relative mt-1 flex min-h-16 items-start gap-2.5 rounded-[10px] border border-accent-border bg-accent-soft py-3 pr-[108px] pl-3.5">
             <Info aria-hidden size={16} strokeWidth={1.6} className="mt-0.5 shrink-0 text-ink" />
             <div className="min-w-0">
               <p className="text-[11.5px] leading-[14px] font-semibold text-ink">
-                {infoCount}{" "}
-                {pluralize(infoCount, [
-                  "ручная правка сохранена",
-                  "ручные правки сохранены",
-                  "ручных правок сохранено",
+                {manualCount}{" "}
+                {pluralize(manualCount, [
+                  "ручная правка в календаре",
+                  "ручные правки в календаре",
+                  "ручных правок в календаре",
                 ])}
               </p>
               <p className="mt-1 text-[10.5px] leading-[13px] text-ink-soft">
-                {infoFromImport
-                  ? "Импорт не перезаписал дни, изменённые вручную"
-                  : "Импорт не перезапишет дни, изменённые вручную"}
+                {overwriteManual
+                  ? "При импорте с перезаписью эти дни будут удалены"
+                  : lastImportSkippedCount != null && lastImportSkippedCount > 0
+                    ? `Последний импорт не перезаписал ${lastImportSkippedCount} ${pluralize(
+                        lastImportSkippedCount,
+                        ["день", "дня", "дней"],
+                      )} с ручными правками`
+                    : "Импорт не перезапишет дни, изменённые вручную"}
               </p>
             </div>
             <button
@@ -446,16 +477,12 @@ export function ImportCard({ year, meta, days, onImported }: ImportCardProps) {
 
       <Modal
         open={skippedOpen}
-        title={infoFromImport ? "Сохранённые ручные правки" : "Ручные правки года"}
-        description={
-          infoFromImport
-            ? `Импорт за ${year} год не перезаписал ${infoCount} ${pluralize(infoCount, [
-                "день",
-                "дня",
-                "дней",
-              ])}`
-            : `${infoCount} ${pluralize(infoCount, ["день", "дня", "дней"])} защищены от перезаписи при импорте`
-        }
+        title="Ручные правки года"
+        description={`${manualCount} ${pluralize(manualCount, [
+          "день",
+          "дня",
+          "дней",
+        ])} защищены от перезаписи при импорте`}
         onClose={() => setSkippedOpen(false)}
         footer={
           <Button variant="secondary" onClick={() => setSkippedOpen(false)}>

@@ -43,6 +43,7 @@ export function CalendarPage() {
   const [addModal, setAddModal] = useState<{ date: string; key: number } | null>(null);
   const skipYearResetRef = useRef(false);
   const importSectionRef = useRef<HTMLDivElement | null>(null);
+  const importFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const isMonthView = month !== null;
 
@@ -181,11 +182,12 @@ export function CalendarPage() {
     }
   };
 
-  const scrollToImport = () => {
+  const openImportFilePicker = () => {
     importSectionRef.current?.scrollIntoView?.({
       behavior: "smooth",
       block: "center",
     });
+    importFileInputRef.current?.click();
   };
 
   const isPending = calendarQuery.isPending;
@@ -243,7 +245,7 @@ export function CalendarPage() {
         </Button>
         {canEdit ? (
           <Button
-            onClick={scrollToImport}
+            onClick={openImportFilePicker}
             className="h-11 w-[170px] px-4 text-[13px] font-bold"
           >
             Загрузить XML
@@ -320,7 +322,13 @@ export function CalendarPage() {
           onAddException={handleOpenAddException}
         />
         <div ref={importSectionRef} className="h-full min-h-0 w-full">
-          <ImportCard key={year} year={year} meta={meta} days={days} />
+          <ImportCard
+            key={year}
+            year={year}
+            meta={meta}
+            days={days}
+            fileInputRef={importFileInputRef}
+          />
         </div>
       </div>
     ) : (

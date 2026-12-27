@@ -658,6 +658,110 @@ describe("VacationGraphicsPage", () => {
     });
   });
 
+  it("фильтрует коллизии по найденному сотруднику вместе со строками", async () => {
+    const ganttWithCollisions = {
+      ...ganttGroup10,
+      collisions: [
+        {
+          control_group_id: 10,
+          control_group_name: "Платёжный контур",
+          role_id: 1,
+          role_name: "Аналитик",
+          role_color: "#2D6BFF",
+          kind: "no_backup",
+          severity: "warning",
+          start_date: "2026-06-01",
+          end_date: "2026-06-05",
+          working_days_count: 5,
+          active_role_members_count: 1,
+          participants: [
+            {
+              employee_id: 1,
+              full_name: "Кузнецова Анна Ивановна",
+              request_id: 101,
+              period_id: 1011,
+              request_status: "pending",
+              is_read_only: false,
+            },
+          ],
+        },
+        {
+          control_group_id: 10,
+          control_group_name: "Платёжный контур",
+          role_id: 2,
+          role_name: "Программист",
+          role_color: "#C9A227",
+          kind: "no_backup",
+          severity: "warning",
+          start_date: "2026-07-06",
+          end_date: "2026-07-10",
+          working_days_count: 5,
+          active_role_members_count: 1,
+          participants: [
+            {
+              employee_id: 2,
+              full_name: "Соколов Дмитрий",
+              request_id: 103,
+              period_id: 1031,
+              request_status: "pending",
+              is_read_only: false,
+            },
+          ],
+        },
+      ],
+    };
+
+    fetchMock.mockImplementation((input) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname === "/api/v1/control-groups") {
+        return Promise.resolve(
+          jsonResponse({ items: groups.slice(0, 1), total: 1, limit: 200, offset: 0 }),
+        );
+      }
+      if (url.pathname === "/api/v1/calendar") {
+        return Promise.resolve(jsonResponse({ years: [], days: [] }));
+      }
+      if (url.pathname === "/api/v1/control-groups/10/gantt") {
+        return Promise.resolve(jsonResponse(ganttWithCollisions));
+      }
+      throw new Error(`Unexpected request: ${url.pathname}${url.search}`);
+    });
+
+    renderPage();
+
+    const ganttRegion = await screen.findByRole("region", { name: "Диаграмма Ганта" });
+    await waitFor(() => {
+      expect(within(ganttRegion).getByText("Кузнецова Анна Ивановна")).toBeInTheDocument();
+    });
+    expect(
+      within(ganttRegion).getByRole("button", { name: /Отсутствие дублёра: Аналитик/ }),
+    ).toBeInTheDocument();
+    expect(
+      within(ganttRegion).getByRole("button", { name: /Отсутствие дублёра: Программист/ }),
+    ).toBeInTheDocument();
+
+    const searchInput = within(ganttRegion).getByRole("searchbox", {
+      name: "Поиск сотрудников",
+    });
+    await userEvent.type(searchInput, "Кузнецова");
+    await waitFor(() => {
+      expect(within(ganttRegion).queryByText("Соколов Дмитрий")).not.toBeInTheDocument();
+    });
+    expect(
+      within(ganttRegion).getByRole("button", { name: /Отсутствие дублёра: Аналитик/ }),
+    ).toBeInTheDocument();
+    expect(
+      within(ganttRegion).queryByRole("button", { name: /Отсутствие дублёра: Программист/ }),
+    ).not.toBeInTheDocument();
+
+    await userEvent.clear(searchInput);
+    await waitFor(() => {
+      expect(
+        within(ganttRegion).getByRole("button", { name: /Отсутствие дублёра: Программист/ }),
+      ).toBeInTheDocument();
+    });
+  });
+
   it("скрывает действия и переписку для read-only участников коллизий", async () => {
     const requestedMessageUrls: string[] = [];
     const crossGroupGantt = {
