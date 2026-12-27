@@ -258,7 +258,7 @@ export function EmployeeDashboardPage() {
                 );
                 return (
                   <li
-                    key={`${request.source}-${request.id}`}
+                    key={request.id}
                     className="flex flex-wrap items-center justify-between gap-3 rounded-control border border-line px-4 py-3"
                   >
                     <div className="min-w-0">
@@ -268,7 +268,6 @@ export function EmployeeDashboardPage() {
                       </p>
                       <p className="mt-0.5 text-micro text-muted">
                         {vacationDays} дн. отпуска
-                        {request.source === "local" ? " · демо" : ""}
                       </p>
                     </div>
                     <StatusChip tone={meta.tone}>{meta.label}</StatusChip>

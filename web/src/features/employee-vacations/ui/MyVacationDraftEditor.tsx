@@ -90,8 +90,8 @@ export function MyVacationDraftEditor({
   const [comment, setComment] = useState(() => request?.comment ?? "");
   const [submitOpen, setSubmitOpen] = useState(false);
   const [replyText, setReplyText] = useState("");
-  const [savedApiRequestId, setSavedApiRequestId] = useState<number | null>(() =>
-    request?.source === "api" ? request.id : null,
+  const [savedApiRequestId, setSavedApiRequestId] = useState<number | null>(
+    () => request?.id ?? null,
   );
 
   const calcInput = useMemo(
@@ -125,7 +125,7 @@ export function MyVacationDraftEditor({
   );
 
   const excludeSelfReserveDays =
-    isRevision && request?.source === "api"
+    isRevision && request
       ? request.periods.reduce((sum, period) => sum + (period.vacationDays ?? 0), 0)
       : 0;
 
