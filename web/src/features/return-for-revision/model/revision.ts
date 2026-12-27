@@ -78,7 +78,7 @@ export type ReturnForRevisionPayload = {
 
 export type ReturnForRevisionResult = ReturnForRevisionPayload & {
   status: "revision" | "cancelled";
-  notificationStub: string;
+  notificationMessage: string;
   createdAt: string;
 };
 
@@ -87,11 +87,11 @@ export const REVISION_FORM_LIMITS = {
   maxCommentLength: 800,
 } as const;
 
-export const REVISION_NOTIFICATION_STUB =
-  "Заявка переведена в статус «На доработке» на сервере; замечание сохранено в ленте заявки (request_messages).";
+export const REVISION_NOTIFICATION_MESSAGE =
+  "Заявка переведена в статус «На доработке», сотрудник получил уведомление.";
 
-export const CANCEL_APPROVAL_NOTIFICATION_STUB =
-  "Согласование отменено на сервере; списанные дни возвращены на баланс сотрудника.";
+export const CANCEL_APPROVAL_NOTIFICATION_MESSAGE =
+  "Согласование отменено, списанные дни возвращены на баланс, сотрудник получил уведомление.";
 
 export function formatRevisionPeriod(startDate: string, endDate: string): string {
   return startDate === endDate

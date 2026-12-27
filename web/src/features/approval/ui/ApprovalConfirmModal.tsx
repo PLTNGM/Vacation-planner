@@ -78,8 +78,7 @@ export function ApprovalConfirmModal({
         ) : null}
 
         <p className="text-[10.5px] leading-[14px] text-faint">
-          Уведомление сотруднику в текущей версии — демо-заглушка: реальная отправка появится после
-          backend-контракта workflow-уведомлений.
+          После подтверждения сотрудник получит уведомление о решении в ленте уведомлений.
         </p>
       </div>
     </Modal>

@@ -9,11 +9,11 @@ import { isApiError } from "@/shared/api/errors";
 import { Button, Modal } from "@/shared/ui";
 
 import {
-  CANCEL_APPROVAL_NOTIFICATION_STUB,
+  CANCEL_APPROVAL_NOTIFICATION_MESSAGE,
   composeRevisionComment,
   getRevisionReason,
   REVISION_FORM_LIMITS,
-  REVISION_NOTIFICATION_STUB,
+  REVISION_NOTIFICATION_MESSAGE,
   REVISION_REASONS,
   validateReturnForRevision,
   type ReturnForRevisionMode,
@@ -137,9 +137,9 @@ export function ReturnForRevisionModal({
         mode,
         composedComment,
         status: isCancel ? "cancelled" : "revision",
-        notificationStub: isCancel
-          ? CANCEL_APPROVAL_NOTIFICATION_STUB
-          : REVISION_NOTIFICATION_STUB,
+        notificationMessage: isCancel
+          ? CANCEL_APPROVAL_NOTIFICATION_MESSAGE
+          : REVISION_NOTIFICATION_MESSAGE,
         createdAt: new Date().toISOString(),
       };
       onSubmitted?.(result);
@@ -328,7 +328,9 @@ export function ReturnForRevisionModal({
 
         <p className="flex items-start gap-1.5 text-[10.5px] leading-[14px] text-faint">
           <Info aria-hidden size={12} strokeWidth={1.7} className="mt-0.5 shrink-0" />
-          {isCancel ? CANCEL_APPROVAL_NOTIFICATION_STUB : REVISION_NOTIFICATION_STUB}
+          {isCancel
+            ? "После подтверждения согласование будет отменено, списанные дни вернутся на баланс, а сотрудник получит уведомление."
+            : "После отправки заявка перейдёт в статус «На доработке», сотрудник получит уведомление и комментарий в ленте заявки."}
         </p>
       </div>
     </Modal>
