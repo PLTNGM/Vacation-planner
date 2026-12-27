@@ -179,14 +179,30 @@ export function ImportCard({ year, meta, days, onImported }: ImportCardProps) {
   };
 
   const displayedImportedAt = importResult?.imported_at ?? meta?.imported_at;
-  const noChangesLabel = "Изменений не было";
+  const importStats = importResult
+    ? {
+        created: importResult.created,
+        updated: importResult.updated,
+        deleted: importResult.deleted,
+        skippedManual: importResult.skipped_manual,
+      }
+    : meta
+      ? {
+          created: meta.last_import_created,
+          updated: meta.last_import_updated,
+          deleted: meta.last_import_deleted,
+          skippedManual: meta.last_import_skipped_manual,
+        }
+      : null;
+  const formatImportStat = (value: number | null | undefined): number | string =>
+    value == null ? "—" : value;
   const rows = [
-    { label: "Создано", value: importResult ? importResult.created : noChangesLabel },
-    { label: "Обновлено", value: importResult ? importResult.updated : noChangesLabel },
-    { label: "Удалено", value: importResult ? importResult.deleted : noChangesLabel },
+    { label: "Создано", value: formatImportStat(importStats?.created) },
+    { label: "Обновлено", value: formatImportStat(importStats?.updated) },
+    { label: "Удалено", value: formatImportStat(importStats?.deleted) },
     {
       label: "Пропущено ручных правок",
-      value: importResult ? importResult.skipped_manual : noChangesLabel,
+      value: formatImportStat(importStats?.skippedManual),
     },
   ];
   const skippedCount = importResult?.skipped_manual ?? 0;
@@ -365,7 +381,7 @@ export function ImportCard({ year, meta, days, onImported }: ImportCardProps) {
               <span className="text-ink-soft">{row.label}</span>
               <span
                 className={`w-[160px] shrink-0 text-right font-semibold ${
-                  importResult ? "text-ink" : "text-faint"
+                  typeof row.value === "number" ? "text-ink" : "text-faint"
                 }`}
               >
                 {row.value}

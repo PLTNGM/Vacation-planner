@@ -78,6 +78,10 @@ function makeCalendarResponseBase(year = 2026): CalendarResponse {
               lang: "ru",
               country: "RU",
               imported_at: "2026-11-12T14:32:00Z",
+              last_import_created: 5,
+              last_import_updated: 3,
+              last_import_deleted: 1,
+              last_import_skipped_manual: 8,
             },
           ]
         : [],
@@ -256,11 +260,15 @@ describe("CalendarPage", () => {
       expect(screen.getByRole("button", { name: new RegExp(`^${month} 2026:`) })).toBeInTheDocument();
     }
 
-    // Панель импорта XML: до импорта вместо прочерков показываем «Изменений не было»
+    // Панель импорта XML: статистика последнего импорта читается из meta года
     const importRegion = screen.getByRole("region", { name: "Загрузка XML" });
     expect(importRegion).toBeInTheDocument();
     expect(within(importRegion).getByText("Создано")).toBeInTheDocument();
-    expect(within(importRegion).getAllByText("Изменений не было")).toHaveLength(4);
+    expect(within(importRegion).getByText("5")).toBeInTheDocument();
+    expect(within(importRegion).getByText("3")).toBeInTheDocument();
+    expect(within(importRegion).getByText("1")).toBeInTheDocument();
+    expect(within(importRegion).getByText("8")).toBeInTheDocument();
+    expect(within(importRegion).queryByText("Изменений не было")).not.toBeInTheDocument();
     expect(within(importRegion).queryByText("—")).not.toBeInTheDocument();
   });
 
@@ -413,6 +421,9 @@ describe("CalendarPage", () => {
     ).toBe(true);
     expect(screen.getByText("Пропущено ручных правок")).toBeInTheDocument();
     expect(screen.getByText("Показать правки")).toBeInTheDocument();
+    const importRegionAfter = screen.getByRole("region", { name: "Загрузка XML" });
+    expect(within(importRegionAfter).getByText("10")).toBeInTheDocument();
+    expect(within(importRegionAfter).getByText("4")).toBeInTheDocument();
   });
 
   it("по кнопке «Добавить исключение» открывает модалку 5799 с маской даты и четырьмя типами", async () => {

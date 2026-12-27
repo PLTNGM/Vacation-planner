@@ -159,6 +159,10 @@ export type CalendarYearMetaResponse = {
   lang: string | null;
   country: string | null;
   imported_at: string;
+  last_import_created: number | null;
+  last_import_updated: number | null;
+  last_import_deleted: number | null;
+  last_import_skipped_manual: number | null;
 };
 
 export type CalendarDayResponse = {
