@@ -184,6 +184,12 @@ class CampaignLifecycleActionRequest(BaseModel):
     comment: OptionalComment = None
 
 
+class CampaignReminderRequest(BaseModel):
+    """Пустое тело запроса рассылки напоминаний (запрещает неожиданные поля)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
 class CampaignReminderResponse(BaseModel):
     """Результат массовой рассылки напоминаний участникам кампании планирования."""
 

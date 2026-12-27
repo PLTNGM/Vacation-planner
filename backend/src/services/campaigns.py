@@ -56,11 +56,28 @@ class CampaignReminderCooldownError(Exception):
         self.retry_after_seconds = retry_after_seconds
 
 
+@overload
+def compute_next_reminder_at(last_reminder_at: datetime) -> datetime: ...
+
+
+@overload
+def compute_next_reminder_at(last_reminder_at: None) -> None: ...
+
+
+@overload
+def compute_next_reminder_at(last_reminder_at: datetime | None) -> datetime | None: ...
+
+
 def compute_next_reminder_at(last_reminder_at: datetime | None) -> datetime | None:
     """Вычисляет момент окончания суточного кулдауна рассылки (не обнуляется после истечения)."""
     if last_reminder_at is None:
         return None
     return last_reminder_at + REMINDER_COOLDOWN
+
+
+def _campaign_reminder_dedup_prefix(campaign_id: int) -> str:
+    """Формирует префикс dedup_key для ручных напоминаний указанной кампании."""
+    return f"campaign_reminder:{campaign_id}:"
 
 
 CAMPAIGN_TRACKED_FIELDS: tuple[str, ...] = (
@@ -978,35 +995,30 @@ async def complete_campaign(
     return campaign_to_response(campaign, aggregates=aggregates, viewer=current_account)
 
 
-async def remind_campaign_participants(
+def _ensure_reminder_cooldown_elapsed(campaign: PlanningCampaign, now: datetime) -> None:
+    """Проверяет, что с момента последней рассылки напоминаний по кампании прошло 24 часа."""
+    next_reminder_at = compute_next_reminder_at(campaign.last_reminder_at)
+    if next_reminder_at is None or now >= next_reminder_at:
+        return
+    next_reminder_utc = next_reminder_at.astimezone(UTC)
+    remaining_seconds = max(1, math.ceil((next_reminder_utc - now).total_seconds()))
+    raise CampaignReminderCooldownError(
+        detail=(
+            "Напоминание по этой кампании уже отправлялось за последние 24 часа. "
+            f"Повторить можно после {next_reminder_utc.isoformat().replace('+00:00', 'Z')}"
+        ),
+        next_reminder_at=next_reminder_utc,
+        retry_after_seconds=remaining_seconds,
+    )
+
+
+async def _resolve_reminder_recipients(
     db: AsyncSession,
-    campaign_id: int,
+    campaign: PlanningCampaign,
     *,
-    current_account: Account,
-) -> CampaignReminderResponse:
-    """Рассылает напоминания активным сотрудникам без pending/approved заявок за год кампании."""
-    campaign = await _lock_campaign_or_404(db, campaign_id)
-    if campaign.status != CampaignStatus.ACTIVE:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Напоминания можно отправлять только по активной кампании",
-        )
-
-    now = datetime.now(UTC)
-    if campaign.last_reminder_at is not None:
-        next_reminder_at = campaign.last_reminder_at + REMINDER_COOLDOWN
-        if now < next_reminder_at:
-            next_reminder_utc = next_reminder_at.astimezone(UTC)
-            remaining_seconds = max(1, math.ceil((next_reminder_utc - now).total_seconds()))
-            raise CampaignReminderCooldownError(
-                detail=(
-                    "Напоминание по этой кампании уже отправлялось за последние 24 часа. "
-                    f"Повторить можно после {next_reminder_utc.isoformat().replace('+00:00', 'Z')}"
-                ),
-                next_reminder_at=next_reminder_utc,
-                retry_after_seconds=remaining_seconds,
-            )
-
+    now: datetime,
+) -> tuple[list[int], int]:
+    """Вычисляет получателей напоминания и количество пропущенных активных сотрудников без заявки."""
     year_start = date(campaign.year, 1, 1)
     year_end = date(campaign.year, 12, 31)
     has_active_request = exists(
@@ -1028,9 +1040,8 @@ async def remind_campaign_participants(
     )
     candidate_rows = (await db.execute(candidates_stmt)).all()
 
-    # Локальные импорты разрывают цикл campaigns -> workflow_notifications/scope -> campaigns.
+    # Локальный импорт разрывает цикл campaigns -> scope -> campaigns.
     from src.services.scope import is_account_effectively_active
-    from src.services.workflow_notifications import emit_workflow_notifications
 
     no_active_account_skipped = 0
     eligible_account_ids: list[int] = []
@@ -1043,7 +1054,7 @@ async def remind_campaign_participants(
     recently_reminded_ids: set[int] = set()
     if eligible_account_ids:
         cutoff = now - REMINDER_COOLDOWN
-        dedup_prefix = f"campaign_reminder:{campaign.id}:"
+        dedup_prefix = _campaign_reminder_dedup_prefix(campaign.id)
         recent_stmt = (
             select(WorkflowNotification.recipient_account_id)
             .where(
@@ -1057,9 +1068,29 @@ async def remind_campaign_participants(
         recently_reminded_ids = {int(acc_id) for acc_id in (await db.execute(recent_stmt)).scalars().all()}
 
     recipient_account_ids = [acc_id for acc_id in eligible_account_ids if acc_id not in recently_reminded_ids]
-    reminded_count = len(recipient_account_ids)
-    skipped_count = no_active_account_skipped + (len(eligible_account_ids) - reminded_count)
+    skipped_count = no_active_account_skipped + (len(eligible_account_ids) - len(recipient_account_ids))
+    return recipient_account_ids, skipped_count
 
+
+async def remind_campaign_participants(
+    db: AsyncSession,
+    campaign_id: int,
+    *,
+    current_account: Account,
+) -> CampaignReminderResponse:
+    """Рассылает напоминания активным сотрудникам без pending/approved заявок за год кампании."""
+    campaign = await _lock_campaign_or_404(db, campaign_id)
+    if campaign.status != CampaignStatus.ACTIVE:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Напоминания можно отправлять только по активной кампании",
+        )
+
+    now = datetime.now(UTC)
+    _ensure_reminder_cooldown_elapsed(campaign, now)
+
+    recipient_account_ids, skipped_count = await _resolve_reminder_recipients(db, campaign, now=now)
+    reminded_count = len(recipient_account_ids)
     if reminded_count == 0:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -1075,6 +1106,9 @@ async def remind_campaign_participants(
     db.add(event)
     await db.flush()
 
+    # Локальный импорт разрывает цикл campaigns -> workflow_notifications -> scope -> campaigns.
+    from src.services.workflow_notifications import emit_workflow_notifications
+
     await emit_workflow_notifications(
         db,
         recipient_account_ids=recipient_account_ids,
@@ -1086,7 +1120,7 @@ async def remind_campaign_participants(
         ),
         actor_account_id=current_account.id,
         link="/dashboard",
-        dedup_key=f"campaign_reminder:{campaign.id}:{event.id}",
+        dedup_key=f"{_campaign_reminder_dedup_prefix(campaign.id)}{event.id}",
     )
     campaign.last_reminder_at = now
     await db.commit()
@@ -1096,5 +1130,5 @@ async def remind_campaign_participants(
         reminded_count=reminded_count,
         skipped_count=skipped_count,
         last_reminder_at=now,
-        next_reminder_at=now + REMINDER_COOLDOWN,
+        next_reminder_at=compute_next_reminder_at(now),
     )

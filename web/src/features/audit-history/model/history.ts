@@ -1,4 +1,4 @@
-import { getCampaignTrackedFieldLabel } from "@/entities/campaign";
+import { formatCampaignReminderSummary, getCampaignTrackedFieldLabel } from "@/entities/campaign";
 import type {
   AuditProtocolItemResponse,
   AuditScope,
@@ -196,8 +196,6 @@ function formatEventTitle(scope: HistoryScope, type: HistoryEventType): string {
       return "Кампания опубликована";
     case "completed":
       return "Кампания завершена";
-    case "reminded":
-      return "Напоминания отправлены";
     default:
       return HISTORY_EVENT_TYPE_LABELS[type];
   }
@@ -289,13 +287,8 @@ function formatCampaignDescription(
   const parts: string[] = [];
   if (comment?.trim()) parts.push(comment.trim());
   if (eventType === "reminded") {
-    const reminded = typeof changes.reminded_count === "number" ? changes.reminded_count : null;
-    const skipped = typeof changes.skipped_count === "number" ? changes.skipped_count : null;
-    if (reminded !== null && skipped !== null) {
-      parts.push(`Получателей: ${reminded}, пропущено: ${skipped}`);
-    } else if (reminded !== null) {
-      parts.push(`Получателей: ${reminded}`);
-    }
+    const summary = formatCampaignReminderSummary(changes);
+    if (summary) parts.push(summary);
     return parts.length > 0 ? parts.join(". ") : null;
   }
   const diff = formatChangesDiff(changes, getCampaignTrackedFieldLabel);

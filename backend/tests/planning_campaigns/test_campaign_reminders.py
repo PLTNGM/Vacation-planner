@@ -45,11 +45,11 @@ async def _create_campaign(
 
 
 async def test_reminders_happy_path_and_campaign_fields(
-    client: AsyncClient,
     auth_client_factory: AuthClientFactory,
     db_session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
     """POST .../reminders рассылает campaign_reminder всем активным employee/manager/admin с Employee и пишет событие."""
+    admin_client, sender_admin_acc = await auth_client_factory(system_role=SystemRole.ADMIN, create_employee=False)
     emp_client, emp_acc = await auth_client_factory(system_role=SystemRole.EMPLOYEE, create_employee=True)
     mgr_client, mgr_acc = await auth_client_factory(system_role=SystemRole.MANAGER, create_employee=True)
     emp_admin_client, emp_admin_acc = await auth_client_factory(system_role=SystemRole.ADMIN, create_employee=True)
@@ -69,8 +69,8 @@ async def test_reminders_happy_path_and_campaign_fields(
     campaign_id = await _create_campaign(db_session_factory, responsible_account_id=emp_admin_acc.id)
 
     # До отправки поля напоминаний в CampaignResponse равны null, а CampaignCurrentResponse их не содержит
-    list_before = (await client.get("/api/v1/campaigns")).json()["items"][0]
-    detail_before = (await client.get(f"/api/v1/campaigns/{campaign_id}")).json()
+    list_before = (await admin_client.get("/api/v1/campaigns")).json()["items"][0]
+    detail_before = (await admin_client.get(f"/api/v1/campaigns/{campaign_id}")).json()
     current_before = (await emp_client.get("/api/v1/campaigns/current")).json()["campaign"]
     assert list_before["last_reminder_at"] is None
     assert list_before["next_reminder_at"] is None
@@ -79,7 +79,7 @@ async def test_reminders_happy_path_and_campaign_fields(
     assert "last_reminder_at" not in current_before
     assert "next_reminder_at" not in current_before
 
-    resp = await client.post(f"/api/v1/campaigns/{campaign_id}/reminders")
+    resp = await admin_client.post(f"/api/v1/campaigns/{campaign_id}/reminders")
     assert resp.status_code == 200
     body = resp.json()
     last_at = datetime.fromisoformat(body["last_reminder_at"])
@@ -99,6 +99,7 @@ async def test_reminders_happy_path_and_campaign_fields(
         assert len(events) == 1
         event = events[0]
         assert event.event_type == CampaignEventType.REMINDED
+        assert event.actor_account_id == sender_admin_acc.id
         assert event.changes == {"reminded_count": 3, "skipped_count": 0}
 
         notifs = (
@@ -111,13 +112,14 @@ async def test_reminders_happy_path_and_campaign_fields(
             .all()
         )
         assert {n.recipient_account_id for n in notifs} == {emp_acc.id, mgr_acc.id, emp_admin_acc.id}
+        assert {n.actor_account_id for n in notifs} == {sender_admin_acc.id}
         expected_dedup = f"campaign_reminder:{campaign_id}:{event.id}"
         assert {n.dedup_key for n in notifs} == {expected_dedup}
         assert {n.link for n in notifs} == {"/dashboard"}
 
     # После отправки CampaignResponse возвращает last_reminder_at/next_reminder_at, CampaignCurrentResponse не изменён
-    detail_after = (await client.get(f"/api/v1/campaigns/{campaign_id}")).json()
-    list_after = (await client.get("/api/v1/campaigns")).json()["items"][0]
+    detail_after = (await admin_client.get(f"/api/v1/campaigns/{campaign_id}")).json()
+    list_after = (await admin_client.get("/api/v1/campaigns")).json()["items"][0]
     current_after = (await emp_client.get("/api/v1/campaigns/current")).json()["campaign"]
     assert list_after["last_reminder_at"] == body["last_reminder_at"]
     assert list_after["next_reminder_at"] == body["next_reminder_at"]
@@ -129,7 +131,7 @@ async def test_reminders_happy_path_and_campaign_fields(
     assert "next_reminder_at" not in current_after
 
     # Событие попадает в единый протокол аудита
-    audit_resp = await client.get("/api/v1/audit/protocol", params={"scope": "campaign", "type": "reminded"})
+    audit_resp = await admin_client.get("/api/v1/audit/protocol", params={"scope": "campaign", "type": "reminded"})
     assert audit_resp.status_code == 200
     audit_items = audit_resp.json()["items"]
     assert len(audit_items) == 1
@@ -491,6 +493,7 @@ async def test_reminders_rbac_404_and_inactive_409(
     assert (await client.post("/api/v1/campaigns/999999/reminders")).status_code == 404
     assert (await client.post(f"/api/v1/campaigns/{draft_id}/reminders")).status_code == 409
     assert (await client.post(f"/api/v1/campaigns/{done_id}/reminders")).status_code == 409
+    assert (await client.post(f"/api/v1/campaigns/{draft_id}/reminders", json={"unexpected": True})).status_code == 422
 
 
 async def test_reminders_concurrent_double_request(

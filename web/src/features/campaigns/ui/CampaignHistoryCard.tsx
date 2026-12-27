@@ -1,4 +1,8 @@
-import { CAMPAIGN_EVENT_TYPE_LABELS, getCampaignTrackedFieldLabel } from "@/entities/campaign";
+import {
+  CAMPAIGN_EVENT_TYPE_LABELS,
+  formatCampaignReminderSummary,
+  getCampaignTrackedFieldLabel,
+} from "@/entities/campaign";
 import type { CampaignEventResponse } from "@/shared/api/types";
 import { cn } from "@/shared/lib/cn";
 
@@ -37,18 +41,6 @@ function isFieldDiff(value: unknown): value is CampaignFieldDiff {
   return typeof value === "object" && value !== null && "old" in value && "new" in value;
 }
 
-function formatReminderSummary(changes: Record<string, unknown>): string | null {
-  const reminded = typeof changes.reminded_count === "number" ? changes.reminded_count : null;
-  const skipped = typeof changes.skipped_count === "number" ? changes.skipped_count : null;
-  if (reminded !== null && skipped !== null) {
-    return `Получателей: ${reminded}, пропущено: ${skipped}`;
-  }
-  if (reminded !== null) {
-    return `Получателей: ${reminded}`;
-  }
-  return null;
-}
-
 /** Нижняя карточка A8 «История кампании». */
 export function CampaignHistoryCard({ events, adminNamesById }: CampaignHistoryCardProps) {
   const hasEvents = Boolean(events && events.length > 0);
@@ -62,7 +54,7 @@ export function CampaignHistoryCard({ events, adminNamesById }: CampaignHistoryC
           {events.map((event, index) => {
             const changes = event.changes ?? {};
             const reminderSummary =
-              event.event_type === "reminded" ? formatReminderSummary(changes) : null;
+              event.event_type === "reminded" ? formatCampaignReminderSummary(changes) : null;
             const diffEntries =
               event.event_type === "reminded"
                 ? []

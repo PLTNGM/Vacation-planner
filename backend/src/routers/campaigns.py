@@ -16,6 +16,7 @@ from src.schemas.campaigns import (
     CampaignListResponse,
     CampaignPreviewResponse,
     CampaignReminderCooldownResponse,
+    CampaignReminderRequest,
     CampaignReminderResponse,
     CampaignResponse,
     CampaignUpdate,
@@ -181,8 +182,10 @@ async def remind_campaign_participants_endpoint(
     campaign_id: Annotated[int, Path(ge=1)],
     current_account: Annotated[Account, Depends(require_role(SystemRole.ADMIN))],
     db: Annotated[AsyncSession, Depends(get_db)],
+    payload: Annotated[CampaignReminderRequest | None, Body()] = None,
 ) -> CampaignReminderResponse | JSONResponse:
     """Отправляет напоминания активным сотрудникам без pending/approved заявок за год кампании."""
+    _ = payload
     try:
         return await remind_campaign_participants(db, campaign_id, current_account=current_account)
     except CampaignReminderCooldownError as exc:

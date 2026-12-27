@@ -194,7 +194,7 @@
 Для отображения в `AdminSidebar`, списке `/api/v1/campaigns` и карточке `/api/v1/campaigns/current` вычисляются агрегаты без возврата персональных данных:
 - `active_employees_total`: общее число активных сотрудников (`employees.is_active = true`).
 - `active_groups_total`: общее число активных контрольных групп (`control_groups.is_active = true`).
-- `filled_employees_count`: число уникальных активных сотрудников (`employees.is_active = true`), имеющих хотя бы одну **Заявку на отпуск** со статусом `pending` или `approved`, период которой пересекается с годом кампании (`start_date <= date(year, 12, 31) AND end_date >= date(year, 1, 1)`).
+- `filled_employees_count`: число уникальных активных сотрудников (`employees.is_active = true`), имеющих хотя бы одну **Заявку на отпуск** со статусом `pending`, `revision` или `approved`, период которой пересекается с годом кампании (`start_date <= date(year, 12, 31) AND end_date >= date(year, 1, 1)`).
 - `progress_percent`: `round(filled_employees_count / active_employees_total * 100, 1)` при `active_employees_total > 0`, иначе `0.0`.
 - В списочном запросе `GET /api/v1/campaigns` агрегаты считаются пакетно без N+1.
 
@@ -330,7 +330,7 @@ CampaignEventResponse:
   actor_account_id: int | None
   actor_display_name: str | None               # ФИО связанного сотрудника или email учётной записи
   comment: str | None
-  changes: dict[str, dict[str, Any]]           # {"field": {"old": ..., "new": ...}}
+  changes: dict[str, Any]                        # {"field": {"old": ..., "new": ...}} для updated или {"reminded_count": int, "skipped_count": int} для reminded
   created_at: datetime
 
 CampaignResponse:

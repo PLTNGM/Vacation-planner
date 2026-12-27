@@ -16,6 +16,7 @@ export {
   CAMPAIGN_EVENT_TYPE_LABELS,
   CAMPAIGN_STATUS_META,
   CAMPAIGN_TRACKED_FIELD_LABELS,
+  formatCampaignReminderSummary,
   getCampaignTrackedFieldLabel,
   type CampaignStatusMeta,
   type CampaignTrackedField,
