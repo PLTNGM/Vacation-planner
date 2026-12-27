@@ -19,6 +19,7 @@ export const CAMPAIGN_EVENT_TYPE_LABELS: Record<CampaignEventType, string> = {
   updated: "Параметры изменены",
   published: "Кампания опубликована",
   completed: "Кампания завершена",
+  reminded: "Напоминания отправлены",
 };
 
 export type CampaignTrackedField =

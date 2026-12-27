@@ -48,6 +48,10 @@ export const NOTIFICATION_TYPE_META: Record<
   campaign_started: { label: "Кампания запущена", roles: ["employee", "admin"] },
   campaign_published: { label: "Кампания опубликована", roles: ["employee", "manager"] },
   campaign_completed: { label: "Кампания завершена", roles: ["admin"] },
+  campaign_reminder: {
+    label: "Напоминание по кампании",
+    roles: ["employee", "manager", "admin"],
+  },
   deadline_approaching: {
     label: "Приближается дедлайн",
     roles: ["employee", "manager"],
@@ -70,6 +74,8 @@ function fallbackLinkForType(type: NotificationType): string {
     case "campaign_completed":
     case "problem_group":
       return "/admin/campaigns";
+    case "campaign_reminder":
+      return "/dashboard";
     case "import_completed":
     case "import_failed":
       return "/admin/employees/import";
@@ -139,6 +145,7 @@ export function resolveNotificationLinkForRole(
     case "campaign_published":
       return "/my-schedule";
     case "campaign_started":
+    case "campaign_reminder":
     case "deadline_approaching":
       return "/dashboard";
     default:

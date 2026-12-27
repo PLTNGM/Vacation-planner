@@ -64,6 +64,8 @@ class CampaignResponse(BaseModel):
     progress_percent: float
     published_at: datetime | None
     completed_at: datetime | None
+    last_reminder_at: datetime | None
+    next_reminder_at: datetime | None
     created_at: datetime
     updated_at: datetime
 
@@ -76,7 +78,7 @@ class CampaignEventResponse(BaseModel):
     actor_account_id: int | None
     actor_display_name: str | None
     comment: str | None
-    changes: dict[str, dict[str, Any]]
+    changes: dict[str, Any]
     created_at: datetime
 
 
@@ -180,3 +182,20 @@ class CampaignLifecycleActionRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True)
 
     comment: OptionalComment = None
+
+
+class CampaignReminderResponse(BaseModel):
+    """Результат массовой рассылки напоминаний участникам кампании планирования."""
+
+    campaign_id: int
+    reminded_count: int
+    skipped_count: int
+    last_reminder_at: datetime
+    next_reminder_at: datetime
+
+
+class CampaignReminderCooldownResponse(BaseModel):
+    """Ответ 429 Too Many Requests при повторной рассылке до окончания суточного кулдауна."""
+
+    detail: str
+    next_reminder_at: datetime

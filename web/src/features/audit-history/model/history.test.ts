@@ -118,6 +118,15 @@ const campaign: CampaignDetailResponse = {
       changes: {},
       created_at: "2026-10-01T09:00:00Z",
     },
+    {
+      id: 4,
+      event_type: "reminded",
+      actor_account_id: 2,
+      actor_display_name: "Ярослав Вотинов",
+      comment: null,
+      changes: { reminded_count: 12, skipped_count: 3 },
+      created_at: "2026-10-05T10:00:00Z",
+    },
   ],
 };
 
@@ -174,11 +183,13 @@ describe("audit-history model (R7)", () => {
 
     const mappedCampaign = buildCampaignHistoryEvents(campaign);
     expect(mappedCampaign.map((event) => event.type)).toEqual([
+      "reminded",
       "published",
       "updated",
       "created",
     ]);
-    expect(mappedCampaign[1]?.description).toContain(
+    expect(mappedCampaign[0]?.description).toBe("Получателей: 12, пропущено: 3");
+    expect(mappedCampaign[2]?.description).toContain(
       "Окончание приёма пожеланий: 2026-10-20 → 2026-10-31",
     );
   });

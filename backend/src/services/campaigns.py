@@ -1,5 +1,6 @@
+import math
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, overload
 
 from fastapi import HTTPException, status
@@ -20,7 +21,7 @@ from src.models.planning_campaign import (
     PlanningCampaignEvent,
 )
 from src.models.vacation_request import VacationRequest, VacationRequestPeriod, VacationRequestStatus
-from src.models.workflow_notification import WorkflowNotificationType
+from src.models.workflow_notification import WorkflowNotification, WorkflowNotificationType
 from src.routers._helpers import escape_like_pattern
 from src.schemas.calendar import CalendarYearMetaResponse
 from src.schemas.campaigns import (
@@ -34,12 +35,33 @@ from src.schemas.campaigns import (
     CampaignPreviewResponse,
     CampaignPreviewWarning,
     CampaignPublicResponse,
+    CampaignReminderResponse,
     CampaignResponse,
     CampaignUpdate,
     CurrentCampaignResponse,
     CurrentPublicCampaignResponse,
 )
 from src.schemas.errors import ValidationErrorItem, validation_error_item
+
+REMINDER_COOLDOWN = timedelta(hours=24)
+
+
+class CampaignReminderCooldownError(Exception):
+    """Исключение для ответа 429 Too Many Requests при активном кулдауне рассылки напоминаний."""
+
+    def __init__(self, *, detail: str, next_reminder_at: datetime, retry_after_seconds: int) -> None:
+        super().__init__(detail)
+        self.detail = detail
+        self.next_reminder_at = next_reminder_at
+        self.retry_after_seconds = retry_after_seconds
+
+
+def compute_next_reminder_at(last_reminder_at: datetime | None) -> datetime | None:
+    """Вычисляет момент окончания суточного кулдауна рассылки (не обнуляется после истечения)."""
+    if last_reminder_at is None:
+        return None
+    return last_reminder_at + REMINDER_COOLDOWN
+
 
 CAMPAIGN_TRACKED_FIELDS: tuple[str, ...] = (
     "year",
@@ -197,6 +219,8 @@ def campaign_to_response(
         progress_percent=aggregates.progress_percent,
         published_at=campaign.published_at,
         completed_at=campaign.completed_at,
+        last_reminder_at=campaign.last_reminder_at,
+        next_reminder_at=compute_next_reminder_at(campaign.last_reminder_at),
         created_at=campaign.created_at,
         updated_at=campaign.updated_at,
     )
@@ -952,3 +976,125 @@ async def complete_campaign(
     await db.refresh(campaign)
     aggregates = (await fetch_campaign_progress_aggregates(db, [campaign.year]))[campaign.year]
     return campaign_to_response(campaign, aggregates=aggregates, viewer=current_account)
+
+
+async def remind_campaign_participants(
+    db: AsyncSession,
+    campaign_id: int,
+    *,
+    current_account: Account,
+) -> CampaignReminderResponse:
+    """Рассылает напоминания активным сотрудникам без pending/approved заявок за год кампании."""
+    campaign = await _lock_campaign_or_404(db, campaign_id)
+    if campaign.status != CampaignStatus.ACTIVE:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Напоминания можно отправлять только по активной кампании",
+        )
+
+    now = datetime.now(UTC)
+    if campaign.last_reminder_at is not None:
+        next_reminder_at = campaign.last_reminder_at + REMINDER_COOLDOWN
+        if now < next_reminder_at:
+            next_reminder_utc = next_reminder_at.astimezone(UTC)
+            remaining_seconds = max(1, math.ceil((next_reminder_utc - now).total_seconds()))
+            raise CampaignReminderCooldownError(
+                detail=(
+                    "Напоминание по этой кампании уже отправлялось за последние 24 часа. "
+                    f"Повторить можно после {next_reminder_utc.isoformat().replace('+00:00', 'Z')}"
+                ),
+                next_reminder_at=next_reminder_utc,
+                retry_after_seconds=remaining_seconds,
+            )
+
+    year_start = date(campaign.year, 1, 1)
+    year_end = date(campaign.year, 12, 31)
+    has_active_request = exists(
+        select(VacationRequest.id)
+        .join(VacationRequestPeriod, VacationRequestPeriod.request_id == VacationRequest.id)
+        .where(
+            VacationRequest.employee_id == Employee.id,
+            VacationRequest.status.in_((VacationRequestStatus.PENDING, VacationRequestStatus.APPROVED)),
+            VacationRequestPeriod.start_date <= year_end,
+            VacationRequestPeriod.end_date >= year_start,
+        )
+    )
+    candidates_stmt = (
+        select(Employee.id, Account)
+        .outerjoin(Account, Account.employee_id == Employee.id)
+        .options(joinedload(Account.employee))
+        .where(Employee.is_active.is_(True), ~has_active_request)
+        .order_by(Employee.id.asc())
+    )
+    candidate_rows = (await db.execute(candidates_stmt)).all()
+
+    # Локальные импорты разрывают цикл campaigns -> workflow_notifications/scope -> campaigns.
+    from src.services.scope import is_account_effectively_active
+    from src.services.workflow_notifications import emit_workflow_notifications
+
+    no_active_account_skipped = 0
+    eligible_account_ids: list[int] = []
+    for _employee_id, account in candidate_rows:
+        if account is None or not is_account_effectively_active(account):
+            no_active_account_skipped += 1
+        else:
+            eligible_account_ids.append(account.id)
+
+    recently_reminded_ids: set[int] = set()
+    if eligible_account_ids:
+        cutoff = now - REMINDER_COOLDOWN
+        dedup_prefix = f"campaign_reminder:{campaign.id}:"
+        recent_stmt = (
+            select(WorkflowNotification.recipient_account_id)
+            .where(
+                WorkflowNotification.recipient_account_id.in_(eligible_account_ids),
+                WorkflowNotification.type == WorkflowNotificationType.CAMPAIGN_REMINDER,
+                WorkflowNotification.created_at >= cutoff,
+                WorkflowNotification.dedup_key.startswith(dedup_prefix, autoescape=True),
+            )
+            .distinct()
+        )
+        recently_reminded_ids = {int(acc_id) for acc_id in (await db.execute(recent_stmt)).scalars().all()}
+
+    recipient_account_ids = [acc_id for acc_id in eligible_account_ids if acc_id not in recently_reminded_ids]
+    reminded_count = len(recipient_account_ids)
+    skipped_count = no_active_account_skipped + (len(eligible_account_ids) - reminded_count)
+
+    if reminded_count == 0:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Нет сотрудников, которым требуется отправить напоминание",
+        )
+
+    event = PlanningCampaignEvent(
+        campaign_id=campaign.id,
+        event_type=CampaignEventType.REMINDED,
+        actor_account_id=current_account.id,
+        changes={"reminded_count": reminded_count, "skipped_count": skipped_count},
+    )
+    db.add(event)
+    await db.flush()
+
+    await emit_workflow_notifications(
+        db,
+        recipient_account_ids=recipient_account_ids,
+        notification_type=WorkflowNotificationType.CAMPAIGN_REMINDER,
+        title=f"Напоминание по кампании планирования {campaign.year}",
+        notification_text=(
+            f"Заполните и отправьте график отпусков за {campaign.year} год. "
+            f"Приём заявок открыт до {campaign.intake_end_date.isoformat()}."
+        ),
+        actor_account_id=current_account.id,
+        link="/dashboard",
+        dedup_key=f"campaign_reminder:{campaign.id}:{event.id}",
+    )
+    campaign.last_reminder_at = now
+    await db.commit()
+
+    return CampaignReminderResponse(
+        campaign_id=campaign.id,
+        reminded_count=reminded_count,
+        skipped_count=skipped_count,
+        last_reminder_at=now,
+        next_reminder_at=now + REMINDER_COOLDOWN,
+    )

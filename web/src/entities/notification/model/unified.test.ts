@@ -137,6 +137,18 @@ describe("unified notifications model (#107, #89)", () => {
         "employee",
       ),
     ).toBe("/dashboard");
+    for (const role of ["employee", "manager", "admin"] as const) {
+      expect(
+        resolveNotificationLinkForRole(
+          mapWorkflowNotification({
+            ...workflowNotification,
+            type: "campaign_reminder",
+            link: null,
+          }),
+          role,
+        ),
+      ).toBe("/dashboard");
+    }
     expect(
       mapWorkflowNotification({
         ...workflowNotification,
@@ -153,12 +165,16 @@ describe("unified notifications model (#107, #89)", () => {
     ).toBe("/admin/employees/import?import_id=7");
   });
 
-  it("описывает все 15 типов событий workflow и collision для всех ролей", () => {
-    expect(Object.keys(NOTIFICATION_TYPE_META)).toHaveLength(16);
+  it("описывает все 17 типов событий workflow и collision для всех ролей", () => {
+    expect(Object.keys(NOTIFICATION_TYPE_META)).toHaveLength(17);
     expect(NOTIFICATION_TYPE_META.request_approved.roles).toContain("employee");
     expect(NOTIFICATION_TYPE_META.request_submitted.roles).toContain("manager");
     expect(NOTIFICATION_TYPE_META.campaign_completed.roles).toContain("admin");
     expect(NOTIFICATION_TYPE_META.campaign_published.roles).toContain("employee");
+    expect(NOTIFICATION_TYPE_META.campaign_reminder).toEqual({
+      label: "Напоминание по кампании",
+      roles: ["employee", "manager", "admin"],
+    });
     expect(NOTIFICATION_TYPE_META.import_failed.roles).toContain("admin");
     expect(NOTIFICATION_TYPE_META.import_completed.label).toBe("Импорт сотрудников завершён");
     expect(NOTIFICATION_TYPE_META.import_failed.label).toBe("Ошибка импорта сотрудников");

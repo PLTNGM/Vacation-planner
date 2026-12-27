@@ -31,6 +31,24 @@ function formatDiffValue(
   return String(value);
 }
 
+type CampaignFieldDiff = { old: unknown; new: unknown };
+
+function isFieldDiff(value: unknown): value is CampaignFieldDiff {
+  return typeof value === "object" && value !== null && "old" in value && "new" in value;
+}
+
+function formatReminderSummary(changes: Record<string, unknown>): string | null {
+  const reminded = typeof changes.reminded_count === "number" ? changes.reminded_count : null;
+  const skipped = typeof changes.skipped_count === "number" ? changes.skipped_count : null;
+  if (reminded !== null && skipped !== null) {
+    return `Получателей: ${reminded}, пропущено: ${skipped}`;
+  }
+  if (reminded !== null) {
+    return `Получателей: ${reminded}`;
+  }
+  return null;
+}
+
 /** Нижняя карточка A8 «История кампании». */
 export function CampaignHistoryCard({ events, adminNamesById }: CampaignHistoryCardProps) {
   const hasEvents = Boolean(events && events.length > 0);
@@ -42,7 +60,15 @@ export function CampaignHistoryCard({ events, adminNamesById }: CampaignHistoryC
       {hasEvents && events ? (
         <ul className="scrollbar-subtle mt-3 flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto pr-1">
           {events.map((event, index) => {
-            const diffEntries = Object.entries(event.changes ?? {});
+            const changes = event.changes ?? {};
+            const reminderSummary =
+              event.event_type === "reminded" ? formatReminderSummary(changes) : null;
+            const diffEntries =
+              event.event_type === "reminded"
+                ? []
+                : Object.entries(changes).filter((entry): entry is [string, CampaignFieldDiff] =>
+                    isFieldDiff(entry[1]),
+                  );
 
             return (
               <li key={event.id} className="flex items-start gap-3">
@@ -66,6 +92,11 @@ export function CampaignHistoryCard({ events, adminNamesById }: CampaignHistoryC
                   {event.comment ? (
                     <p className="mt-1 text-[10.5px] leading-[13px] text-ink-soft">
                       Комментарий: {event.comment}
+                    </p>
+                  ) : null}
+                  {reminderSummary ? (
+                    <p className="mt-1 text-[10.5px] leading-[13px] text-muted">
+                      {reminderSummary}
                     </p>
                   ) : null}
                   {diffEntries.length > 0 ? (

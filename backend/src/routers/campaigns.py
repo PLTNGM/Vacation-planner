@@ -1,6 +1,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Body, Depends, Path, Query, Response, status
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.auth import SystemRole, get_current_account, require_role
@@ -14,6 +15,8 @@ from src.schemas.campaigns import (
     CampaignLifecycleActionRequest,
     CampaignListResponse,
     CampaignPreviewResponse,
+    CampaignReminderCooldownResponse,
+    CampaignReminderResponse,
     CampaignResponse,
     CampaignUpdate,
     CurrentCampaignResponse,
@@ -21,6 +24,7 @@ from src.schemas.campaigns import (
 )
 from src.services.campaigns import (
     CAMPAIGN_TRACKED_FIELDS,
+    CampaignReminderCooldownError,
     complete_campaign,
     create_campaign,
     delete_campaign,
@@ -30,6 +34,7 @@ from src.services.campaigns import (
     get_public_current_campaign,
     list_campaigns,
     publish_campaign,
+    remind_campaign_participants,
     update_campaign,
 )
 
@@ -159,3 +164,31 @@ async def complete_campaign_endpoint(
     """Завершает активную кампанию планирования (active -> done)."""
     effective_payload = payload or CampaignLifecycleActionRequest()
     return await complete_campaign(db, campaign_id, effective_payload, current_account=current_account)
+
+
+@router.post(
+    "/{campaign_id}/reminders",
+    response_model=CampaignReminderResponse,
+    responses={
+        409: {"description": "Кампания не активна или нет сотрудников для напоминания"},
+        429: {
+            "model": CampaignReminderCooldownResponse,
+            "description": "Повторная рассылка недоступна до окончания суточного кулдауна",
+        },
+    },
+)
+async def remind_campaign_participants_endpoint(
+    campaign_id: Annotated[int, Path(ge=1)],
+    current_account: Annotated[Account, Depends(require_role(SystemRole.ADMIN))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CampaignReminderResponse | JSONResponse:
+    """Отправляет напоминания активным сотрудникам без pending/approved заявок за год кампании."""
+    try:
+        return await remind_campaign_participants(db, campaign_id, current_account=current_account)
+    except CampaignReminderCooldownError as exc:
+        body = CampaignReminderCooldownResponse(detail=exc.detail, next_reminder_at=exc.next_reminder_at)
+        return JSONResponse(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            content=body.model_dump(mode="json"),
+            headers={"Retry-After": str(exc.retry_after_seconds)},
+        )

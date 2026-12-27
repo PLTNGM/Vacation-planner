@@ -24,9 +24,13 @@
 - В рамках #58 **файлы в `web/` не изменяются**.
 - Готовый план подключения клиентских экранов, удаления хардкода и корректировки текстов без переделки вёрстки зафиксирован в [разделе 5](#5-план-последующей-интеграции-в-web).
 
-### Вне рамок обоих этапов
+### Расширение #141 — Рассылка напоминаний с антиспам-кулдауном
+- Эндпоинт `POST /api/v1/campaigns/{campaign_id}/reminders`, колонка `planning_campaigns.last_reminder_at`, новый тип события `CampaignEventType.REMINDED` (`"reminded"`) с явным `CHECK`-ограничением `ck_planning_campaign_events_event_type_valid` и новый тип уведомления `WorkflowNotificationType.CAMPAIGN_REMINDER` (`"campaign_reminder"`).
+- Минимальная синхронная правка строгих словарей подписей и маршрутизации ссылок в `web/` (`types.ts`, `unified.ts`, `unified.test.ts`, `status.ts`, `history.ts`, `CampaignHistoryCard.tsx`).
+
+### Вне рамок этапов
 - Блокировка создания/редактирования **Заявок на отпуск** (`POST`/`PATCH /api/v1/vacation-requests`) по статусу кампании, окну дат приёма или порогу `min_continuous_days` (см. [ADR 0007](../adr/0007-planning-campaigns-lifecycle-and-rules.md)).
-- Массовая рассылка организационных уведомлений сотрудникам при публикации кампании и по кнопке «Напомнить N сотрудникам» (в т.ч. смешивание с `collision_notifications`).
+- Смешивание организационных напоминаний с таблицей `collision_notifications` (напоминания идут только через `workflow_notifications`, см. [ADR 0012](../adr/0012-unified-notification-feed-and-workflow-notifications.md)).
 - Выборочный состав **Контрольных групп** внутри кампании или несколько кампаний на один календарный год.
 
 ---
@@ -45,7 +49,10 @@
   - `CREATED = "created"` — черновик создан;
   - `UPDATED = "updated"` — параметры/даты изменены;
   - `PUBLISHED = "published"` — кампания опубликована (`draft -> active`);
-  - `COMPLETED = "completed"` — кампания завершена (`active -> done`).
+  - `COMPLETED = "completed"` — кампания завершена (`active -> done`);
+  - `REMINDED = "reminded"` — отправлены напоминания участникам кампании (`POST .../reminders`).
+- В существующей таблице `workflow_notifications` (см. [ADR 0012](../adr/0012-unified-notification-feed-and-workflow-notifications.md)) расширяется `WorkflowNotificationType`:
+  - `CAMPAIGN_REMINDER = "campaign_reminder"` — ручное напоминание администратора о заполнении графика отпусков (миграция обновляет `ck_workflow_notifications_type_valid`).
 
 ### 2.2. Таблица `planning_campaigns`
 
@@ -63,6 +70,7 @@
 | `responsible_account_id` | `INTEGER` | `NOT NULL`, `REFERENCES accounts(id) ON DELETE RESTRICT` | Ответственный администратор |
 | `published_at` | `TIMESTAMPTZ` | `NULL` | Момент публикации (`draft -> active`) |
 | `completed_at` | `TIMESTAMPTZ` | `NULL` | Момент завершения (`active -> done`) |
+| `last_reminder_at` | `TIMESTAMPTZ` | `NULL` | Момент последней массовой рассылки напоминаний (`POST .../reminders`); `next_reminder_at` не хранится и вычисляется как `last_reminder_at + 24 ч` |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL`, `DEFAULT now()` | Время создания |
 | `updated_at` | `TIMESTAMPTZ` | `NOT NULL`, `DEFAULT now()` | Время последнего изменения |
 
@@ -91,10 +99,10 @@
 | --- | --- | --- | --- |
 | `id` | `INTEGER` | `PRIMARY KEY GENERATED ALWAYS AS IDENTITY` | Суррогатный первичный ключ |
 | `campaign_id` | `INTEGER` | `NOT NULL`, `REFERENCES planning_campaigns(id) ON DELETE CASCADE` | Кампания (каскадно удаляется вместе с черновиком) |
-| `event_type` | `VARCHAR(20)` | `NOT NULL`, `CHECK (event_type IN ('created', 'updated', 'published', 'completed'))` | Тип события |
+| `event_type` | `VARCHAR(20)` | `NOT NULL`, `CHECK (event_type IN ('created', 'updated', 'published', 'completed', 'reminded'))` (`ck_planning_campaign_events_event_type_valid`) | Тип события (явный `CHECK`-констрейнт добавляется миграцией #141, ранее отсутствовал из-за `create_constraint=False` в SQLAlchemy) |
 | `actor_account_id` | `INTEGER` | `NULL`, `REFERENCES accounts(id) ON DELETE SET NULL` | Автор действия (учётная запись) |
 | `comment` | `VARCHAR(500)` | `NULL`, `CHECK (comment IS NULL OR btrim(comment) <> '')` | Опциональный комментарий (например, причина изменения активной кампании) |
-| `changes` | `JSONB` | `NOT NULL`, `DEFAULT '{}'::jsonb` | Diff изменённых полей при `updated`: `{field: {old, new}}` |
+| `changes` | `JSONB` | `NOT NULL`, `DEFAULT '{}'::jsonb` | Diff изменённых полей при `updated` (`{field: {old, new}}`) или счётчики при `reminded` (`{"reminded_count": int, "skipped_count": int}`) |
 | `created_at` | `TIMESTAMPTZ` | `NOT NULL`, `DEFAULT now()` | Момент события |
 
 **Индексы:**
@@ -163,6 +171,24 @@
    - Проверяет `status == 'active'` (иначе `409`: «Завершить можно только активную кампанию»).
    - Переводит `status = 'done'`, `completed_at = now()`, добавляет событие `completed` в `planning_campaign_events`.
 
+7. **Рассылка напоминаний (`POST /api/v1/campaigns/{campaign_id}/reminders`, #141)**:
+   - Блокирует строку кампании `FOR UPDATE` (исключает двойную отправку при параллельных запросах или двойном клике).
+   - Если кампания не найдена → `404 Not Found`; если `status != 'active'` → `409 Conflict`.
+   - **Антиспам-кулдаун:** `REMINDER_COOLDOWN = timedelta(hours=24)` на кампанию (без жёсткого потолка общего числа рассылок на жизнь кампании).
+     - Пусть `now = datetime.now(UTC)`. Если `campaign.last_reminder_at is not None` и `now < campaign.last_reminder_at + REMINDER_COOLDOWN`, возвращается `JSONResponse(status_code=429)` с телом `{"detail": "...", "next_reminder_at": next_reminder_at.isoformat()}` и заголовком `Retry-After` (целое число оставшихся секунд `>= 1`, округление вверх).
+   - **Пересчёт получателей в момент отправки:**
+     - Базовый набор: все активные **Сотрудники** (`employees.is_active = true`), у которых **нет** ни одной **Заявки на отпуск** со статусом `pending` или `approved`, период которой (`VacationRequestPeriod`) пересекает `[date(year, 1, 1), date(year, 12, 31)]`. Сотрудники со статусами `draft`, `revision`, `rejected`, `withdrawn`, `cancelled` считаются незавершившими планирование и напоминание получают (логика совпадает с подсчётом `N` в `web/src/features/dashboard/model/monitoring.ts`; намеренно отличается от `filled_employees_count`, который дополнительно учитывает `revision`).
+     - Учитываются все системные роли (`employee`, `manager`, `admin`) при наличии связанной фактически активной **Учётной записи** (`is_account_effectively_active`).
+     - В `skipped_count` включаются активные сотрудники из базового набора, которые:
+       1. не имеют фактически активной учётной записи (отсутствует или отключена);
+       2. уже получали `campaign_reminder` по этой кампании за последние 24 часа (`type = 'campaign_reminder'`, `created_at >= now - REMINDER_COOLDOWN`, `dedup_key LIKE f'campaign_reminder:{campaign.id}:%'`). Автоматическое напоминание `deadline_approaching` **не** считается поводом для пропуска.
+   - **Нулевой результат (`reminded_count == 0`):** возвращается `409 Conflict` без обновления `last_reminder_at`, без запуска кулдауна, без записи `PlanningCampaignEvent` и без создания уведомлений.
+   - **Атомарная отправка (`reminded_count > 0`):** в одной транзакции:
+     1. создаётся `PlanningCampaignEvent` с `event_type = CampaignEventType.REMINDED`, `actor_account_id = current_account.id`, `changes = {"reminded_count": reminded_count, "skipped_count": skipped_count}` и выполняется `flush()` для получения `event.id`;
+     2. через `emit_workflow_notifications` создаются записи `workflow_notifications` (`type = WorkflowNotificationType.CAMPAIGN_REMINDER`, `actor_account_id = current_account.id`, `link = "/dashboard"`, `dedup_key = f"campaign_reminder:{campaign.id}:{event.id}"`); маршрут `/dashboard` через `RoleDashboardPage` открывается без `Forbidden` для `employee`, `manager` и `admin` (в отличие от `/my-vacations`, закрытого `<RequireRole role="employee" exact>`);
+     3. обновляется `campaign.last_reminder_at = now` и выполняется `commit()`;
+     4. возвращается `200 OK` с `CampaignReminderResponse` (`next_reminder_at = now + REMINDER_COOLDOWN`).
+
 ### 3.2. Серверный расчёт прогресса кампании
 
 Для отображения в `AdminSidebar`, списке `/api/v1/campaigns` и карточке `/api/v1/campaigns/current` вычисляются агрегаты без возврата персональных данных:
@@ -227,6 +253,7 @@
 | `GET /api/v1/campaigns/{campaign_id}/preview` | Только `admin` | Предпросмотр готовности к публикации (группы, календарь, предупреждения) | Path: `campaign_id` | `200`, `401`, `403`, `404`, `422` |
 | `POST /api/v1/campaigns/{campaign_id}/publish` | Только `admin` | Публикация черновика (`draft -> active`) | Path: `campaign_id`; Body?: `CampaignLifecycleActionRequest` | `200`, `401`, `403`, `404`, `409`, `422` |
 | `POST /api/v1/campaigns/{campaign_id}/complete` | Только `admin` | Завершение активной кампании (`active -> done`) | Path: `campaign_id`; Body?: `CampaignLifecycleActionRequest` | `200`, `401`, `403`, `404`, `409`, `422` |
+| `POST /api/v1/campaigns/{campaign_id}/reminders` | Только `admin` | Рассылка напоминаний активным сотрудникам без `pending`/`approved` заявок за год кампании с кулдауном 24 ч (#141) | Path: `campaign_id` (тело пустое / `{}`) | `200`, `401`, `403`, `404`, `409`, `422`, `429` |
 
 **Примечание по списку ответственных администраторов:** отдельный endpoint не требуется — клиент использует существующий `GET /api/v1/accounts?system_role=admin&is_active=true` (`AccountResponse` уже содержит `id`, `employee_id`, `employee_full_name`, `email`).
 
@@ -234,7 +261,7 @@
 
 ```text
 CampaignStatus = Literal["draft", "active", "done"]
-CampaignEventType = Literal["created", "updated", "published", "completed"]
+CampaignEventType = Literal["created", "updated", "published", "completed", "reminded"]
 
 # --- Публичный и текущий эндпоинты ---
 
@@ -324,8 +351,22 @@ CampaignResponse:
   progress_percent: float
   published_at: datetime | None
   completed_at: datetime | None
+  last_reminder_at: datetime | None            # момент последней рассылки напоминаний
+  next_reminder_at: datetime | None            # расчётный: last_reminder_at + 24 ч (не обнуляется после истечения); null, если рассылок ещё не было
   created_at: datetime
   updated_at: datetime
+
+# CampaignCurrentResponse (/api/v1/campaigns/current) полями last_reminder_at / next_reminder_at не расширяется.
+
+CampaignReminderResponse:
+  campaign_id: int
+  reminded_count: int
+  skipped_count: int
+  last_reminder_at: datetime
+  next_reminder_at: datetime
+
+# Ответ 429 Too Many Requests (JSONResponse + заголовок Retry-After: <секунды >= 1>):
+# { "detail": "...", "next_reminder_at": "<ISO-8601 UTC>" }
 
 CampaignDetailResponse(CampaignResponse):
   events: list[CampaignEventResponse]          # сортировка created_at DESC, id DESC
@@ -415,6 +456,14 @@ CampaignPreviewResponse:
      - Нижний дисклеймер заменяется на: «Коллизии по ролям вычисляются системой и блокируют согласование; правила минимальной части и числа заявок выводятся как диагностические предупреждения».
    - Полное удаление статических мок-массивов (`defaultCampaigns`, `defaultCampaignDraft`, `defaultCampaignPreview`, `defaultCampaignPreviewGroups`) из `web/src/features/campaigns/model/campaign-data.ts`.
 
+### 5.1. Синхронная правка словарей подписей и ссылок для #141
+Так как `web/` использует строгие словари `Record<..., string>` и проверяет длину `NOTIFICATION_TYPE_META` тестом, при реализации #141 синхронно обновить:
+- `web/src/shared/api/types.ts` — добавить `"campaign_reminder"` в `UnifiedNotificationType` и `"reminded"` в `CampaignEventType`;
+- `web/src/entities/notification/model/unified.ts` и `unified.test.ts` — запись `campaign_reminder` («Напоминание по кампании», `roles: ["employee", "manager", "admin"]`), явная ветка `"/dashboard"` в `fallbackLinkForType` и `resolveNotificationLinkForRole`, обновление теста длины (`16 -> 17`);
+- `web/src/entities/campaign/model/status.ts` — подпись `"reminded"` в `CAMPAIGN_EVENT_TYPE_LABELS`;
+- `web/src/features/audit-history/model/history.ts` — значение `"reminded"` в `HistoryEventType` и `HISTORY_EVENT_TYPE_LABELS`;
+- `web/src/features/campaigns/ui/CampaignHistoryCard.tsx` — вывод `reminded_count` и `skipped_count` вместо `old → new`.
+
 ---
 
 ## 6. Требования к тестированию бэкенда (Этап 1)
@@ -441,4 +490,13 @@ CampaignPreviewResponse:
    - без заведённой кампании `compliance` возвращает прежние 4 проверки с порогом `14`;
    - при заведённой кампании на год `tk_125_min_14_days` учитывает кастомный `min_continuous_days` (включая `not_applicable`, если `annual_vacation_days < min_continuous_days`) и добавляется 5-я проверка `max_vacation_periods` (в т.ч. в `preview-collisions` и `gantt`);
    - `seed_database` идемпотентно создаёт кампании `done` (`year - 1`) и `active` (`year`).
-5. **Общая проверка:** `make check` (`ruff check`, `ruff format --check`, `mypy src tests`, `pytest`) проходит без ошибок и предупреждений.
+5. **Рассылка напоминаний (`POST /api/v1/campaigns/{campaign_id}/reminders`, #141):**
+   - успешная отправка (`200`), создание уведомлений `campaign_reminder` с `link = "/dashboard"` и `dedup_key = "campaign_reminder:{campaign_id}:{event_id}"` (включая `manager`/`admin` со связанным активным `Employee`);
+   - пересчёт получателей: `draft`/`revision` получают напоминание, `pending`/`approved` по пересечению периодов с годом кампании пропускаются;
+   - `skipped_count` учитывает сотрудников без активной УЗ и уже получивших `campaign_reminder` по кампании за последние 24 ч; автоматический `deadline_approaching` не пропускает получателя;
+   - `reminded_count == 0` → `409 Conflict` без обновления `last_reminder_at`, без кулдауна и без события `reminded`;
+   - кулдаун `429 Too Many Requests` с top-level `detail`, `next_reminder_at` и заголовком `Retry-After`; повторный запрос после 24 ч проходит успешно с новым `event.id` в `dedup_key`;
+   - неактивная кампания (`draft`/`done`) → `409`, несуществующая → `404`, `employee`/`manager` → `403`, без токена → `401`;
+   - двойной параллельный запрос → ровно один `200` и один `429`;
+   - `last_reminder_at` / `next_reminder_at` присутствуют в `CampaignResponse` (не обнуляются после истечения кулдауна) и не добавляются в `CampaignCurrentResponse`; событие `reminded` попадает в `planning_campaign_events` и `GET /api/v1/audit/protocol?scope=campaign`.
+6. **Общая проверка:** `make check` (`ruff check`, `ruff format --check`, `mypy src tests`, `pytest`) проходит без ошибок и предупреждений.

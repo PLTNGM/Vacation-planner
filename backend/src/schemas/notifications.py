@@ -117,6 +117,7 @@ UnifiedNotificationType = Literal[
     "campaign_started",
     "campaign_published",
     "campaign_completed",
+    "campaign_reminder",
     "deadline_approaching",
     "import_completed",
     "import_failed",

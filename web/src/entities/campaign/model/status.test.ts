@@ -22,6 +22,7 @@ describe("entities/campaign status and audit mappings", () => {
       updated: "Параметры изменены",
       published: "Кампания опубликована",
       completed: "Кампания завершена",
+      reminded: "Напоминания отправлены",
     });
   });
 

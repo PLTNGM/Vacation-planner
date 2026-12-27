@@ -307,6 +307,7 @@ export type UnifiedNotificationType =
   | "campaign_started"
   | "campaign_published"
   | "campaign_completed"
+  | "campaign_reminder"
   | "deadline_approaching"
   | "import_completed"
   | "import_failed";
@@ -1106,7 +1107,7 @@ export type ControlGroupGanttResponse = {
 };
 
 export type CampaignStatus = "draft" | "active" | "done";
-export type CampaignEventType = "created" | "updated" | "published" | "completed";
+export type CampaignEventType = "created" | "updated" | "published" | "completed" | "reminded";
 
 export type CampaignPublicResponse = {
   id: number;
@@ -1176,7 +1177,7 @@ export type CampaignEventResponse = {
   actor_account_id: number | null;
   actor_display_name: string | null;
   comment: string | null;
-  changes: Record<string, { old: unknown; new: unknown }>;
+  changes: Record<string, unknown>;
   created_at: string;
 };
 
