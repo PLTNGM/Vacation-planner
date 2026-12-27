@@ -40,6 +40,11 @@ class CampaignEventType(StrEnum):
     UPDATED = "updated"
     PUBLISHED = "published"
     COMPLETED = "completed"
+    REMINDED = "reminded"
+
+
+CAMPAIGN_EVENT_TYPE_VALUES: tuple[str, ...] = tuple(item.value for item in CampaignEventType)
+_EVENT_TYPE_CHECK_SQL = "event_type IN (" + ", ".join(f"'{value}'" for value in CAMPAIGN_EVENT_TYPE_VALUES) + ")"
 
 
 class PlanningCampaign(Base):
@@ -108,6 +113,7 @@ class PlanningCampaign(Base):
     )
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_reminder_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
@@ -135,6 +141,7 @@ class PlanningCampaignEvent(Base):
 
     __tablename__ = "planning_campaign_events"
     __table_args__ = (
+        CheckConstraint(_EVENT_TYPE_CHECK_SQL, name="ck_planning_campaign_events_event_type_valid"),
         CheckConstraint("comment IS NULL OR btrim(comment) <> ''", name="ck_planning_campaign_events_comment_non_empty"),
         Index("ix_planning_campaign_events_campaign_created", "campaign_id", desc("created_at"), desc("id")),
         Index("ix_planning_campaign_events_actor_account_id", "actor_account_id"),

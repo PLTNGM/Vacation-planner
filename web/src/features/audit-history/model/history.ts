@@ -1,4 +1,4 @@
-import { getCampaignTrackedFieldLabel } from "@/entities/campaign";
+import { formatCampaignReminderSummary, getCampaignTrackedFieldLabel } from "@/entities/campaign";
 import type {
   AuditProtocolItemResponse,
   AuditScope,
@@ -30,7 +30,8 @@ export type HistoryEventType =
   | "member_removed"
   | "role_changed"
   | "published"
-  | "completed";
+  | "completed"
+  | "reminded";
 
 export type HistoryEventSource = "api";
 
@@ -95,6 +96,7 @@ export const HISTORY_EVENT_TYPE_LABELS: Record<HistoryEventType, string> = {
   role_changed: "Изменение ролей",
   published: "Публикация кампании",
   completed: "Завершение кампании",
+  reminded: "Напоминания отправлены",
 };
 
 export const HISTORY_TYPE_FILTER_OPTIONS: {
@@ -278,11 +280,17 @@ function formatGroupDescription(
 }
 
 function formatCampaignDescription(
+  eventType: HistoryEventType,
   comment: string | null,
   changes: Record<string, unknown>,
 ): string | null {
   const parts: string[] = [];
   if (comment?.trim()) parts.push(comment.trim());
+  if (eventType === "reminded") {
+    const summary = formatCampaignReminderSummary(changes);
+    if (summary) parts.push(summary);
+    return parts.length > 0 ? parts.join(". ") : null;
+  }
   const diff = formatChangesDiff(changes, getCampaignTrackedFieldLabel);
   if (diff) parts.push(diff);
   return parts.length > 0 ? parts.join(". ") : null;
@@ -341,7 +349,7 @@ export function mapAuditProtocolItems(
     } else if (item.scope === "group") {
       description = formatGroupDescription(type, item.payload);
     } else {
-      description = formatCampaignDescription(item.comment, item.payload);
+      description = formatCampaignDescription(type, item.comment, item.payload);
     }
     return {
       id: `${item.scope}-${item.id}`,
@@ -371,7 +379,7 @@ export function buildCampaignHistoryEvents(
       scope: "campaign",
       type,
       title: formatEventTitle("campaign", type),
-      description: formatCampaignDescription(event.comment, event.changes),
+      description: formatCampaignDescription(type, event.comment, event.changes),
       authorId: event.actor_account_id,
       authorName: event.actor_display_name ?? "Система",
       createdAt: event.created_at,

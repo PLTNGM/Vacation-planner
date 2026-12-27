@@ -24,7 +24,7 @@ from src.models.account import Account
 
 
 class WorkflowNotificationType(StrEnum):
-    """Типы событийных уведомлений для всех системных ролей (15 значений по контракту web/ и спеки)."""
+    """Типы событийных уведомлений для всех системных ролей (16 значений по контракту web/ и спеки)."""
 
     REQUEST_APPROVED = "request_approved"
     REQUEST_RETURNED = "request_returned"
@@ -38,6 +38,7 @@ class WorkflowNotificationType(StrEnum):
     CAMPAIGN_STARTED = "campaign_started"
     CAMPAIGN_PUBLISHED = "campaign_published"
     CAMPAIGN_COMPLETED = "campaign_completed"
+    CAMPAIGN_REMINDER = "campaign_reminder"
     DEADLINE_APPROACHING = "deadline_approaching"
     IMPORT_COMPLETED = "import_completed"
     IMPORT_FAILED = "import_failed"

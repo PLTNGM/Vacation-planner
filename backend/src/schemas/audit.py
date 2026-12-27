@@ -28,6 +28,7 @@ AuditEventType = Literal[
     "role_changed",
     "published",
     "completed",
+    "reminded",
 ]
 
 

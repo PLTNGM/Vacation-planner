@@ -59,9 +59,10 @@ async def test_workflow_notification_db_constraints_and_dedup(
     db_session_factory: async_sessionmaker[AsyncSession],
     auth_client_factory: AuthClientFactory,
 ) -> None:
-    """Проверяет CHECK на 15 типов и частичный уникальный индекс dedup_key."""
-    assert len(WORKFLOW_NOTIFICATION_TYPE_VALUES) == 15
+    """Проверяет CHECK на 16 типов и частичный уникальный индекс dedup_key."""
+    assert len(WORKFLOW_NOTIFICATION_TYPE_VALUES) == 16
     assert "campaign_published" in WORKFLOW_NOTIFICATION_TYPE_VALUES
+    assert "campaign_reminder" in WORKFLOW_NOTIFICATION_TYPE_VALUES
 
     _, emp_account = await auth_client_factory(system_role=SystemRole.EMPLOYEE, create_employee=True)
 

@@ -19,6 +19,7 @@ export const CAMPAIGN_EVENT_TYPE_LABELS: Record<CampaignEventType, string> = {
   updated: "Параметры изменены",
   published: "Кампания опубликована",
   completed: "Кампания завершена",
+  reminded: "Напоминания отправлены",
 };
 
 export type CampaignTrackedField =
@@ -49,4 +50,17 @@ export function getCampaignTrackedFieldLabel(field: string): string {
     return CAMPAIGN_TRACKED_FIELD_LABELS[field as CampaignTrackedField];
   }
   return field;
+}
+
+/** Форматирует сводку счётчиков рассылки напоминаний из payload события `reminded`. */
+export function formatCampaignReminderSummary(changes: Record<string, unknown>): string | null {
+  const reminded = typeof changes.reminded_count === "number" ? changes.reminded_count : null;
+  const skipped = typeof changes.skipped_count === "number" ? changes.skipped_count : null;
+  if (reminded !== null && skipped !== null) {
+    return `Получателей: ${reminded}, пропущено: ${skipped}`;
+  }
+  if (reminded !== null) {
+    return `Получателей: ${reminded}`;
+  }
+  return null;
 }
