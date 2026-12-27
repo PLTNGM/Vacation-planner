@@ -395,6 +395,13 @@ describe("CalendarPage", () => {
     const fileInput = screen.getByLabelText("Файл XML");
     const importButton = screen.getByRole("button", { name: "Импортировать" });
     expect(importButton).toBeDisabled();
+
+    // Кнопка «Загрузить XML» в шапке открывает диалог выбора файла
+    const fileClickSpy = vi.spyOn(HTMLInputElement.prototype, "click");
+    await userEvent.click(screen.getByRole("button", { name: /Загрузить XML/ }));
+    expect(fileClickSpy).toHaveBeenCalledTimes(1);
+    fileClickSpy.mockRestore();
+
     await userEvent.click(importButton);
     expect(screen.queryByText("Сначала выберите XML-файл")).not.toBeInTheDocument();
 
