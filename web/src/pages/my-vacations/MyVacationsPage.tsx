@@ -92,11 +92,6 @@ function ReadOnlyRequestCard({
       subtitle={`${request.employeeName} · ${request.year} год`}
       actions={
         <div className="flex items-center gap-2">
-          {request.source === "local" ? (
-            <StatusChip size="compact" tone="outline">
-              Демо
-            </StatusChip>
-          ) : null}
           <StatusChip tone={meta.tone}>{meta.label}</StatusChip>
         </div>
       }
@@ -158,11 +153,6 @@ function ReadOnlyRequestCard({
         {request.status === "approved" ? (
           <span className="text-[10.5px] leading-[13px] text-muted">
             Период включён в утверждённый график отпусков.
-          </span>
-        ) : null}
-        {request.source === "local" ? (
-          <span className="text-[10.5px] leading-[13px] text-faint">
-            Демо-данные: заявка хранится локально до backend-контракта #99.
           </span>
         ) : null}
       </div>
@@ -468,7 +458,7 @@ export function MyVacationsPage() {
                 const meta = EMPLOYEE_STATUS_META[request.status];
                 const isActive = activeRequest?.id === request.id;
                 return (
-                  <li key={`${request.source}-${request.id}`}>
+                  <li key={request.id}>
                     <button
                       type="button"
                       aria-pressed={isActive}
@@ -489,7 +479,6 @@ export function MyVacationsPage() {
                         </span>
                         <span className="block text-[10.5px] text-muted">
                           Заявка №{request.id}
-                          {request.source === "local" ? " · демо" : ""}
                         </span>
                       </span>
                       <StatusChip size="compact" tone={meta.tone}>
@@ -505,7 +494,7 @@ export function MyVacationsPage() {
 
         {showEditorForExisting && activeRequest ? (
           <MyVacationDraftEditor
-            key={`existing-${activeRequest.id}-${activeRequest.source}`}
+            key={`existing-${activeRequest.id}`}
             employeeId={employeeId as number}
             employeeName={activeRequest.employeeName || employeeName}
             year={selectedYear}

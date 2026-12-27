@@ -16,6 +16,10 @@ type CampaignsSideCardProps = {
   onCreate: () => void;
   onSelect: (year: number) => void;
   onRemind: () => void;
+  remindDisabled?: boolean;
+  remindBusy?: boolean;
+  remindLabel?: string;
+  remindHint?: string | null;
 };
 
 /** Левая карточка A9 «Кампании»: список кампаний, текущая сводка и переход в раздел кампаний. */
@@ -26,6 +30,10 @@ export function CampaignsSideCard({
   onCreate,
   onSelect,
   onRemind,
+  remindDisabled = false,
+  remindBusy = false,
+  remindLabel,
+  remindHint = null,
 }: CampaignsSideCardProps) {
   const sortedCampaigns = useMemo(
     () => [...campaigns].sort((a, b) => b.year - a.year),
@@ -170,52 +178,67 @@ export function CampaignsSideCard({
           <button
             type="button"
             onClick={onRemind}
-            className="mt-[clamp(8px,1.1vh,12px)] flex h-[clamp(34px,4vh,40px)] w-full items-center justify-center gap-2 rounded-button bg-ink text-[12px] font-bold leading-[15px] text-onDark transition-colors hover:bg-dark-pill"
+            disabled={remindDisabled || remindBusy}
+            className={cn(
+              "mt-[clamp(8px,1.1vh,12px)] flex h-[clamp(34px,4vh,40px)] w-full items-center justify-center gap-2 rounded-button text-[12px] font-bold leading-[15px] transition-colors",
+              remindDisabled || remindBusy
+                ? "cursor-not-allowed bg-surface-muted text-muted"
+                : "bg-ink text-onDark hover:bg-dark-pill",
+            )}
           >
             <Bell aria-hidden size={15} strokeWidth={1.7} />
-            Напомнить {summary.withoutActiveRequestsCount} сотрудникам
+            {remindBusy
+              ? "Отправляем…"
+              : (remindLabel ?? `Напомнить ${summary.withoutActiveRequestsCount} сотрудникам`)}
           </button>
+          {remindHint ? (
+            <p className="mt-1.5 text-center text-[10.5px] leading-[13px] text-muted">
+              {remindHint}
+            </p>
+          ) : null}
         </>
       ) : null}
 
-      <div className="mt-[clamp(10px,1.6vh,16px)] border-t border-line" />
+      <div className="mt-auto pt-[clamp(10px,1.6vh,16px)]">
+        <div className="border-t border-line" />
 
-      <p className="mt-[clamp(10px,1.6vh,16px)] text-[9.5px] font-bold uppercase leading-[11px] tracking-[0.08em] text-faint">
-        Сроки кампании
-      </p>
+        <p className="mt-[clamp(10px,1.6vh,16px)] text-[9.5px] font-bold uppercase leading-[11px] tracking-[0.08em] text-faint">
+          Сроки кампании
+        </p>
 
-      {selectedCampaign ? (
-        <div className="mt-2 flex flex-col gap-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11.5px] leading-[14px] text-muted">Приём пожеланий</span>
-            <span className="whitespace-nowrap text-[11.5px] font-semibold leading-[15px] text-ink">
-              {formatDateShort(selectedCampaign.intake_start_date)} –{" "}
-              {formatDateShort(selectedCampaign.intake_end_date)}
-            </span>
+        {selectedCampaign ? (
+          <div className="mt-2 flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11.5px] leading-[14px] text-muted">Приём пожеланий</span>
+              <span className="whitespace-nowrap text-[11.5px] font-semibold leading-[15px] text-ink">
+                {formatDateShort(selectedCampaign.intake_start_date)} –{" "}
+                {formatDateShort(selectedCampaign.intake_end_date)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11.5px] leading-[14px] text-muted">Согласование</span>
+              <span className="whitespace-nowrap text-[11.5px] font-semibold leading-[15px] text-ink">
+                {formatDateShort(selectedCampaign.approval_start_date)} –{" "}
+                {formatDateShort(selectedCampaign.approval_end_date)}
+              </span>
+            </div>
           </div>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11.5px] leading-[14px] text-muted">Согласование</span>
-            <span className="whitespace-nowrap text-[11.5px] font-semibold leading-[15px] text-ink">
-              {formatDateShort(selectedCampaign.approval_start_date)} –{" "}
-              {formatDateShort(selectedCampaign.approval_end_date)}
-            </span>
+        ) : (
+          <div className="mt-2 flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11.5px] leading-[14px] text-muted">Приём пожеланий</span>
+              <span className="text-[11.5px] font-semibold leading-[15px] text-ink">—</span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11.5px] leading-[14px] text-muted">Согласование</span>
+              <span className="text-[11.5px] font-semibold leading-[15px] text-ink">—</span>
+            </div>
+            <p className="text-[11.5px] leading-[15px] text-muted">
+              Кампания на {selectedYear} год не создана
+            </p>
           </div>
-        </div>
-      ) : (
-        <div className="mt-2 flex flex-col gap-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11.5px] leading-[14px] text-muted">Приём пожеланий</span>
-            <span className="text-[11.5px] font-semibold leading-[15px] text-ink">—</span>
-          </div>
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11.5px] leading-[14px] text-muted">Согласование</span>
-            <span className="text-[11.5px] font-semibold leading-[15px] text-ink">—</span>
-          </div>
-          <p className="text-[11.5px] leading-[15px] text-muted">
-            Кампания на {selectedYear} год не создана
-          </p>
-        </div>
-      )}
+        )}
+      </div>
     </section>
   );
 }

@@ -354,9 +354,21 @@ describe("AdminDashboardPage", () => {
   it("загружает реальные агрегаты за выбранный год, считает KPI, отображает CampaignsSideCard на реальных данных и перезапрашивает заявки при смене года", async () => {
     const requestedUrls: string[] = [];
 
-    fetchMock.mockImplementation((input) => {
+    fetchMock.mockImplementation((input, init) => {
       const url = new URL(String(input), "http://localhost");
       requestedUrls.push(`${url.pathname}${url.search}`);
+
+      if (url.pathname === "/api/v1/campaigns/12/reminders" && init?.method === "POST") {
+        return Promise.resolve(
+          jsonResponse({
+            campaign_id: 12,
+            reminded_count: 2,
+            skipped_count: 0,
+            last_reminder_at: "2026-12-27T10:00:00Z",
+            next_reminder_at: "2099-01-01T00:00:00Z",
+          }),
+        );
+      }
 
       if (url.pathname === "/api/v1/employees") {
         expect(url.searchParams.get("status")).toBe("active");
@@ -459,7 +471,25 @@ describe("AdminDashboardPage", () => {
     });
     expect(remindButton).toBeInTheDocument();
     await userEvent.click(remindButton);
-    expect(screen.getByText("Рассылка напоминаний пока не подключена")).toBeInTheDocument();
+    const remindDialog = await screen.findByRole("dialog", {
+      name: "Отправить напоминания?",
+    });
+    expect(remindDialog).toHaveTextContent(
+      "Напоминание получат 2 сотрудника без активной заявки на 2026 год",
+    );
+    await userEvent.click(
+      within(remindDialog).getByRole("button", { name: "Отправить напоминание" }),
+    );
+    await waitFor(() => {
+      expect(screen.getByText("Напоминания отправлены")).toBeInTheDocument();
+    });
+    expect(
+      requestedUrls.some((url) => url.includes("/api/v1/campaigns/12/reminders")),
+    ).toBe(true);
+    await waitFor(() => {
+      expect(within(campaignsCard).getByText(/Повторить можно через/)).toBeInTheDocument();
+    });
+    expect(remindButton).toBeDisabled();
 
     // Проверка KPI-плиток за 2026 год
     const kpiSection = screen.getByRole("region", { name: "Сводные показатели" });

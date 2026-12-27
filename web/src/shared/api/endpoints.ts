@@ -105,5 +105,6 @@ export const endpoints = {
     preview: (id: number | string) => `/campaigns/${id}/preview`,
     publish: (id: number | string) => `/campaigns/${id}/publish`,
     complete: (id: number | string) => `/campaigns/${id}/complete`,
+    reminders: (id: number | string) => `/campaigns/${id}/reminders`,
   },
 } as const;

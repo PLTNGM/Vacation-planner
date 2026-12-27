@@ -1200,6 +1200,17 @@ export type CampaignResponse = {
   completed_at: string | null;
   created_at: string;
   updated_at: string;
+  last_reminder_at?: string | null;
+  next_reminder_at?: string | null;
+};
+
+/** Ответ на рассылку напоминаний участникам кампании. */
+export type CampaignReminderResponse = {
+  campaign_id: number;
+  reminded_count: number;
+  skipped_count: number;
+  last_reminder_at: string;
+  next_reminder_at: string;
 };
 
 export type CampaignDetailResponse = CampaignResponse & {

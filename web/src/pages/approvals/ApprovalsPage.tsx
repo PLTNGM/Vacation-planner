@@ -223,14 +223,14 @@ export function ApprovalsPage() {
     if (result.mode === "cancel-approval") {
       notify({
         title: "Согласование отменено",
-        description: `${result.employeeName}: заявка возвращена на доработку. ${result.notificationStub}`,
+        description: `${result.employeeName}: заявка возвращена на доработку. ${result.notificationMessage}`,
         tone: "info",
       });
       return;
     }
     notify({
       title: "Заявка возвращена на доработку",
-      description: `${result.employeeName}: ${result.periodLabel}. Причина: ${result.reasonLabel}. ${result.notificationStub}`,
+      description: `${result.employeeName}: ${result.periodLabel}. Причина: ${result.reasonLabel}. ${result.notificationMessage}`,
       tone: "success",
     });
   };
@@ -273,7 +273,7 @@ export function ApprovalsPage() {
         nextReport.failed.length === 0
           ? "Заявки согласованы"
           : "Согласование завершено с замечаниями",
-      description: `Согласовано: ${nextReport.approved.length}, не удалось: ${nextReport.failed.length}. Уведомления сотрудникам — демо-заглушка.`,
+      description: `Согласовано: ${nextReport.approved.length}, не удалось: ${nextReport.failed.length}. Уведомления сотрудникам о решении отправлены в ленту уведомлений.`,
       tone: nextReport.failed.length === 0 ? "success" : "info",
     });
   };

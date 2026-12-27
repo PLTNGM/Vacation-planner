@@ -7,6 +7,7 @@ import type {
   CampaignLifecycleActionRequest,
   CampaignListParams,
   CampaignPreviewResponse,
+  CampaignReminderResponse,
   CampaignResponse,
   CampaignUpdate,
   CurrentCampaignResponse,
@@ -23,6 +24,7 @@ import {
   getPublicCurrentCampaign,
   listAllCampaigns,
   publishCampaign,
+  remindCampaignParticipants,
   updateCampaign,
 } from "./api";
 
@@ -171,5 +173,20 @@ export function useCompleteCampaignMutation() {
     mutationFn: ({ campaignId, payload }: CampaignLifecycleActionVariables) =>
       completeCampaign(campaignId, payload),
     onSuccess: invalidate,
+  });
+}
+
+/** Мутация рассылки напоминаний участникам кампании. */
+export function useRemindCampaignMutation() {
+  const invalidate = useInvalidateCampaignRelatedCaches();
+  const queryClient = useQueryClient();
+
+  return useMutation<CampaignReminderResponse, Error, number>({
+    mutationFn: (campaignId) => remindCampaignParticipants(campaignId),
+    onSuccess: () =>
+      Promise.all([
+        invalidate(),
+        queryClient.invalidateQueries({ queryKey: ["notifications"] }),
+      ]),
   });
 }

@@ -9,6 +9,7 @@ import type {
   CampaignListParams,
   CampaignListResponse,
   CampaignPreviewResponse,
+  CampaignReminderResponse,
   CampaignResponse,
   CampaignUpdate,
   CurrentCampaignResponse,
@@ -96,4 +97,14 @@ export function completeCampaign(
   payload?: CampaignLifecycleActionRequest,
 ): Promise<CampaignResponse> {
   return api.post<CampaignResponse>(endpoints.campaigns.complete(campaignId), payload);
+}
+
+/**
+ * Отправляет напоминание активным сотрудникам без заявки на кампанию.
+ * Бэкенд пересчитывает получателей и проверяет антиспам-кулдаун.
+ */
+export function remindCampaignParticipants(
+  campaignId: number,
+): Promise<CampaignReminderResponse> {
+  return api.post<CampaignReminderResponse>(endpoints.campaigns.reminders(campaignId));
 }

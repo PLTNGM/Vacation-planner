@@ -48,7 +48,6 @@ export type EmployeeCampaignRules = {
 
 export type EmployeeRequestView = {
   id: number;
-  source: "api" | "local";
   employeeId: number;
   employeeName: string;
   year: number;
@@ -138,7 +137,6 @@ export function mapApiRequestToView(request: VacationRequestResponse): EmployeeR
   }));
   return {
     id: request.id,
-    source: "api",
     employeeId: request.employee_id,
     employeeName: request.employee_full_name,
     year: request.planning_year,

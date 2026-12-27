@@ -481,14 +481,18 @@ describe("ApprovalsPage (R4)", () => {
     const confirmDialog = await screen.findByRole("dialog", {
       name: "Подтвердить согласование",
     });
-    expect(within(confirmDialog).getByText(/демо-заглушка/)).toBeInTheDocument();
+    expect(
+      within(confirmDialog).getByText(/сотрудник получит уведомление о решении/),
+    ).toBeInTheDocument();
     await userEvent.click(
       within(confirmDialog).getByRole("button", { name: "Согласовать (2)" }),
     );
 
     const resultDialog = await screen.findByRole("dialog", { name: "Заявки согласованы" });
     expect(within(resultDialog).getByText("Согласовано: 2 · не удалось: 0")).toBeInTheDocument();
-    expect(within(resultDialog).getByText(/демо-заглушка/)).toBeInTheDocument();
+    expect(
+      within(resultDialog).getByText(/Уведомления сотрудникам о решении отправлены/),
+    ).toBeInTheDocument();
 
     const approveCalls = fetchMock.mock.calls.filter(([input, init]) => {
       const pathname = new URL(String(input), "http://localhost").pathname;

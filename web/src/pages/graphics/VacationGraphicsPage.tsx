@@ -170,14 +170,14 @@ export function VacationGraphicsPage() {
     if (result.mode === "cancel-approval") {
       notify({
         title: "Согласование отменено",
-        description: `${result.employeeName}: заявка возвращена на доработку. ${result.notificationStub}`,
+        description: `${result.employeeName}: заявка возвращена на доработку. ${result.notificationMessage}`,
         tone: "info",
       });
       return;
     }
     notify({
       title: "Заявка возвращена на доработку",
-      description: `${result.employeeName}: ${result.periodLabel}. Причина: ${result.reasonLabel}. ${result.notificationStub}`,
+      description: `${result.employeeName}: ${result.periodLabel}. Причина: ${result.reasonLabel}. ${result.notificationMessage}`,
       tone: "success",
     });
   };

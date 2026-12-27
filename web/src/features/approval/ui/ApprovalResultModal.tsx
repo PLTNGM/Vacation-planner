@@ -129,8 +129,7 @@ export function ApprovalResultModal({
         ) : null}
 
         <p className="text-[10.5px] leading-[14px] text-faint">
-          Уведомления сотрудникам о согласовании — демо-заглушка до появления backend-контракта
-          workflow-уведомлений (#89).
+          Уведомления сотрудникам о решении отправлены в ленту уведомлений.
         </p>
       </div>
     </Modal>
