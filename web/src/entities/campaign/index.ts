@@ -9,6 +9,7 @@ export {
   listAllCampaigns,
   listCampaigns,
   publishCampaign,
+  remindCampaignParticipants,
   updateCampaign,
 } from "./api";
 export {
@@ -30,6 +31,7 @@ export {
   useDeleteCampaignMutation,
   usePublicCurrentCampaignQuery,
   usePublishCampaignMutation,
+  useRemindCampaignMutation,
   useUpdateCampaignMutation,
   type CampaignLifecycleActionVariables,
   type UpdateCampaignVariables,
