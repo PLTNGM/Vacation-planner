@@ -860,10 +860,19 @@ export function VacationGantt({
                 !normalizedEmployeeQuery ||
                 member.full_name.toLowerCase().includes(normalizedEmployeeQuery),
             );
+          const collisions = hideCollisions
+            ? []
+            : group.collisions.filter(
+                (collision) =>
+                  !normalizedEmployeeQuery ||
+                  collision.participants.some((participant) =>
+                    participant.full_name.toLowerCase().includes(normalizedEmployeeQuery),
+                  ),
+              );
           return {
             ...group,
             members,
-            collisions: hideCollisions ? [] : group.collisions,
+            collisions,
           };
         })
         .filter((group) => !normalizedEmployeeQuery || group.members.length > 0),
