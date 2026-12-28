@@ -49,26 +49,24 @@ export function MonthView({
   const exceptions = createExceptionMap(days);
   const grid = getMonthGrid(year, month);
   const prefix = `${monthKey(year, month)}-`;
-  const subtitleDate = selectedDate.startsWith(prefix)
-    ? selectedDate
-    : `${prefix}01`;
+  const subtitleDate = selectedDate.startsWith(prefix) ? selectedDate : `${prefix}01`;
   const subtitle = formatMonthSubtitle(subtitleDate, exceptions.get(subtitleDate));
 
   return (
     <section
       aria-label={`Календарь месяца ${formatMonthTitle(month, year)}`}
-      className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-card border border-line bg-surface px-6 pt-4 pb-6"
+      className="flex w-full flex-col overflow-hidden rounded-card border border-line bg-surface px-3 pb-4 pt-3 sm:px-4 sm:pb-5 xl:h-full xl:min-h-0 xl:px-6 xl:pb-6 xl:pt-4"
     >
-      <div className="flex shrink-0 items-start justify-between gap-4">
+      <div className="flex shrink-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
         <div className="min-w-0">
-          <div className="flex items-center gap-3">
-            <h2 className="text-[22px] leading-[27px] font-bold text-ink">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 sm:flex-nowrap">
+            <h2 className="text-[22px] font-bold leading-[27px] text-ink">
               {formatMonthTitle(month, year)}
             </h2>
             <button
               type="button"
               onClick={onBack}
-              className="inline-flex h-7 items-center gap-1.5 text-[12px] leading-[15px] font-medium text-ink-soft transition-colors hover:text-ink"
+              className="inline-flex h-7 items-center gap-1.5 text-[12px] font-medium leading-[15px] text-ink-soft transition-colors hover:text-ink"
             >
               <ChevronLeft aria-hidden size={14} strokeWidth={1.8} />
               Все месяцы
@@ -77,11 +75,11 @@ export function MonthView({
           <p className="mt-[3px] text-[11px] leading-[13px] text-muted">{subtitle}</p>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2.5 pt-0.5">
+        <div className="flex shrink-0 items-center justify-end gap-2.5 sm:justify-start sm:pt-0.5">
           <button
             type="button"
             onClick={onToday}
-            className="h-7 px-1 text-[10.5px] leading-[14px] font-medium text-muted transition-colors hover:text-ink"
+            className="h-7 px-1 text-[10.5px] font-medium leading-[14px] text-muted transition-colors hover:text-ink"
           >
             Сегодня
           </button>
@@ -104,18 +102,18 @@ export function MonthView({
         </div>
       </div>
 
-      <div className="mt-[23px] grid shrink-0 grid-cols-7 gap-x-[6px]">
+      <div className="mt-3 grid shrink-0 grid-cols-7 gap-x-[4px] sm:mt-[23px] sm:gap-x-[6px]">
         {WEEKDAYS_SHORT.map((weekday) => (
           <span
             key={weekday}
-            className="text-center text-[10px] leading-[13px] font-bold tracking-[0.06em] text-faint"
+            className="text-center text-[10px] font-bold leading-[13px] tracking-[0.06em] text-faint"
           >
             {weekday}
           </span>
         ))}
       </div>
 
-      <div className="mt-[9px] grid min-h-0 flex-1 grid-cols-7 grid-rows-6 gap-[6px]">
+      <div className="mt-2 grid grid-cols-7 grid-rows-6 gap-[4px] sm:mt-[9px] sm:gap-[6px] xl:min-h-0 xl:flex-1">
         {grid.map((cell) => {
           const exception = exceptions.get(cell.date);
           const type = getEffectiveDayType(cell.date, exception);
@@ -124,7 +122,7 @@ export function MonthView({
           const showDot = type === "shortened";
 
           let cellClass =
-            "relative flex h-full w-full flex-col items-start rounded-[10px] border text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent";
+            "relative flex h-full min-h-[56px] w-full flex-col items-start rounded-[10px] border text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:min-h-[64px] xl:min-h-0";
           if (isSelected) {
             cellClass = cn(cellClass, "border-transparent bg-ink");
           } else if (!cell.inMonth) {
@@ -141,9 +139,7 @@ export function MonthView({
             <button
               key={cell.date}
               type="button"
-              aria-label={`${formatFullDate(cell.date)}, ${
-                cell.inMonth ? label : "другой месяц"
-              }`}
+              aria-label={`${formatFullDate(cell.date)}, ${cell.inMonth ? label : "другой месяц"}`}
               aria-pressed={isSelected}
               title={exception?.title ?? undefined}
               onClick={() => onSelectDate(cell.date)}
@@ -151,14 +147,14 @@ export function MonthView({
             >
               <span
                 className={cn(
-                  "pt-[8px] pl-[10px]",
+                  "pl-[6px] pt-[6px] sm:pl-[8px] sm:pt-[8px] xl:pl-[10px]",
                   isSelected
-                    ? "text-[16px] leading-[19px] font-bold text-onDark"
+                    ? "text-[16px] font-bold leading-[19px] text-onDark"
                     : !cell.inMonth
-                      ? "text-[14px] leading-[17px] font-semibold text-disabled"
+                      ? "text-[14px] font-semibold leading-[17px] text-disabled"
                       : type === "day_off"
-                        ? "text-[14px] leading-[17px] font-semibold text-muted"
-                        : "text-[14px] leading-[17px] font-semibold text-ink",
+                        ? "text-[14px] font-semibold leading-[17px] text-muted"
+                        : "text-[14px] font-semibold leading-[17px] text-ink",
                 )}
               >
                 {Number(cell.date.slice(8, 10))}
@@ -167,7 +163,7 @@ export function MonthView({
               {showDot ? (
                 <span
                   aria-hidden
-                  className="absolute bottom-[46px] left-[10px] h-[6px] w-[6px] rounded-full bg-accent"
+                  className="absolute right-[6px] top-[7px] h-[6px] w-[6px] rounded-full bg-accent xl:bottom-[46px] xl:left-[10px] xl:right-auto xl:top-auto"
                 />
               ) : null}
 
@@ -176,13 +172,13 @@ export function MonthView({
                   {isSelected ? (
                     <span
                       aria-hidden
-                      className="absolute bottom-[29px] left-[10px] h-[3px] w-5 rounded-[2px] bg-accent"
+                      className="absolute bottom-[29px] left-[10px] hidden h-[3px] w-5 rounded-[2px] bg-accent xl:block"
                     />
                   ) : null}
 
                   <span
                     className={cn(
-                      "absolute bottom-[13px] left-[10px] text-[9.5px] leading-[11px] font-medium",
+                      "absolute bottom-[8px] left-[6px] hidden text-[9.5px] font-medium leading-[11px] sm:bottom-[10px] sm:left-[8px] sm:block xl:bottom-[13px] xl:left-[10px]",
                       isSelected
                         ? "text-accent"
                         : type === "holiday" || type === "shortened"
@@ -199,9 +195,12 @@ export function MonthView({
         })}
       </div>
 
-      <div className="mt-[22px] flex shrink-0 items-center gap-[10px]">
+      <div className="mt-4 flex shrink-0 flex-wrap items-center gap-x-[10px] gap-y-2 sm:mt-[22px] xl:flex-nowrap">
         {LEGEND_ITEMS.map((item) => (
-          <div key={item.label} className="flex w-[150px] items-center gap-2">
+          <div
+            key={item.label}
+            className="flex w-[calc(50%-5px)] min-w-0 items-center gap-2 sm:w-[150px]"
+          >
             <span
               aria-hidden
               className={cn("h-3 w-3 shrink-0 rounded-[3px] border", item.boxClassName)}

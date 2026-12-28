@@ -49,9 +49,7 @@ export function DayPanel({ date, days, canEdit }: DayPanelProps) {
   const existing = exceptions.get(date) ?? null;
   const effectiveType = getEffectiveDayType(date, existing);
 
-  const [selectedType, setSelectedType] = useState<CalendarDayType | "">(
-    existing?.day_type ?? "",
-  );
+  const [selectedType, setSelectedType] = useState<CalendarDayType | "">(existing?.day_type ?? "");
   const [holidayTitle, setHolidayTitle] = useState(existing?.title ?? "");
   const [transferredFrom, setTransferredFrom] = useState(
     existing?.transferred_from ? formatDateShort(existing.transferred_from) : "",
@@ -228,173 +226,167 @@ export function DayPanel({ date, days, canEdit }: DayPanelProps) {
     <>
       <section
         aria-label={`День ${formatDateRu(date)}`}
-        className="flex h-full min-h-0 w-full max-w-[506px] flex-col overflow-hidden rounded-card border border-line bg-surface px-6 pt-5"
+        className="flex w-full flex-col overflow-hidden rounded-card border border-line bg-surface px-4 pt-4 xl:h-full xl:min-h-0 xl:max-w-[506px] xl:px-6 xl:pt-5"
       >
-        <div className="min-h-0 flex-1 overflow-y-auto pb-4">
-          <h2 className="text-[18px] leading-[22px] font-bold text-ink">
-            {formatFullDate(date)}
-          </h2>
+        <div className="pb-4 xl:min-h-0 xl:flex-1 xl:overflow-y-auto">
+          <h2 className="text-[18px] font-bold leading-[22px] text-ink">{formatFullDate(date)}</h2>
 
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <span className="text-[11.5px] leading-[14px] text-muted">
-            {formatDaySubtitle(date)}
-          </span>
-          <span
-            className={cn(
-              "inline-flex h-6 min-w-[96px] items-center justify-center rounded-[12px] px-3 text-[10.5px] leading-[14px] font-semibold",
-              typeChipClass,
-            )}
-          >
-            {getCellLabel(effectiveType)}
-          </span>
-          {existing ? (
-            <span className="inline-flex h-6 w-[88px] items-center justify-center rounded-[12px] bg-surface-muted text-[10.5px] leading-[14px] font-medium text-muted">
-              {existing.source}
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            <span className="text-[11.5px] leading-[14px] text-muted">
+              {formatDaySubtitle(date)}
             </span>
-          ) : null}
-        </div>
-
-        <p className="mt-4 text-[11.5px] leading-[14px] font-semibold text-muted">Тип дня</p>
-
-        <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-2">
-          {DAY_TYPE_ORDER.map((type) => {
-            const active = selectedType === type;
-            return (
-              <button
-                key={type}
-                type="button"
-                aria-pressed={active}
-                disabled={!canEdit}
-                onClick={() => chooseType(type)}
-                className={cn(
-                  "h-9 rounded-[10px] text-[11.5px] leading-[15px] transition-colors disabled:cursor-default",
-                  active
-                    ? "bg-ink font-semibold text-onDark"
-                    : "border border-line bg-surface font-medium text-ink-soft hover:bg-surface-soft disabled:opacity-60",
-                )}
-              >
-                {PANEL_TYPE_LABELS[type]}
-              </button>
-            );
-          })}
-        </div>
-
-        {fieldErrors.day_type ? (
-          <p role="alert" className="mt-1.5 text-[11px] leading-[14px] text-danger">
-            {fieldErrors.day_type}
-          </p>
-        ) : null}
-
-        <div className="mt-[18px] border-t border-line" />
-
-        <div className="mt-5">
-          <label
-            htmlFor="calendar-day-holiday"
-            className="block text-[11.5px] leading-[14px] font-semibold text-muted"
-          >
-            Праздник
-            {selectedType === "holiday" ? (
-              <span className="text-accent-deep"> *</span>
+            <span
+              className={cn(
+                "inline-flex h-6 min-w-[96px] items-center justify-center rounded-[12px] px-3 text-[10.5px] font-semibold leading-[14px]",
+                typeChipClass,
+              )}
+            >
+              {getCellLabel(effectiveType)}
+            </span>
+            {existing ? (
+              <span className="inline-flex h-6 w-[88px] items-center justify-center rounded-[12px] bg-surface-muted text-[10.5px] font-medium leading-[14px] text-muted">
+                {existing.source}
+              </span>
             ) : null}
-          </label>
-          <input
-            id="calendar-day-holiday"
-            type="text"
-            maxLength={255}
-            value={holidayTitle}
-            disabled={!canEdit || selectedType !== "holiday"}
-            placeholder={
-              selectedType === "holiday"
-                ? "Например, День Победы"
-                : "Доступно для типа «Праздник»"
-            }
-            onChange={(event) => {
-              setHolidayTitle(event.target.value);
-              setFieldErrors((current) => ({ ...current, title: undefined }));
-              setFormError(undefined);
-            }}
-            className={cn(
-              "mt-1.5 h-11 w-full rounded-control border bg-surface px-3.5 text-[13px] text-ink transition-colors placeholder:text-faint focus:border-accent focus:outline-none disabled:bg-surface-soft disabled:text-muted",
-              fieldErrors.title ? "border-danger" : "border-line",
-            )}
-          />
-          {fieldErrors.title ? (
+          </div>
+
+          <p className="mt-4 text-[11.5px] font-semibold leading-[14px] text-muted">Тип дня</p>
+
+          <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-2">
+            {DAY_TYPE_ORDER.map((type) => {
+              const active = selectedType === type;
+              return (
+                <button
+                  key={type}
+                  type="button"
+                  aria-pressed={active}
+                  disabled={!canEdit}
+                  onClick={() => chooseType(type)}
+                  className={cn(
+                    "h-9 rounded-[10px] text-[11.5px] leading-[15px] transition-colors disabled:cursor-default",
+                    active
+                      ? "bg-ink font-semibold text-onDark"
+                      : "border border-line bg-surface font-medium text-ink-soft hover:bg-surface-soft disabled:opacity-60",
+                  )}
+                >
+                  {PANEL_TYPE_LABELS[type]}
+                </button>
+              );
+            })}
+          </div>
+
+          {fieldErrors.day_type ? (
             <p role="alert" className="mt-1.5 text-[11px] leading-[14px] text-danger">
-              {fieldErrors.title}
+              {fieldErrors.day_type}
             </p>
           ) : null}
-        </div>
 
-        <div className="mt-4">
-          <Input
-            id="calendar-day-transferred-from"
-            label="Дата переноса"
-            labelClassName="text-[11.5px] leading-[14px] font-semibold text-muted"
-            type="text"
-            placeholder="ДД.ММ.ГГГГ"
-            maxLength={10}
-            value={transferredFrom}
-            disabled={!canEdit}
-            error={fieldErrors.transferred_from}
-            icon={<CalendarDays aria-hidden size={16} strokeWidth={1.5} />}
-            onChange={(event) => {
-              setTransferredFrom((current) => maskDateInput(event.target.value, current));
-              setFieldErrors((current) => ({ ...current, transferred_from: undefined }));
-              setFormError(undefined);
-            }}
-            className="text-[13px]"
-          />
-        </div>
+          <div className="mt-[18px] border-t border-line" />
 
-        <div className="mt-4">
-          <label
-            htmlFor="calendar-day-comment"
-            className="block text-[11.5px] leading-[14px] font-semibold text-muted"
-          >
-            Комментарий
-          </label>
-          <div className="relative mt-1.5">
-            <textarea
-              id="calendar-day-comment"
-              value={note}
+          <div className="mt-5">
+            <label
+              htmlFor="calendar-day-holiday"
+              className="block text-[11.5px] font-semibold leading-[14px] text-muted"
+            >
+              Праздник
+              {selectedType === "holiday" ? <span className="text-accent-deep"> *</span> : null}
+            </label>
+            <input
+              id="calendar-day-holiday"
+              type="text"
               maxLength={255}
-              disabled={!canEdit}
-              placeholder="Перенос выходного дня с 31.12.2026"
+              value={holidayTitle}
+              disabled={!canEdit || selectedType !== "holiday"}
+              placeholder={
+                selectedType === "holiday"
+                  ? "Например, День Победы"
+                  : "Доступно для типа «Праздник»"
+              }
               onChange={(event) => {
-                setNote(event.target.value);
-                setFieldErrors((current) => ({ ...current, note: undefined }));
+                setHolidayTitle(event.target.value);
+                setFieldErrors((current) => ({ ...current, title: undefined }));
                 setFormError(undefined);
               }}
               className={cn(
-                "h-[104px] w-full resize-none rounded-[10px] border bg-surface px-3.5 py-3 text-[12px] leading-[16px] text-ink placeholder:text-faint focus:border-accent focus:outline-none disabled:bg-surface-soft disabled:text-muted",
-                fieldErrors.note ? "border-danger" : "border-line",
+                "mt-1.5 h-11 w-full rounded-control border bg-surface px-3.5 text-[13px] text-ink transition-colors placeholder:text-faint focus:border-accent focus:outline-none disabled:bg-surface-soft disabled:text-muted",
+                fieldErrors.title ? "border-danger" : "border-line",
               )}
             />
-            <span className="pointer-events-none absolute right-3.5 bottom-3 text-[9.5px] leading-[11px] text-faint">
-              {note.length} / 255
-            </span>
+            {fieldErrors.title ? (
+              <p role="alert" className="mt-1.5 text-[11px] leading-[14px] text-danger">
+                {fieldErrors.title}
+              </p>
+            ) : null}
           </div>
-          {fieldErrors.note ? (
-            <p role="alert" className="mt-1.5 text-[11px] leading-[14px] text-danger">
-              {fieldErrors.note}
-            </p>
-          ) : null}
+
+          <div className="mt-4">
+            <Input
+              id="calendar-day-transferred-from"
+              label="Дата переноса"
+              labelClassName="text-[11.5px] leading-[14px] font-semibold text-muted"
+              type="text"
+              placeholder="ДД.ММ.ГГГГ"
+              maxLength={10}
+              value={transferredFrom}
+              disabled={!canEdit}
+              error={fieldErrors.transferred_from}
+              icon={<CalendarDays aria-hidden size={16} strokeWidth={1.5} />}
+              onChange={(event) => {
+                setTransferredFrom((current) => maskDateInput(event.target.value, current));
+                setFieldErrors((current) => ({ ...current, transferred_from: undefined }));
+                setFormError(undefined);
+              }}
+              className="text-[13px]"
+            />
+          </div>
+
+          <div className="mt-4">
+            <label
+              htmlFor="calendar-day-comment"
+              className="block text-[11.5px] font-semibold leading-[14px] text-muted"
+            >
+              Комментарий
+            </label>
+            <div className="relative mt-1.5">
+              <textarea
+                id="calendar-day-comment"
+                value={note}
+                maxLength={255}
+                disabled={!canEdit}
+                placeholder="Перенос выходного дня с 31.12.2026"
+                onChange={(event) => {
+                  setNote(event.target.value);
+                  setFieldErrors((current) => ({ ...current, note: undefined }));
+                  setFormError(undefined);
+                }}
+                className={cn(
+                  "h-[104px] w-full resize-none rounded-[10px] border bg-surface px-3.5 py-3 text-[12px] leading-[16px] text-ink placeholder:text-faint focus:border-accent focus:outline-none disabled:bg-surface-soft disabled:text-muted",
+                  fieldErrors.note ? "border-danger" : "border-line",
+                )}
+              />
+              <span className="pointer-events-none absolute bottom-3 right-3.5 text-[9.5px] leading-[11px] text-faint">
+                {note.length} / 255
+              </span>
+            </div>
+            {fieldErrors.note ? (
+              <p role="alert" className="mt-1.5 text-[11px] leading-[14px] text-danger">
+                {fieldErrors.note}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="mt-4 flex items-center gap-2.5">
+            <span className="text-[11.5px] font-semibold leading-[14px] text-muted">Источник</span>
+            {existing ? (
+              <span className="inline-flex h-[22px] w-[88px] shrink-0 items-center justify-center rounded-[11px] bg-surface-muted text-[10px] font-medium leading-[13px] text-muted">
+                {existing.source}
+              </span>
+            ) : null}
+            <span className="min-w-0 text-[10px] leading-[12px] text-faint">{sourceNote}</span>
+          </div>
         </div>
 
-        <div className="mt-4 flex items-center gap-2.5">
-          <span className="text-[11.5px] leading-[14px] font-semibold text-muted">
-            Источник
-          </span>
-          {existing ? (
-            <span className="inline-flex h-[22px] w-[88px] shrink-0 items-center justify-center rounded-[11px] bg-surface-muted text-[10px] leading-[13px] font-medium text-muted">
-              {existing.source}
-            </span>
-          ) : null}
-          <span className="min-w-0 text-[10px] leading-[12px] text-faint">{sourceNote}</span>
-        </div>
-        </div>
-
-        <div className="shrink-0 border-t border-line pt-4 pb-4">
+        <div className="shrink-0 border-t border-line pb-4 pt-4">
           {formError ? (
             <div
               role="alert"
@@ -422,7 +414,7 @@ export function DayPanel({ date, days, canEdit }: DayPanelProps) {
                   type="button"
                   disabled={isPending}
                   onClick={() => setDeleteOpen(true)}
-                  className="mt-3 inline-flex h-7 w-full items-center justify-center gap-2 rounded-[10px] text-[11.5px] leading-[14px] font-medium text-muted transition-colors hover:bg-surface-soft hover:text-ink disabled:opacity-50"
+                  className="mt-3 inline-flex h-7 w-full items-center justify-center gap-2 rounded-[10px] text-[11.5px] font-medium leading-[14px] text-muted transition-colors hover:bg-surface-soft hover:text-ink disabled:opacity-50"
                 >
                   <X aria-hidden size={13} strokeWidth={1.8} />
                   Удалить исключение
