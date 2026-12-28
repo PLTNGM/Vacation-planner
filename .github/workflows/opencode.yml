@@ -1,6 +1,8 @@
 name: OpenCode
 
 on:
+  issues:
+    types: [opened]
   issue_comment:
     types: [created]
   workflow_dispatch:
@@ -31,6 +33,11 @@ jobs:
       pull-requests: write
     if: >-
       (github.event_name == 'workflow_dispatch') ||
+      (
+        github.event_name == 'issues' &&
+        github.event.issue.user.type != 'Bot' &&
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association)
+      ) ||
       (
         github.event_name == 'issue_comment' &&
         github.event.comment.user.type != 'Bot' &&
@@ -65,6 +72,17 @@ jobs:
               issue_number = os.environ["DISPATCH_ISSUE_NUMBER"].strip()
               instruction = os.environ["DISPATCH_PROMPT"].strip()
               should_run = bool(re.fullmatch(r"[0-9]+", issue_number)) and bool(instruction)
+          elif event_name == "issues":
+              issue_number = os.environ["ISSUE_EVENT_NUMBER"].strip()
+              instruction = (
+                  "Выполни первичный триаж этого нового issue: "
+                  "кратко сформулируй суть задачи, классифицируй тип (feat/fix/chore/docs/question) "
+                  "и область (backend/web/infra/docs), оцени достаточность описания, "
+                  "перечисли уточняющие вопросы и возможные риски, предложи следующий шаг "
+                  "(например, команду /oc для гриллинга или реализации). "
+                  "Файлы репозитория НЕ изменяй."
+              )
+              should_run = bool(re.fullmatch(r"[0-9]+", issue_number))
           else:
               issue_number = os.environ["ISSUE_EVENT_NUMBER"].strip()
               body = os.environ["COMMENT_BODY"].strip()
@@ -211,7 +229,7 @@ jobs:
 
       - name: Check repository changes
         id: changes
-        if: steps.trigger.outputs.should_run == 'true' && steps.context.outputs.is_pr == 'false'
+        if: steps.trigger.outputs.should_run == 'true' && steps.context.outputs.is_pr == 'false' && github.event_name != 'issues'
         shell: bash
         run: |
           set -euo pipefail
