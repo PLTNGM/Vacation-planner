@@ -6,7 +6,7 @@ import { Button, EmptyState, RowActionsMenu, SearchInput, Skeleton } from "@/sha
 import { AVATAR_PALETTE, getAccountDisplayName, getInitials } from "../model/access";
 
 const GRID_COLUMNS =
-  "xl:grid-cols-[minmax(0,316fr)_minmax(0,240fr)_minmax(0,210fr)_minmax(0,170fr)_26px]";
+  "xl:grid-cols-[minmax(0,350fr)_minmax(0,200fr)_minmax(0,210fr)_minmax(0,170fr)_26px] 2xl:grid-cols-[minmax(0,316fr)_minmax(0,240fr)_minmax(0,210fr)_minmax(0,170fr)_26px]";
 
 const ROLE_CHIP_CLASSES: Record<SystemRole, string> = {
   admin: "bg-ink text-onDark",

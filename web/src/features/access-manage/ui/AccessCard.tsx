@@ -115,9 +115,9 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
   return (
     <section
       aria-labelledby="access-card-title"
-      className="flex min-w-0 flex-col rounded-card border border-line bg-surface xl:min-h-0 xl:w-[clamp(320px,32%,506px)] xl:shrink-0 xl:overflow-hidden"
+      className="flex min-w-0 flex-col rounded-card border border-line bg-surface xl:w-[clamp(320px,32%,506px)] xl:shrink-0 xl:self-start xl:overflow-hidden 2xl:min-h-0 2xl:self-stretch"
     >
-      <div className="xl:scrollbar-subtle flex flex-col px-4 pb-2 pt-4 xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:px-6">
+      <div className="2xl:scrollbar-subtle flex flex-col px-4 pb-2 pt-4 xl:px-6 2xl:min-h-0 2xl:flex-1 2xl:overflow-y-auto">
         <h2 id="access-card-title" className="text-[18px] font-bold leading-[22px] text-ink">
           Карточка доступа
         </h2>
