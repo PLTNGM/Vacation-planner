@@ -2,5 +2,5 @@
 ignores:
   - rule: dangerous-triggers
     file: .github/workflows/opencode.yml
-    reason: "Требуется запуск OpenCode по комментариям /oc и /opencode (issue_comment). Допуск ограничен OWNER/MEMBER/COLLABORATOR (user.type != Bot), пользовательский ввод передаётся только через env, persist-credentials: false, AGENT_GITHUB_TOKEN изолирован от шага opencode run и используется только при изменении файлов в задаче-issue."
+    reason: "Требуется запуск OpenCode по комментариям /oc и /opencode (issue_comment) и авто-триаж новых задач (issues: opened). Допуск ограничен OWNER/MEMBER/COLLABORATOR (user.type != Bot), пользовательский ввод передаётся только через env, persist-credentials: false, AGENT_GITHUB_TOKEN изолирован от шага opencode run и не используется для issues: opened."
     expires: "2027-03-29"
