@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronLeft, ChevronRight, Download, Filter } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { cn } from "@/shared/lib/cn";
 import { isOneOf, isString, useSessionState } from "@/shared/lib/useSessionState";
@@ -23,7 +23,16 @@ const GRID_COLUMNS =
   "min-[1440px]:grid-cols-[minmax(0,1.25fr)_minmax(0,0.9fr)_minmax(0,1fr)_minmax(175px,180px)_minmax(120px,140px)] 2xl:grid-cols-[minmax(0,1.25fr)_minmax(0,0.8fr)_minmax(0,1fr)_245px_150px]";
 const DESKTOP_ROW =
   "min-[1440px]:grid min-[1440px]:min-h-0 min-[1440px]:flex-1 min-[1440px]:items-center min-[1440px]:gap-x-2 min-[1440px]:gap-y-0 2xl:gap-x-3";
-const PAGE_SIZE = 10;
+const DESKTOP_PAGE_SIZE = 10;
+const COMPACT_PAGE_SIZE = 7;
+const COMPACT_PAGE_QUERY = "(max-width: 1479px)";
+
+function readPageSize(): number {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return DESKTOP_PAGE_SIZE;
+  }
+  return window.matchMedia(COMPACT_PAGE_QUERY).matches ? COMPACT_PAGE_SIZE : DESKTOP_PAGE_SIZE;
+}
 
 type MonitoringCardProps = {
   selectedYear: number;
@@ -71,6 +80,21 @@ export function MonitoringCard({
     isOneOf("all", "pending", "approved", "rejected", "empty"),
   );
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(readPageSize);
+
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+
+    const mediaQuery = window.matchMedia(COMPACT_PAGE_QUERY);
+    const updatePageSize = () => {
+      setPageSize(mediaQuery.matches ? COMPACT_PAGE_SIZE : DESKTOP_PAGE_SIZE);
+      setPage(1);
+    };
+
+    updatePageSize();
+    mediaQuery.addEventListener?.("change", updatePageSize);
+    return () => mediaQuery.removeEventListener?.("change", updatePageSize);
+  }, []);
 
   const effectiveDepartment =
     department !== "all" && !departments.includes(department) ? "all" : department;
@@ -128,12 +152,12 @@ export function MonitoringCard({
     });
   }, [rows, query, effectiveDepartment, statusChip]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
   const currentPage = Math.min(page, totalPages);
   const pageRows = useMemo(() => {
-    const start = (currentPage - 1) * PAGE_SIZE;
-    return filteredRows.slice(start, start + PAGE_SIZE);
-  }, [filteredRows, currentPage]);
+    const start = (currentPage - 1) * pageSize;
+    return filteredRows.slice(start, start + pageSize);
+  }, [filteredRows, currentPage, pageSize]);
 
   return (
     <section className="relative order-1 flex min-w-0 flex-col overflow-hidden rounded-card border border-line bg-surface px-4 pb-4 pt-4 min-[1440px]:order-2 min-[1440px]:min-h-0 min-[1440px]:flex-1 min-[1440px]:px-6 min-[1440px]:pb-[clamp(56px,7vh,64px)] min-[1440px]:pt-[clamp(14px,1.9vh,20px)]">
