@@ -114,7 +114,7 @@ export function AccessPage() {
   };
 
   return (
-    <div className="flex flex-col xl:grid xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(0,1010px)_clamp(320px,32%,506px)] xl:grid-rows-[auto_minmax(0,1fr)] xl:gap-x-5 xl:gap-y-5">
+    <div className="flex flex-col xl:grid xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(0,1010px)_clamp(320px,32%,506px)] xl:grid-rows-[auto_minmax(0,1fr)] xl:gap-x-5 xl:gap-y-5 2xl:grid-cols-[minmax(0,1010px)_minmax(340px,506px)]">
       <header className="shrink-0 xl:col-start-1 xl:row-start-1 2xl:col-span-2">
         <h1 className="text-[26px] font-bold leading-[32px] tracking-[-0.01em] text-ink sm:text-[30px] sm:leading-[36px]">
           Пользователи и доступы
