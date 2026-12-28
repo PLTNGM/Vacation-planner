@@ -1,1 +1,1 @@
-export { AdminSidebar } from "./AdminSidebar";
+export { AdminSidebar, AdminSidebarContent } from "./AdminSidebar";

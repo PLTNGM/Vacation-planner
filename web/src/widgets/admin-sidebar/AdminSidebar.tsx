@@ -1,10 +1,11 @@
+import { LogOut } from "lucide-react";
 import { Link, NavLink } from "react-router-dom";
 
 import { useAuth } from "@/app/providers/useAuth";
 import { CAMPAIGN_STATUS_META, useCurrentCampaignQuery } from "@/entities/campaign";
 import type { CampaignCurrentResponse } from "@/shared/api/types";
 import { adminNavigation } from "@/shared/config/navigation";
-import { hasExactRole, hasRole } from "@/shared/config/permissions";
+import { hasExactRole, hasRole, roleLabels } from "@/shared/config/permissions";
 import { cn } from "@/shared/lib/cn";
 import { formatDateRu, parseCalendarDate } from "@/shared/lib/date";
 import { daysWord, formatNumber } from "@/shared/lib/format";
@@ -31,12 +32,22 @@ function getIntakeDeadlineLabel(intakeEndDate: string): string {
   return `Дедлайн через ${diffDays} ${daysWord(diffDays)}`;
 }
 
+function initialsOfName(name: string): string {
+  return name
+    .split(" ")
+    .slice(0, 2)
+    .map((part) => part.charAt(0).toUpperCase())
+    .join("");
+}
+
 function CampaignCard({
   campaign,
   canManageCampaigns,
+  onNavigate,
 }: {
   campaign: CampaignCurrentResponse | null;
   canManageCampaigns: boolean;
+  onNavigate?: () => void;
 }) {
   if (!campaign) {
     return (
@@ -48,6 +59,7 @@ function CampaignCard({
         {canManageCampaigns ? (
           <Link
             to="/admin/campaigns"
+            onClick={onNavigate}
             className={buttonClassName({
               variant: "secondary",
               fullWidth: true,
@@ -100,8 +112,18 @@ function CampaignCard({
   );
 }
 
-export function AdminSidebar() {
-  const { user } = useAuth();
+export type AdminSidebarContentProps = {
+  onNavigate?: () => void;
+  showUserFooter?: boolean;
+  className?: string;
+};
+
+export function AdminSidebarContent({
+  onNavigate,
+  showUserFooter = false,
+  className,
+}: AdminSidebarContentProps) {
+  const { user, signOut } = useAuth();
   const { data } = useCurrentCampaignQuery({ enabled: Boolean(user) });
   const campaign = data?.campaign ?? null;
   const items = adminNavigation.filter((item) =>
@@ -111,7 +133,7 @@ export function AdminSidebar() {
   );
 
   return (
-    <aside className="hidden h-full w-[284px] shrink-0 flex-col overflow-y-auto rounded-card border border-line bg-surface p-3.5 pb-4 lg:flex">
+    <div className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto p-3.5 pb-4", className)}>
       <p className="px-4 pt-2 text-overline font-bold tracking-[0.08em] text-faint uppercase">
         Разделы
       </p>
@@ -122,6 +144,7 @@ export function AdminSidebar() {
             key={item.to}
             to={item.to}
             end={item.end}
+            onClick={onNavigate}
             className={({ isActive }) =>
               cn(
                 "flex h-10 items-center gap-2 rounded-control pl-3.5 text-body-strong transition-colors",
@@ -149,7 +172,45 @@ export function AdminSidebar() {
       <CampaignCard
         campaign={campaign}
         canManageCampaigns={user?.systemRole === "admin"}
+        onNavigate={onNavigate}
       />
+
+      {showUserFooter && user ? (
+        <div className="mt-3 shrink-0 rounded-button border border-line bg-surface-soft p-3">
+          <div className="flex items-center gap-2.5">
+            <span
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-pill bg-ink text-[12px] font-bold text-onDark"
+              aria-hidden
+            >
+              {initialsOfName(user.name)}
+            </span>
+            <div className="min-w-0">
+              <p className="truncate text-cell font-bold text-ink">{user.name}</p>
+              <p className="truncate text-micro text-muted">{roleLabels[user.systemRole]}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void signOut()}
+            className={buttonClassName({
+              variant: "secondary",
+              fullWidth: true,
+              className: "mt-3 h-9 text-button",
+            })}
+          >
+            <LogOut aria-hidden size={16} strokeWidth={1.5} />
+            Выйти
+          </button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+export function AdminSidebar() {
+  return (
+    <aside className="hidden h-full w-[284px] shrink-0 rounded-card border border-line bg-surface lg:flex">
+      <AdminSidebarContent />
     </aside>
   );
 }

@@ -15,6 +15,7 @@ import { applyFormApiError, isApiError } from "@/shared/api/errors";
 import type { ControlGroupListItemResponse, EntityStatusFilter } from "@/shared/api/types";
 import { cn } from "@/shared/lib/cn";
 import { pluralize } from "@/shared/lib/format";
+import { isOneOf, isString, useSessionState } from "@/shared/lib/useSessionState";
 import { useDebouncedValue } from "@/shared/lib/useDebouncedValue";
 import {
   Button,
@@ -48,8 +49,12 @@ export function GroupsPage() {
   const { notify } = useToast();
   const isAdmin = user?.systemRole === "admin";
 
-  const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<EntityStatusFilter>("all");
+  const [query, setQuery] = useSessionState("vp:groups:query", "", isString);
+  const [statusFilter, setStatusFilter] = useSessionState<EntityStatusFilter>(
+    "vp:groups:status",
+    "all",
+    isOneOf("all", "active", "archived"),
+  );
 
   const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState("");

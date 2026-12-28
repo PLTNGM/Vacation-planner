@@ -1,5 +1,5 @@
 import { Download } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { useSelectedYear } from "@/app/providers/useSelectedYear";
@@ -38,11 +38,41 @@ import { isApiError } from "@/shared/api/errors";
 import type { AuditProtocolParams } from "@/shared/api/types";
 import { cn } from "@/shared/lib/cn";
 import { formatDateRu } from "@/shared/lib/date";
+import {
+  isInteger,
+  isNullable,
+  isString,
+  useSessionState,
+} from "@/shared/lib/useSessionState";
 import { Button, Card } from "@/shared/ui";
 
 function parseId(raw: string | null): number | null {
   const parsed = Number(raw);
   return Number.isInteger(parsed) && parsed >= 1 ? parsed : null;
+}
+
+function isHistoryScope(value: unknown): value is HistoryScope {
+  return value === "request" || value === "group" || value === "campaign";
+}
+
+function isEntityId(value: unknown): value is number {
+  return isInteger(value) && value >= 1;
+}
+
+const isNullableEntityId = isNullable(isEntityId);
+
+function isHistoryFilters(value: unknown): value is HistoryFilters {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Record<string, unknown>;
+  const isType =
+    candidate.type === "all" ||
+    HISTORY_TYPE_FILTER_OPTIONS.some((option) => option.value === candidate.type);
+  return (
+    isType &&
+    isString(candidate.authorId) &&
+    isString(candidate.dateFrom) &&
+    isString(candidate.dateTo)
+  );
 }
 
 function inferInitialScope(searchParams: URLSearchParams): HistoryScope {
@@ -78,17 +108,42 @@ export function HistoryPage() {
   const { selectedYear } = useSelectedYear();
   const { notify } = useToast();
 
-  const [scope, setScope] = useState<HistoryScope>(() => inferInitialScope(searchParams));
-  const [selectedRequestId, setSelectedRequestId] = useState<number | null>(() =>
+  const hasExplicitQuery =
+    searchParams.has("scope") ||
+    searchParams.has("request_id") ||
+    searchParams.has("group_id") ||
+    searchParams.has("campaign_id");
+
+  const [scope, setScope] = useSessionState<HistoryScope>(
+    "vp:history:scope",
+    inferInitialScope(searchParams),
+    isHistoryScope,
+    { ignoreStored: hasExplicitQuery },
+  );
+  const [selectedRequestId, setSelectedRequestId] = useSessionState<number | null>(
+    "vp:history:request-id",
     parseId(searchParams.get("request_id")),
+    isNullableEntityId,
+    { ignoreStored: hasExplicitQuery },
   );
-  const [selectedGroupId, setSelectedGroupId] = useState<number | null>(() =>
+  const [selectedGroupId, setSelectedGroupId] = useSessionState<number | null>(
+    "vp:history:group-id",
     parseId(searchParams.get("group_id")),
+    isNullableEntityId,
+    { ignoreStored: hasExplicitQuery },
   );
-  const [selectedCampaignId, setSelectedCampaignId] = useState<number | null>(() =>
+  const [selectedCampaignId, setSelectedCampaignId] = useSessionState<number | null>(
+    "vp:history:campaign-id",
     parseId(searchParams.get("campaign_id")),
+    isNullableEntityId,
+    { ignoreStored: hasExplicitQuery },
   );
-  const [filters, setFilters] = useState<HistoryFilters>(DEFAULT_HISTORY_FILTERS);
+  const [filters, setFilters] = useSessionState<HistoryFilters>(
+    "vp:history:filters",
+    DEFAULT_HISTORY_FILTERS,
+    isHistoryFilters,
+    { ignoreStored: hasExplicitQuery },
+  );
 
   const groupsQuery = useAllControlGroupsQuery({ status: "all" });
   const requestsQuery = useAllVacationRequestsQuery({

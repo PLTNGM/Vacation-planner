@@ -85,7 +85,7 @@ export function ApprovalListCard({
       <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)]">
         <Select
           label="Контрольная группа"
-          labelClassName="text-[10px] font-bold tracking-[0.06em] text-faint uppercase"
+          labelClassName="text-[10px] leading-[12px] font-bold tracking-[0.06em] text-faint uppercase"
           className="h-9 text-[11.5px]"
           value={groupFilter === "all" ? "all" : String(groupFilter)}
           onChange={(event) => {
@@ -120,7 +120,7 @@ export function ApprovalListCard({
 
         <Select
           label="Статус"
-          labelClassName="text-[10px] font-bold tracking-[0.06em] text-faint uppercase"
+          labelClassName="text-[10px] leading-[12px] font-bold tracking-[0.06em] text-faint uppercase"
           className="h-9 text-[11.5px]"
           value={statusFilter}
           onChange={(event) => onStatusFilterChange(event.target.value as ApprovalStatusFilter)}

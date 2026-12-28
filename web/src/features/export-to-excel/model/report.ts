@@ -57,6 +57,29 @@ export const DEFAULT_REPORT_FILTERS: Omit<ReportFilters, "year"> = {
   template: DEFAULT_REPORT_TEMPLATE,
 };
 
+export function isReportFilters(value: unknown): value is ReportFilters {
+  if (!value || typeof value !== "object") return false;
+  const candidate = value as Record<string, unknown>;
+  const isValidGroupId =
+    candidate.controlGroupId === null ||
+    (typeof candidate.controlGroupId === "number" &&
+      Number.isInteger(candidate.controlGroupId));
+  const isValidStatus = REPORT_STATUS_OPTIONS.some(
+    (option) => option.value === candidate.statusFilter,
+  );
+  const isValidTemplate = REPORT_TEMPLATES.some(
+    (template) => template.value === candidate.template,
+  );
+  return (
+    typeof candidate.year === "number" &&
+    Number.isInteger(candidate.year) &&
+    typeof candidate.department === "string" &&
+    isValidGroupId &&
+    isValidStatus &&
+    isValidTemplate
+  );
+}
+
 export type ReportRow = {
   request: VacationRequestResponse;
   period: VacationRequestPeriodResponse;

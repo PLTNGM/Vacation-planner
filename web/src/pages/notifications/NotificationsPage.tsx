@@ -1,5 +1,5 @@
 import { Bell } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { useAuth } from "@/app/providers/useAuth";
@@ -17,6 +17,7 @@ import {
 } from "@/entities/notification";
 import { isApiError } from "@/shared/api/errors";
 import { cn } from "@/shared/lib/cn";
+import { isOneOf, useSessionState } from "@/shared/lib/useSessionState";
 import { Button, Card, EmptyState, Skeleton, StatusChip } from "@/shared/ui";
 
 function formatNotificationDate(value: string): string {
@@ -38,7 +39,11 @@ function formatNotificationDate(value: string): string {
 export function NotificationsPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
-  const [filter, setFilter] = useState<NotificationFilter>("all");
+  const [filter, setFilter] = useSessionState<NotificationFilter>(
+    "vp:notifications:filter",
+    "all",
+    isOneOf("all", "unread"),
+  );
 
   const notificationsParams = { limit: 50 };
   const notificationsEnabled = Boolean(user);

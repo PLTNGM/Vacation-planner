@@ -27,12 +27,12 @@ export function LastExportCard({
       aria-label="Последняя выгрузка"
       className="mt-4 flex h-[84px] w-full shrink-0 items-center justify-between gap-4 rounded-card border border-line bg-surface px-6"
     >
-      <div className="flex min-w-0 items-start gap-3">
+      <div className="flex min-w-0 items-center gap-3">
         <FileSpreadsheet
           aria-hidden
           size={16}
           strokeWidth={1.6}
-          className="mt-[18px] shrink-0 text-ink"
+          className="shrink-0 text-ink"
         />
         <div className="min-w-0">
           <p className="text-[11.5px] leading-[14px] font-semibold text-ink">

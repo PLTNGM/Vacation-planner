@@ -15,6 +15,7 @@ import {
 import { isApiError } from "@/shared/api/errors";
 import type { AccountResponse } from "@/shared/api/types";
 import { pluralize } from "@/shared/lib/format";
+import { isString, useSessionState } from "@/shared/lib/useSessionState";
 import { useDebouncedValue } from "@/shared/lib/useDebouncedValue";
 import { Button, EmptyState } from "@/shared/ui";
 
@@ -28,7 +29,7 @@ export function AccessPage() {
   const { notify } = useToast();
   const isAdmin = user?.systemRole === "admin";
 
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useSessionState("vp:access:query", "", isString);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [cardVersion, setCardVersion] = useState(0);
 
