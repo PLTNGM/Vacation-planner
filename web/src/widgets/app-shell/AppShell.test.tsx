@@ -23,7 +23,7 @@ const adminUser: AuthUser = {
   systemRole: "admin",
 };
 
-function renderShell() {
+function renderShell(signOut?: () => Promise<void>) {
   return renderWithProviders(
     <Routes>
       <Route element={<AppShell />}>
@@ -35,6 +35,7 @@ function renderShell() {
       initialEntries: ["/dashboard"],
       user: adminUser,
       yearEnabled: false,
+      authOverrides: signOut ? { signOut } : undefined,
     },
   );
 }
@@ -71,9 +72,10 @@ describe("AppShell", () => {
 
     const dialog = screen.getByRole("dialog", { name: "Навигация" });
     expect(dialog).toBeInTheDocument();
-    expect(
-      within(dialog).getByRole("link", { name: "На согласовании" }),
-    ).toHaveAttribute("href", "/admin/approvals");
+    expect(within(dialog).getByRole("link", { name: "На согласовании" })).toHaveAttribute(
+      "href",
+      "/admin/approvals",
+    );
     expect(screen.getByRole("button", { name: "Закрыть меню" })).toHaveAttribute(
       "aria-expanded",
       "true",
@@ -113,5 +115,32 @@ describe("AppShell", () => {
     });
     expect(screen.queryByRole("dialog", { name: "Навигация" })).not.toBeInTheDocument();
     expect(container.querySelector("main")).toHaveTextContent("Страница согласования");
+  });
+
+  it("запрашивает подтверждение выхода из профиля в меню", async () => {
+    const signOut = vi.fn(async () => {});
+    const user = userEvent.setup();
+    renderShell(signOut);
+
+    await user.click(screen.getByRole("button", { name: "Открыть меню" }));
+    const navDialog = screen.getByRole("dialog", { name: "Навигация" });
+    await user.click(within(navDialog).getByRole("button", { name: "Выйти" }));
+
+    const confirmDialog = screen.getByRole("dialog", { name: "Выйти из профиля?" });
+    expect(signOut).not.toHaveBeenCalled();
+
+    await user.click(within(confirmDialog).getByRole("button", { name: "Остаться" }));
+    expect(signOut).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "Выйти из профиля?" })).not.toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Навигация" })).toBeInTheDocument();
+
+    await user.click(
+      within(screen.getByRole("dialog", { name: "Навигация" })).getByRole("button", {
+        name: "Выйти",
+      }),
+    );
+    const reopened = screen.getByRole("dialog", { name: "Выйти из профиля?" });
+    await user.click(within(reopened).getByRole("button", { name: "Выйти" }));
+    expect(signOut).toHaveBeenCalledTimes(1);
   });
 });

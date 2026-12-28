@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -403,5 +403,48 @@ describe("AppHeader", () => {
     await waitFor(() => {
       expect(screen.getByTestId("location")).toHaveTextContent("/notifications");
     });
+  });
+
+  it("запрашивает подтверждение перед выходом из профиля", async () => {
+    fetchMock.mockImplementation((input) => {
+      const url = String(input);
+      if (url.includes(endpoints.calendar.list)) {
+        return Promise.resolve(jsonResponse({ years: [], days: [] }));
+      }
+      if (url.includes(endpoints.campaigns.current)) {
+        return Promise.resolve(jsonResponse({ campaign: null }));
+      }
+      if (url.includes(endpoints.campaigns.list)) {
+        return Promise.resolve(jsonResponse({ items: [], total: 0, limit: 200, offset: 0 }));
+      }
+      return Promise.resolve(
+        jsonResponse({ items: [], total: 0, unread_count: 0, limit: 20, offset: 0 }),
+      );
+    });
+    const signOut = vi.fn(async () => {});
+
+    renderWithProviders(<AppHeader />, {
+      user: makeUser(),
+      initialEntries: ["/dashboard"],
+      authOverrides: { signOut },
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Выйти" }));
+    const dialog = screen.getByRole("dialog", { name: "Выйти из профиля?" });
+    expect(
+      within(dialog).getByText(
+        "Вы уверены, что хотите выйти? Для продолжения работы потребуется снова войти в систему.",
+      ),
+    ).toBeInTheDocument();
+    expect(signOut).not.toHaveBeenCalled();
+
+    await userEvent.click(within(dialog).getByRole("button", { name: "Остаться" }));
+    expect(screen.queryByRole("dialog", { name: "Выйти из профиля?" })).not.toBeInTheDocument();
+    expect(signOut).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByRole("button", { name: "Выйти" }));
+    const reopened = screen.getByRole("dialog", { name: "Выйти из профиля?" });
+    await userEvent.click(within(reopened).getByRole("button", { name: "Выйти" }));
+    expect(signOut).toHaveBeenCalledTimes(1);
   });
 });

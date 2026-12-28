@@ -7,6 +7,10 @@ export { Icon, type IconProps } from "./Icon/Icon";
 export { Input, type InputProps } from "./Input/Input";
 export { KpiTile, type KpiTileProps } from "./KpiTile/KpiTile";
 export { Logo, type LogoProps } from "./Logo/Logo";
+export {
+  LogoutConfirmModal,
+  type LogoutConfirmModalProps,
+} from "./LogoutConfirmModal/LogoutConfirmModal";
 export { ConfirmModal, type ConfirmModalProps } from "./Modal/ConfirmModal";
 export { Modal, type ModalProps } from "./Modal/Modal";
 export { RadioGroup, type RadioGroupProps, type RadioOption } from "./RadioGroup/RadioGroup";
