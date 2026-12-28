@@ -1,5 +1,5 @@
-import { Bell, CalendarDays, Check, ChevronDown, LogOut } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { Bell, CalendarDays, Check, ChevronDown, LogOut, Menu, X } from "lucide-react";
+import { useEffect, useMemo, useState, type RefObject } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { useAuth } from "@/app/providers/useAuth";
@@ -17,6 +17,7 @@ import {
 } from "@/entities/notification";
 import { getWorkspaceTitleForRole, roleLabels } from "@/shared/config/permissions";
 import { cn } from "@/shared/lib/cn";
+import { isOneOf, useSessionState } from "@/shared/lib/useSessionState";
 import { Logo } from "@/shared/ui";
 
 function initials(name: string): string {
@@ -40,13 +41,23 @@ function formatNotificationDate(value: string): string {
   }).format(date);
 }
 
-export function AppHeader() {
+export type AppHeaderProps = {
+  menuOpen?: boolean;
+  onToggleMenu?: () => void;
+  menuButtonRef?: RefObject<HTMLButtonElement | null>;
+};
+
+export function AppHeader({ menuOpen = false, onToggleMenu, menuButtonRef }: AppHeaderProps = {}) {
   const { user, signOut } = useAuth();
   const navigate = useNavigate();
   const { selectedYear, availableYears, setSelectedYear } = useSelectedYear();
   const userName = user?.name ?? "Гость";
   const [notificationsOpen, setNotificationsOpen] = useState(false);
-  const [notificationFilter, setNotificationFilter] = useState<NotificationFilter>("all");
+  const [notificationFilter, setNotificationFilter] = useSessionState<NotificationFilter>(
+    "vp:header:notification-filter",
+    "all",
+    isOneOf("all", "unread"),
+  );
   const [yearMenuOpen, setYearMenuOpen] = useState(false);
 
   const notificationsParams = { limit: 20 };
@@ -104,7 +115,24 @@ export function AppHeader() {
   return (
     <header className="relative bg-ink">
       <div className="mx-auto flex h-16 w-full max-w-[1920px] items-center justify-between gap-3 px-4 sm:gap-6 xl:h-[80px]">
-        <div className="flex min-w-0 items-center gap-4">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-4">
+          {onToggleMenu ? (
+            <button
+              ref={menuButtonRef}
+              type="button"
+              onClick={onToggleMenu}
+              aria-label={menuOpen ? "Закрыть меню" : "Открыть меню"}
+              aria-expanded={menuOpen}
+              aria-controls="mobile-nav-drawer"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-dark-elevated text-onDark transition-colors hover:bg-dark-pill lg:hidden"
+            >
+              {menuOpen ? (
+                <X aria-hidden size={20} strokeWidth={1.6} />
+              ) : (
+                <Menu aria-hidden size={20} strokeWidth={1.6} />
+              )}
+            </button>
+          ) : null}
           <Logo />
           <div className="hidden md:block">
             <p className="text-brand font-bold text-onDark">Планирование отпусков</p>
@@ -349,7 +377,10 @@ export function AppHeader() {
             <button
               type="button"
               onClick={() => void signOut()}
-              className="flex h-10 w-10 items-center justify-center rounded-pill text-onDark-muted transition-colors hover:bg-dark-elevated hover:text-onDark"
+              className={cn(
+                "h-10 w-10 items-center justify-center rounded-pill text-onDark-muted transition-colors hover:bg-dark-elevated hover:text-onDark",
+                onToggleMenu ? "hidden sm:flex" : "flex",
+              )}
               aria-label="Выйти"
               title="Выйти"
             >
