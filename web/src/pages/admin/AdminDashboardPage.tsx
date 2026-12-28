@@ -71,10 +71,7 @@ export function AdminDashboardPage() {
     date_to: `${selectedYear}-12-31`,
   });
 
-  const campaigns = useMemo(
-    () => campaignsQuery.data?.items ?? [],
-    [campaignsQuery.data?.items],
-  );
+  const campaigns = useMemo(() => campaignsQuery.data?.items ?? [], [campaignsQuery.data?.items]);
   const selectedCampaign = useMemo(
     () => campaigns.find((item) => item.year === selectedYear) ?? null,
     [campaigns, selectedYear],
@@ -94,10 +91,7 @@ export function AdminDashboardPage() {
     const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
     return () => window.clearInterval(timer);
   }, [hasReminderCooldown]);
-  const employees = useMemo(
-    () => employeesQuery.data?.items ?? [],
-    [employeesQuery.data?.items],
-  );
+  const employees = useMemo(() => employeesQuery.data?.items ?? [], [employeesQuery.data?.items]);
   const requests = useMemo(
     () => vacationRequestsQuery.data?.items ?? [],
     [vacationRequestsQuery.data?.items],
@@ -114,8 +108,7 @@ export function AdminDashboardPage() {
   );
 
   const monitoring = useMemo(
-    () =>
-      buildMonitoringData(employees, activeEmployeesTotal, activeGroupsTotal, requests),
+    () => buildMonitoringData(employees, activeEmployeesTotal, activeGroupsTotal, requests),
     [employees, activeEmployeesTotal, activeGroupsTotal, requests],
   );
 
@@ -124,7 +117,8 @@ export function AdminDashboardPage() {
   const isError =
     employeesQuery.isError || controlGroupsQuery.isError || vacationRequestsQuery.isError;
 
-  const firstError = employeesQuery.error ?? controlGroupsQuery.error ?? vacationRequestsQuery.error;
+  const firstError =
+    employeesQuery.error ?? controlGroupsQuery.error ?? vacationRequestsQuery.error;
   const errorMessage = isApiError(firstError) ? firstError.message : undefined;
 
   const retryAll = () => {
@@ -144,9 +138,7 @@ export function AdminDashboardPage() {
     remindRecipients > 0 &&
     !hasReminderCooldown;
   const remindLabel =
-    selectedCampaign && remindRecipients === 0
-      ? "Все сотрудники уже заполнили"
-      : undefined;
+    selectedCampaign && remindRecipients === 0 ? "Все сотрудники уже заполнили" : undefined;
   const remindHint = !selectedCampaign
     ? null
     : !isSelectedCampaignActive
@@ -211,20 +203,21 @@ export function AdminDashboardPage() {
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div className="flex flex-col min-[1440px]:min-h-0 min-[1440px]:flex-1 min-[1440px]:overflow-hidden">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="text-h1 font-bold text-ink">Мониторинг кампании</h1>
+          <h1 className="text-[26px] font-bold leading-[32px] text-ink sm:text-h1">
+            Мониторинг кампании
+          </h1>
           <p className="mt-2 text-body text-muted">
             {getHeaderSubtitle(selectedYear, selectedCampaign, campaignsQuery.isPending)}
           </p>
         </div>
-
       </header>
 
       <section
         aria-label="Сводные показатели"
-        className="mt-4 grid shrink-0 grid-cols-2 gap-[14px] lg:grid-cols-3 xl:grid-cols-5"
+        className="mt-4 hidden shrink-0 gap-[14px] min-[1440px]:grid min-[1440px]:grid-cols-5"
       >
         <MonitorKpiTile
           label="Активные сотрудники"
@@ -271,7 +264,7 @@ export function AdminDashboardPage() {
         />
       </section>
 
-      <div className="mt-4 flex min-h-0 flex-1 gap-4">
+      <div className="mt-4 flex flex-col gap-4 min-[1440px]:min-h-0 min-[1440px]:flex-1 min-[1440px]:flex-row">
         <CampaignsSideCard
           selectedYear={selectedYear}
           campaigns={campaigns}
