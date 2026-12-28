@@ -47,7 +47,7 @@ export function AccessTableCard({
   return (
     <section
       aria-labelledby="access-users-title"
-      className="flex min-w-0 flex-col rounded-card border border-line bg-surface xl:min-h-0 xl:max-w-[1010px] xl:flex-1"
+      className="flex min-w-0 flex-col rounded-card border border-line bg-surface xl:col-start-1 xl:row-start-2 xl:min-h-0"
     >
       <header className="flex shrink-0 flex-col gap-3 px-4 pt-4 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-4 xl:px-6 xl:pt-5">
         <div className="min-w-0">
