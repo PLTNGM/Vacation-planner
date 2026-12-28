@@ -50,8 +50,14 @@ export function ReportsPage() {
 
   const { groups, departments, dataset, isLoading, isError, errorMessage, retry } =
     useReportData(filters);
-  const { isExporting, error, clearError, retry: retryExport, exportForFilters, redownloadEntry } =
-    useReportExport();
+  const {
+    isExporting,
+    error,
+    clearError,
+    retry: retryExport,
+    exportForFilters,
+    redownloadEntry,
+  } = useReportExport();
 
   const lastEntry =
     exportJournal.isLoading && exportJournal.entries.length === 0
@@ -84,35 +90,36 @@ export function ReportsPage() {
   ]);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex shrink-0 flex-wrap items-start justify-between gap-4">
+    <div className="flex flex-col xl:min-h-0 xl:flex-1">
+      <header className="flex shrink-0 flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-4">
         <div className="min-w-0">
-          <h1 className="text-h1 font-bold text-ink">Отчёты и выгрузка</h1>
+          <h1 className="text-[26px] font-bold leading-[32px] text-ink sm:text-h1">
+            Отчёты и выгрузка
+          </h1>
           <p className="mt-2 text-body text-muted">
-            Excel для 1С · {selectedYear} ·{" "}
-            {statusLabelFor(filters.statusFilter).toLowerCase()}
+            Excel для 1С · {selectedYear} · {statusLabelFor(filters.statusFilter).toLowerCase()}
           </p>
         </div>
 
-        <div className="flex shrink-0 items-center gap-3 pt-2.5">
+        <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:gap-3 sm:pt-2.5">
           <Button
             variant="secondary"
             onClick={handlePreview}
-            className="h-11 w-[150px] text-[13px] font-semibold"
+            className="h-10 min-w-0 flex-1 px-3 text-[13px] font-semibold sm:h-11 sm:w-[150px] sm:flex-none sm:px-4"
           >
             Предпросмотр
           </Button>
           <Button
             onClick={handleExport}
             disabled={isExporting}
-            className="h-11 w-[200px] text-[13px] font-bold"
+            className="h-10 min-w-0 flex-1 px-3 text-[13px] font-bold sm:h-11 sm:w-[200px] sm:flex-none sm:px-4"
           >
             {isExporting ? "Формируем…" : "Сформировать Excel"}
           </Button>
         </div>
       </header>
 
-      <div className="mt-6">
+      <div className="mt-4 sm:mt-6">
         <ReportFiltersCard
           filters={filters}
           years={availableYears}
@@ -127,7 +134,7 @@ export function ReportsPage() {
 
       <section
         aria-label="Сводка выгрузки"
-        className="mt-4 flex flex-wrap items-center gap-6 rounded-[10px] border border-line-soft bg-surface-soft px-4 py-2.5 text-[11.5px] leading-[15px] text-muted"
+        className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-[10px] border border-line-soft bg-surface-soft px-4 py-2.5 text-[11.5px] leading-[15px] text-muted sm:gap-6"
       >
         <span>
           Согласовано:{" "}
@@ -139,9 +146,7 @@ export function ReportsPage() {
           Не согласовано:{" "}
           <strong
             className={
-              dataset.pendingCount > 0
-                ? "font-semibold text-[#8A6D00]"
-                : "font-semibold text-ink"
+              dataset.pendingCount > 0 ? "font-semibold text-[#8A6D00]" : "font-semibold text-ink"
             }
           >
             {isLoading ? "…" : dataset.pendingCount}
@@ -158,7 +163,7 @@ export function ReportsPage() {
       {showPendingWarning ? (
         <div
           role="status"
-          className="mt-4 flex h-12 w-full shrink-0 items-center justify-between gap-4 rounded-[12px] border border-accent-border bg-accent-soft px-4"
+          className="mt-4 flex min-h-12 w-full shrink-0 items-center justify-between gap-x-4 gap-y-2 rounded-[12px] border border-accent-border bg-accent-soft px-4 py-2 sm:py-0"
         >
           <div className="flex min-w-0 items-center gap-2.5">
             <AlertTriangle
@@ -167,15 +172,14 @@ export function ReportsPage() {
               strokeWidth={1.8}
               className="shrink-0 text-accent-deep"
             />
-            <p className="truncate text-[11.5px] leading-[14px] font-medium text-ink">
-              {dataset.pendingCount} {pendingWord} — в файл попадут только согласованные
-              периоды.
+            <p className="text-[11.5px] font-medium leading-[14px] text-ink">
+              {dataset.pendingCount} {pendingWord} — в файл попадут только согласованные периоды.
             </p>
           </div>
           <button
             type="button"
             onClick={() => setPendingModalOpen(true)}
-            className="shrink-0 text-[11.5px] leading-[16px] font-semibold text-ink hover:underline"
+            className="shrink-0 text-[11.5px] font-semibold leading-[16px] text-ink hover:underline"
           >
             Показать
           </button>
@@ -185,7 +189,7 @@ export function ReportsPage() {
       {error ? (
         <div
           role="alert"
-          className="mt-4 flex min-h-11 shrink-0 items-center justify-between gap-3 rounded-[10px] border border-danger-border bg-danger-soft px-3.5 py-2.5 text-[11.5px] leading-[15px] text-danger"
+          className="mt-4 flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-3 rounded-[10px] border border-danger-border bg-danger-soft px-3.5 py-2.5 text-[11.5px] leading-[15px] text-danger"
         >
           <span>Не удалось сформировать Excel: {error}</span>
           <button
@@ -200,7 +204,7 @@ export function ReportsPage() {
         </div>
       ) : null}
 
-      <div className="mt-4 flex min-h-0 flex-1 flex-col">
+      <div className="mt-4 flex flex-col xl:min-h-0 xl:flex-1">
         <ReportPreviewTable
           rows={dataset.rows}
           total={dataset.rows.length}
@@ -236,7 +240,7 @@ export function ReportsPage() {
         }
       >
         <div className="pb-2">
-          <div className="grid grid-cols-[minmax(0,1.4fr)_160px_130px] gap-3 border-b border-line py-2 text-[9.5px] leading-[11px] font-bold tracking-[0.05em] text-faint uppercase">
+          <div className="hidden grid-cols-[minmax(0,1.4fr)_160px_130px] gap-3 border-b border-line py-2 text-[9.5px] font-bold uppercase leading-[11px] tracking-[0.05em] text-faint sm:grid">
             <span>Сотрудник</span>
             <span>Период</span>
             <span>Статус</span>
@@ -245,7 +249,7 @@ export function ReportsPage() {
             {dataset.pendingRows.map(({ request, period, employee }) => (
               <li
                 key={`${request.id}-${period.id}`}
-                className="grid grid-cols-[minmax(0,1.4fr)_160px_130px] items-center gap-3 border-b border-line-soft py-2.5 text-[11.5px] leading-[15px] last:border-b-0"
+                className="flex flex-col gap-1.5 border-b border-line-soft py-3 text-[11.5px] leading-[15px] last:border-b-0 sm:grid sm:grid-cols-[minmax(0,1.4fr)_160px_130px] sm:items-center sm:gap-3 sm:py-2.5"
               >
                 <span className="min-w-0">
                   <span className="block truncate font-semibold text-ink">
@@ -256,7 +260,9 @@ export function ReportsPage() {
                     {employee.tab_number ?? "—"}
                   </span>
                 </span>
-                <span className="text-ink-soft">{formatPendingDateRange({ request, period, employee })}</span>
+                <span className="text-ink-soft">
+                  {formatPendingDateRange({ request, period, employee })}
+                </span>
                 <span>
                   <span className="inline-flex h-6 items-center rounded-[12px] border border-accent-border bg-accent-soft px-2.5 text-[10px] font-medium text-ink">
                     На согласовании

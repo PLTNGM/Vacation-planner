@@ -46,10 +46,7 @@ export function ExportJournalModal({
         {isError ? (
           <EmptyState
             title="Не удалось загрузить журнал выгрузок"
-            description={
-              errorMessage ??
-              "Проверьте соединение с сервером и попробуйте снова"
-            }
+            description={errorMessage ?? "Проверьте соединение с сервером и попробуйте снова"}
             action={
               onRetry ? (
                 <Button variant="secondary" onClick={onRetry}>
@@ -74,7 +71,7 @@ export function ExportJournalModal({
           </div>
         ) : (
           <>
-            <div className="grid grid-cols-[140px_120px_minmax(0,1fr)_200px] gap-3 border-b border-line py-2 text-[9.5px] leading-[11px] font-bold tracking-[0.05em] text-faint uppercase">
+            <div className="hidden grid-cols-[140px_120px_minmax(0,1fr)_200px] gap-3 border-b border-line py-2 text-[9.5px] font-bold uppercase leading-[11px] tracking-[0.05em] text-faint sm:grid">
               <span>Дата</span>
               <span>Автор</span>
               <span>Параметры</span>
@@ -84,7 +81,7 @@ export function ExportJournalModal({
               {entries.map((entry) => (
                 <li
                   key={entry.id}
-                  className="grid grid-cols-[140px_120px_minmax(0,1fr)_200px] items-center gap-3 border-b border-line-soft py-2.5 text-[11.5px] leading-[15px] last:border-b-0"
+                  className="flex flex-col gap-1.5 border-b border-line-soft py-3 text-[11.5px] leading-[15px] last:border-b-0 sm:grid sm:grid-cols-[140px_120px_minmax(0,1fr)_200px] sm:items-center sm:gap-3 sm:py-2.5"
                 >
                   <span className="text-ink-soft">{formatJournalDate(entry.createdAt)}</span>
                   <span className="truncate text-ink-soft">{entry.userName}</span>

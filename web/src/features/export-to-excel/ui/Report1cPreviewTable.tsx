@@ -47,10 +47,10 @@ export function Report1cPreviewTable({
   return (
     <section
       aria-label="График отпусков 1С: ЗУП 3.1"
-      className="flex h-[622px] w-full shrink-0 flex-col rounded-card border border-line bg-surface px-6 pt-4"
+      className="flex h-[480px] w-full shrink-0 flex-col rounded-card border border-line bg-surface px-4 pt-4 sm:h-[560px] xl:h-[622px] xl:px-6 xl:pt-4"
     >
-      <div className="flex shrink-0 items-baseline gap-5">
-        <h2 className="text-[16px] leading-[19px] font-bold text-ink">
+      <div className="flex shrink-0 flex-wrap items-baseline gap-x-5 gap-y-1">
+        <h2 className="text-[16px] font-bold leading-[19px] text-ink">
           График отпусков — 1С: ЗУП 3.1
         </h2>
         {!isLoading && !isError ? (
@@ -110,19 +110,16 @@ export function Report1cPreviewTable({
           />
         </div>
       ) : (
-        <div className="mt-3 min-h-0 flex-1 overflow-auto rounded-[10px] border border-line-soft">
+        <div className="scrollbar-subtle mt-3 min-h-0 flex-1 overflow-auto rounded-[10px] border border-line-soft">
           <div className="min-w-[2220px]">
             <div
-              className="sticky top-0 z-10 grid h-[44px] items-center border-b border-line bg-surface-soft text-[9.5px] leading-[11px] font-bold tracking-[0.05em] text-faint uppercase"
+              className="sticky top-0 z-10 grid h-[44px] items-center border-b border-line bg-surface-soft text-[9.5px] font-bold uppercase leading-[11px] tracking-[0.05em] text-faint"
               style={GRID_STYLE}
             >
               {REPORT_1C_COLUMNS.map((column) => (
                 <span
                   key={column.key}
-                  className={cn(
-                    "truncate px-3",
-                    column.numeric && "text-center",
-                  )}
+                  className={cn("truncate px-3", column.numeric && "text-center")}
                 >
                   {column.label}
                 </span>
@@ -144,7 +141,7 @@ export function Report1cPreviewTable({
                         className={cn(
                           "truncate px-3",
                           column.key === "fullName"
-                            ? "text-[12px] leading-[15px] font-semibold text-ink"
+                            ? "text-[12px] font-semibold leading-[15px] text-ink"
                             : column.numeric
                               ? "text-center font-medium text-ink-soft"
                               : "text-ink-soft",
@@ -181,7 +178,7 @@ export function Report1cPreviewTable({
           >
             <ChevronLeft aria-hidden size={14} strokeWidth={1.8} />
           </button>
-          <span className="min-w-[52px] text-center text-[11.5px] leading-[14px] font-medium text-ink-soft">
+          <span className="min-w-[52px] text-center text-[11.5px] font-medium leading-[14px] text-ink-soft">
             {currentPage} / {totalPages}
           </span>
           <button

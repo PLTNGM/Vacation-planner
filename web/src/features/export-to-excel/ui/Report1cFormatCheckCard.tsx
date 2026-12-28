@@ -7,10 +7,7 @@ import { StatusChip } from "@/shared/ui";
 import type { Report1cFormatCheck, Report1cFormatIssue } from "../model/report";
 
 function groupIssuesByRow(issues: readonly Report1cFormatIssue[]) {
-  const grouped = new Map<
-    string,
-    { rowKey: string; employeeName: string; fields: string[] }
-  >();
+  const grouped = new Map<string, { rowKey: string; employeeName: string; fields: string[] }>();
   for (const issue of issues) {
     const existing = grouped.get(issue.rowKey);
     if (existing) {
@@ -49,9 +46,9 @@ export function Report1cFormatCheckCard({
       <section
         aria-label="Сверка формата 1С: ЗУП 3.1"
         aria-busy="true"
-        className="flex w-full shrink-0 flex-col rounded-card border border-line bg-surface px-6 py-4"
+        className="flex w-full shrink-0 flex-col rounded-card border border-line bg-surface px-4 py-4 sm:px-6"
       >
-        <h2 className="text-[16px] leading-[19px] font-bold text-ink">
+        <h2 className="text-[16px] font-bold leading-[19px] text-ink">
           Сверка формата 1С: ЗУП 3.1
         </h2>
         <p
@@ -69,9 +66,9 @@ export function Report1cFormatCheckCard({
     return (
       <section
         aria-label="Сверка формата 1С: ЗУП 3.1"
-        className="flex w-full shrink-0 flex-col rounded-card border border-line bg-surface px-6 py-4"
+        className="flex w-full shrink-0 flex-col rounded-card border border-line bg-surface px-4 py-4 sm:px-6"
       >
-        <h2 className="text-[16px] leading-[19px] font-bold text-ink">
+        <h2 className="text-[16px] font-bold leading-[19px] text-ink">
           Сверка формата 1С: ЗУП 3.1
         </h2>
         <div
@@ -83,11 +80,7 @@ export function Report1cFormatCheckCard({
             {errorMessage ? `: ${errorMessage}` : ""}
           </span>
           {onRetry ? (
-            <button
-              type="button"
-              onClick={onRetry}
-              className="shrink-0 font-semibold underline"
-            >
+            <button type="button" onClick={onRetry} className="shrink-0 font-semibold underline">
               Повторить
             </button>
           ) : null}
@@ -105,20 +98,22 @@ export function Report1cFormatCheckCard({
   return (
     <section
       aria-label="Сверка формата 1С: ЗУП 3.1"
-      className="flex w-full shrink-0 flex-col rounded-card border border-line bg-surface px-6 py-4"
+      className="flex w-full shrink-0 flex-col rounded-card border border-line bg-surface px-4 py-4 sm:px-6"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-[16px] leading-[19px] font-bold text-ink">
+          <h2 className="text-[16px] font-bold leading-[19px] text-ink">
             Сверка формата 1С: ЗУП 3.1
           </h2>
           <p className="mt-1.5 text-[11px] leading-[14px] text-muted">
-            {check.columnsCount} колонок листа «График отпусков» + лист «Сводка» · строк к
-            выгрузке: {formatNumber(check.rowsCount)}
+            {check.columnsCount} колонок листа «График отпусков» + лист «Сводка» · строк к выгрузке:{" "}
+            {formatNumber(check.rowsCount)}
           </p>
         </div>
         <StatusChip tone={check.isOk ? "dark" : "accentSoft"} size="default">
-          {check.isOk ? "Формат соответствует шаблону" : `Замечаний: ${formatNumber(check.issuesCount)}`}
+          {check.isOk
+            ? "Формат соответствует шаблону"
+            : `Замечаний: ${formatNumber(check.issuesCount)}`}
         </StatusChip>
       </div>
 
@@ -145,7 +140,7 @@ export function Report1cFormatCheckCard({
               <span className="min-w-0">
                 <span
                   className={cn(
-                    "block text-[11.5px] leading-[14px] font-semibold",
+                    "block text-[11.5px] font-semibold leading-[14px]",
                     isWarning ? "text-ink" : "text-ink-soft",
                   )}
                 >
