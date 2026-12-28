@@ -115,9 +115,9 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
   return (
     <section
       aria-labelledby="access-card-title"
-      className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-card border border-line bg-surface"
+      className="flex min-w-0 flex-col rounded-card border border-line bg-surface xl:min-h-0 xl:overflow-hidden"
     >
-      <div className="scrollbar-subtle flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-2 pt-4">
+      <div className="xl:scrollbar-subtle flex flex-col px-4 pb-2 pt-4 xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:px-6">
         <h2 id="access-card-title" className="text-[18px] font-bold leading-[22px] text-ink">
           Карточка доступа
         </h2>
@@ -153,7 +153,7 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
                 disabled={isSaving}
                 onClick={() => changeRole(option)}
                 className={cn(
-                  "flex h-10 w-full items-center gap-3 rounded-control border px-3.5 text-left transition-colors",
+                  "flex min-h-10 w-full items-center gap-3 rounded-control border px-3.5 py-2 text-left transition-colors xl:h-10 xl:py-0",
                   "disabled:pointer-events-none disabled:opacity-60",
                   selected
                     ? "border-accent bg-accent-soft"
@@ -227,7 +227,7 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
         </button>
       </div>
 
-      <div className="shrink-0 px-6 pb-4 pt-2">
+      <div className="shrink-0 px-4 pb-4 pt-2 xl:px-6">
         {formError ? (
           <div
             role="alert"

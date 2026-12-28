@@ -5,8 +5,8 @@ import { Button, EmptyState, RowActionsMenu, SearchInput, Skeleton } from "@/sha
 
 import { AVATAR_PALETTE, getAccountDisplayName, getInitials } from "../model/access";
 
-const GRID =
-  "grid grid-cols-[minmax(0,316fr)_minmax(0,240fr)_minmax(0,210fr)_minmax(0,170fr)_26px] items-center px-6";
+const GRID_COLUMNS =
+  "xl:grid-cols-[minmax(0,316fr)_minmax(0,240fr)_minmax(0,210fr)_minmax(0,170fr)_26px]";
 
 const ROLE_CHIP_CLASSES: Record<SystemRole, string> = {
   admin: "bg-ink text-onDark",
@@ -47,9 +47,9 @@ export function AccessTableCard({
   return (
     <section
       aria-labelledby="access-users-title"
-      className="flex min-h-0 min-w-0 flex-col rounded-card border border-line bg-surface"
+      className="flex min-w-0 flex-col rounded-card border border-line bg-surface xl:min-h-0 xl:flex-1"
     >
-      <header className="flex shrink-0 flex-wrap items-start justify-between gap-4 px-6 pt-5">
+      <header className="flex shrink-0 flex-col gap-3 px-4 pt-4 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-4 xl:px-6 xl:pt-5">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <h2 id="access-users-title" className="text-[18px] font-bold leading-[22px] text-ink">
@@ -65,8 +65,8 @@ export function AccessTableCard({
         </div>
 
         <SearchInput
-          containerClassName="mr-2.5 -mt-1.5"
-          className="h-9 w-[280px] bg-surface-soft text-[11.5px]"
+          containerClassName="w-full sm:mr-2.5 sm:-mt-1.5 sm:w-auto"
+          className="h-9 w-full bg-surface-soft text-[11.5px] sm:w-[280px]"
           placeholder="Поиск по ФИО или e-mail"
           aria-label="Поиск по ФИО или e-mail"
           value={query}
@@ -76,8 +76,8 @@ export function AccessTableCard({
 
       <div
         className={cn(
-          GRID,
-          "mt-8 shrink-0 whitespace-nowrap border-b border-line-soft pb-2 text-table-head font-bold uppercase tracking-[0.06em] text-faint",
+          "mt-8 hidden shrink-0 whitespace-nowrap border-b border-line-soft pb-2 text-table-head font-bold uppercase tracking-[0.06em] text-faint xl:grid xl:items-center xl:px-6",
+          GRID_COLUMNS,
         )}
       >
         <span>Пользователь</span>
@@ -87,25 +87,32 @@ export function AccessTableCard({
         <span className="sr-only">Действия</span>
       </div>
 
-      <div className="scrollbar-subtle flex min-h-0 flex-1 flex-col overflow-y-auto">
+      <div className="xl:scrollbar-subtle mt-3 flex flex-col border-t border-line-soft xl:mt-0 xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:border-t-0">
         {isLoading ? (
           <div aria-label="Загрузка списка пользователей" className="flex flex-col">
             {Array.from({ length: 9 }).map((_, index) => (
-              <div key={index} className="relative h-[74px]">
-                <div className={cn(GRID, "h-full")}>
-                  <div className="flex items-center gap-3">
+              <div key={index} className="relative">
+                <div
+                  className={cn(
+                    "grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2.5 px-4 py-3.5 xl:h-[74px] xl:items-center xl:gap-0 xl:px-6",
+                    GRID_COLUMNS,
+                  )}
+                >
+                  <div className="col-start-1 row-start-1 flex min-w-0 items-center gap-3 xl:col-auto xl:row-auto">
                     <Skeleton className="h-8 w-8 rounded-pill" />
                     <div className="min-w-0 flex-1">
-                      <Skeleton className="h-4 w-36" />
-                      <Skeleton className="mt-1.5 h-3 w-44" />
+                      <Skeleton className="h-4 w-36 max-w-full" />
+                      <Skeleton className="mt-1.5 h-3 w-44 max-w-full" />
                     </div>
                   </div>
-                  <Skeleton className="h-6 w-[120px] rounded-pill" />
-                  <Skeleton className="h-3.5 w-28" />
-                  <Skeleton className="h-6 w-[110px] rounded-pill" />
-                  <Skeleton className="ml-auto h-7 w-7" />
+                  <div className="col-span-2 row-start-2 flex flex-wrap items-center gap-2 xl:contents">
+                    <Skeleton className="h-6 w-[120px] rounded-pill xl:col-start-2" />
+                    <Skeleton className="hidden h-3.5 w-28 xl:col-start-3 xl:block" />
+                    <Skeleton className="h-6 w-[110px] rounded-pill xl:col-start-4" />
+                  </div>
+                  <Skeleton className="col-start-2 row-start-1 ml-auto h-7 w-7 self-center xl:col-start-5 xl:row-auto" />
                 </div>
-                <span className="absolute bottom-0 left-6 right-6 h-px bg-line-soft" />
+                <span className="absolute bottom-0 left-4 right-4 h-px bg-line-soft xl:left-6 xl:right-6" />
               </div>
             ))}
           </div>
@@ -139,8 +146,13 @@ export function AccessTableCard({
                     )}
                     onClick={() => onSelect(account)}
                   >
-                    <div className={cn(GRID, "h-[74px]")}>
-                      <div className="flex min-w-0 items-center gap-3">
+                    <div
+                      className={cn(
+                        "grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2.5 px-4 py-3.5 xl:h-[74px] xl:items-center xl:gap-0 xl:px-6",
+                        GRID_COLUMNS,
+                      )}
+                    >
+                      <div className="col-start-1 row-start-1 flex min-w-0 items-center gap-3 xl:col-auto xl:row-auto">
                         <span
                           aria-hidden
                           className={cn(
@@ -161,40 +173,42 @@ export function AccessTableCard({
                         </span>
                       </div>
 
-                      <span>
+                      <div className="col-span-2 row-start-2 flex flex-wrap items-center gap-2 xl:contents">
+                        <span className="xl:col-start-2">
+                          <span
+                            className={cn(
+                              "inline-flex h-6 w-[120px] items-center justify-center whitespace-nowrap rounded-[12px] px-2 text-[10.5px] font-semibold leading-[14px]",
+                              ROLE_CHIP_CLASSES[account.system_role],
+                            )}
+                          >
+                            {roleLabels[account.system_role]}
+                          </span>
+                        </span>
+
                         <span
                           className={cn(
-                            "inline-flex h-6 w-[120px] items-center justify-center whitespace-nowrap rounded-[12px] px-2 text-[10.5px] font-semibold leading-[14px]",
-                            ROLE_CHIP_CLASSES[account.system_role],
+                            "order-last min-w-0 basis-full truncate text-[11.5px] leading-[14px] xl:order-none xl:col-start-3 xl:basis-auto xl:pr-4",
+                            scopeLabel === "—" ? "text-faint" : "text-ink-soft",
                           )}
                         >
-                          {roleLabels[account.system_role]}
+                          {scopeLabel}
                         </span>
-                      </span>
 
-                      <span
-                        className={cn(
-                          "truncate pr-4 text-[11.5px] leading-[14px]",
-                          scopeLabel === "—" ? "text-faint" : "text-ink-soft",
-                        )}
-                      >
-                        {scopeLabel}
-                      </span>
-
-                      <span>
-                        <span
-                          className={cn(
-                            "inline-flex h-6 w-[110px] items-center justify-center whitespace-nowrap rounded-[12px] px-2 text-[10.5px] font-semibold leading-[14px]",
-                            account.is_active
-                              ? "bg-ink text-onDark"
-                              : "bg-surface-muted text-muted",
-                          )}
-                        >
-                          {account.is_active ? "Активен" : "Заблокирован"}
+                        <span className="xl:col-start-4">
+                          <span
+                            className={cn(
+                              "inline-flex h-6 w-[110px] items-center justify-center whitespace-nowrap rounded-[12px] px-2 text-[10.5px] font-semibold leading-[14px]",
+                              account.is_active
+                                ? "bg-ink text-onDark"
+                                : "bg-surface-muted text-muted",
+                            )}
+                          >
+                            {account.is_active ? "Активен" : "Заблокирован"}
+                          </span>
                         </span>
-                      </span>
+                      </div>
 
-                      <span className="flex justify-end">
+                      <span className="col-start-2 row-start-1 flex justify-end self-center xl:col-start-5 xl:row-auto">
                         <RowActionsMenu
                           ariaLabel={`Действия: ${displayName}`}
                           items={[
@@ -213,7 +227,7 @@ export function AccessTableCard({
                         />
                       </span>
                     </div>
-                    <span className="absolute bottom-0 left-6 right-6 h-px bg-line-soft" />
+                    <span className="absolute bottom-0 left-4 right-4 h-px bg-line-soft xl:left-6 xl:right-6" />
                   </li>
                 );
               })}
@@ -232,8 +246,8 @@ export function AccessTableCard({
         )}
       </div>
 
-      <div aria-hidden className="mx-6 mt-3 h-px shrink-0 bg-line" />
-      <div className="h-11 shrink-0" />
+      <div aria-hidden className="mx-4 mt-3 h-px shrink-0 bg-line xl:mx-6" />
+      <div className="h-4 shrink-0 xl:h-11" />
     </section>
   );
 }

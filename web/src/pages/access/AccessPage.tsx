@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import { useAuth } from "@/app/providers/useAuth";
 import { useToast } from "@/app/providers/useToast";
@@ -32,6 +32,7 @@ export function AccessPage() {
   const [query, setQuery] = useSessionState("vp:access:query", "", isString);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [cardVersion, setCardVersion] = useState(0);
+  const cardRef = useRef<HTMLDivElement>(null);
 
   const debouncedQuery = useDebouncedValue(query, 300);
   const normalizedQuery = debouncedQuery.trim();
@@ -60,6 +61,17 @@ export function AccessPage() {
       departments,
       groups,
     });
+
+  const handleSelectAccount = (account: AccountResponse) => {
+    setSelectedId(account.id);
+    if (
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(max-width: 1279px)").matches
+    ) {
+      cardRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    }
+  };
 
   const handleToggleActive = async (account: AccountResponse) => {
     const displayName = getAccountDisplayName(account);
@@ -95,18 +107,16 @@ export function AccessPage() {
     } catch (error) {
       notify({
         title: "Не удалось изменить статус доступа",
-        description: isApiError(error)
-          ? error.message
-          : "Попробуйте повторить позже.",
+        description: isApiError(error) ? error.message : "Попробуйте повторить позже.",
         tone: "error",
       });
     }
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex flex-col xl:min-h-0 xl:flex-1">
       <header className="shrink-0">
-        <h1 className="text-[30px] leading-[36px] font-bold tracking-[-0.01em] text-ink">
+        <h1 className="text-[26px] font-bold leading-[32px] tracking-[-0.01em] text-ink sm:text-[30px] sm:leading-[36px]">
           Пользователи и доступы
         </h1>
         <p className="mt-2 text-[13.5px] leading-[16px] text-muted">
@@ -115,14 +125,14 @@ export function AccessPage() {
         </p>
       </header>
 
-      <div className="mt-5 grid min-h-0 flex-1 gap-5 xl:grid-cols-[minmax(0,1010px)_minmax(340px,506px)]">
+      <div className="mt-4 grid gap-4 xl:mt-5 xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(0,1010px)_minmax(340px,506px)] xl:gap-5">
         <AccessTableCard
           accounts={accounts}
           total={total}
           query={query}
           onQueryChange={setQuery}
           selectedId={selectedAccount?.id ?? null}
-          onSelect={(account) => setSelectedId(account.id)}
+          onSelect={handleSelectAccount}
           scopeLabelFor={scopeLabelFor}
           onToggleActive={(account) => {
             void handleToggleActive(account);
@@ -136,16 +146,18 @@ export function AccessPage() {
         />
 
         {selectedAccount ? (
-          <AccessCard
-            key={`${selectedAccount.id}:${cardVersion}`}
-            account={selectedAccount}
-            departments={departments}
-            groups={groups}
-          />
+          <div ref={cardRef} className="min-w-0 xl:contents">
+            <AccessCard
+              key={`${selectedAccount.id}:${cardVersion}`}
+              account={selectedAccount}
+              departments={departments}
+              groups={groups}
+            />
+          </div>
         ) : (
           <section
             aria-label="Карточка доступа"
-            className="flex min-h-0 min-w-0 items-center justify-center rounded-card border border-line bg-surface px-6"
+            className="flex min-w-0 items-center justify-center rounded-card border border-line bg-surface px-4 py-12 xl:min-h-0 xl:px-6 xl:py-0"
           >
             {accountsQuery.isLoading ? (
               <p className="text-caption text-muted">Загрузка карточки доступа…</p>
