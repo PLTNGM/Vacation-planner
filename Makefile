@@ -1,11 +1,16 @@
-.PHONY: check backend-lint backend-test backend-check backend-dev up down migrate seed seed-reset web-check web-install web-dev
+.PHONY: check workflow-lint backend-lint backend-test backend-check backend-dev up down migrate seed seed-reset web-check web-install web-dev
 
-check: backend-check
+ARBITRE_VERSION := 3.2.0
+
+check: workflow-lint backend-check
 	@if [ -f web/package.json ]; then \
 		$(MAKE) web-check; \
 	else \
 		echo "web/package.json не найден — инициализируйте фронтенд (см. web/README.md)"; \
 	fi
+
+workflow-lint:
+	uvx --from arbitre==$(ARBITRE_VERSION) arbitre
 
 backend-lint:
 	cd backend && uv run ruff check .

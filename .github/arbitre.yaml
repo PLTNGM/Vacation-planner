@@ -1,0 +1,6 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/jdx/arbitre/main/schema/arbitre-config.json
+ignores:
+  - rule: dangerous-triggers
+    file: .github/workflows/opencode.yml
+    reason: "Требуется запуск OpenCode по комментариям /oc и /opencode (issue_comment). Допуск ограничен OWNER/MEMBER/COLLABORATOR (user.type != Bot), пользовательский ввод передаётся только через env, persist-credentials: false, AGENT_GITHUB_TOKEN изолирован от шага opencode run и используется только при изменении файлов в задаче-issue."
+    expires: "2027-03-29"
