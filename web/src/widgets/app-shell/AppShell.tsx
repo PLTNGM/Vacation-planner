@@ -95,7 +95,7 @@ export function AppShell() {
                 aria-modal="true"
                 aria-label="Навигация"
                 tabIndex={-1}
-                className="absolute inset-y-0 left-0 flex w-[284px] max-w-[85vw] flex-col overflow-hidden rounded-r-card bg-surface shadow-xl outline-none"
+                className="absolute inset-y-0 left-0 flex w-[284px] max-w-[85vw] flex-col overflow-hidden bg-surface shadow-xl outline-none"
               >
                 <div className="flex h-16 shrink-0 items-center justify-between bg-ink px-4">
                   <Logo size={38} />
