@@ -344,7 +344,7 @@ function EmployeeEditContent({
           )}
         />
 
-        <div className="scrollbar-subtle flex min-h-0 flex-col gap-2.5 overflow-y-auto pr-1">
+        <div className="flex flex-col gap-2.5 pr-1 xl:scrollbar-subtle xl:min-h-0 xl:overflow-y-auto">
           <EmployeeEditBalanceCard employeeId={employee.id} year={selectedYear} />
 
           <EmployeeAccountCard

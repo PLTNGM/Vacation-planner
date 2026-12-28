@@ -94,7 +94,7 @@ export function EmployeeAccountCard({
   const showRoleSelector = hasAccount || (enabled && !creationBlocked);
 
   return (
-    <section className="scrollbar-subtle flex min-h-0 flex-1 flex-col overflow-y-auto rounded-card border border-line bg-surface px-5 pb-3 pt-3.5">
+    <section className="flex flex-col rounded-card border border-line bg-surface px-5 pb-3 pt-3.5 xl:scrollbar-subtle xl:min-h-0 xl:flex-1 xl:overflow-y-auto">
       <h2 className="text-[16px] font-bold leading-5 text-ink">Учётная запись</h2>
       <p className="mt-0.5 text-[11.5px] leading-[14px] text-muted">
         {hasAccount
@@ -203,7 +203,7 @@ export function EmployeeAccountCard({
         options={systemRoleOptions}
         disabled={disabled || !showRoleSelector}
         onValueChange={(next) => onRoleChange(next as SystemRole)}
-        className="mt-3 min-h-0 flex-1"
+        className="mt-3 xl:min-h-0 xl:flex-1"
       />
 
       {role === "manager" && showRoleSelector ? (
