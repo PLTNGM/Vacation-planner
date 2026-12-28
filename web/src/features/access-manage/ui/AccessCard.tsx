@@ -115,7 +115,7 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
   return (
     <section
       aria-labelledby="access-card-title"
-      className="flex min-w-0 flex-col rounded-card border border-line bg-surface xl:min-h-0 xl:overflow-hidden"
+      className="flex min-w-0 flex-col rounded-card border border-line bg-surface xl:min-h-0 xl:w-[clamp(320px,32%,506px)] xl:shrink-0 xl:overflow-hidden"
     >
       <div className="xl:scrollbar-subtle flex flex-col px-4 pb-2 pt-4 xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:px-6">
         <h2 id="access-card-title" className="text-[18px] font-bold leading-[22px] text-ink">
@@ -153,7 +153,7 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
                 disabled={isSaving}
                 onClick={() => changeRole(option)}
                 className={cn(
-                  "flex min-h-10 w-full items-center gap-3 rounded-control border px-3.5 py-2 text-left transition-colors xl:h-10 xl:py-0",
+                  "flex min-h-10 w-full items-center gap-3 rounded-control border px-3.5 py-2 text-left transition-colors 2xl:h-10 2xl:py-0",
                   "disabled:pointer-events-none disabled:opacity-60",
                   selected
                     ? "border-accent bg-accent-soft"
