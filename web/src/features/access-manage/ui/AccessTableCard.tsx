@@ -177,7 +177,7 @@ export function AccessTableCard({
                         <span className="xl:col-start-2">
                           <span
                             className={cn(
-                              "inline-flex h-6 items-center justify-center whitespace-nowrap rounded-[12px] px-1.5 text-[10.5px] font-semibold leading-[14px] 2xl:w-[120px] 2xl:px-2",
+                              "inline-flex h-6 items-center justify-center whitespace-nowrap rounded-[12px] px-1.5 text-[10.5px] font-semibold leading-[14px] xl:w-[120px] xl:px-2",
                               ROLE_CHIP_CLASSES[account.system_role],
                             )}
                           >
@@ -197,7 +197,7 @@ export function AccessTableCard({
                         <span className="xl:col-start-4">
                           <span
                             className={cn(
-                              "inline-flex h-6 items-center justify-center whitespace-nowrap rounded-[12px] px-1.5 text-[10.5px] font-semibold leading-[14px] 2xl:w-[110px] 2xl:px-2",
+                              "inline-flex h-6 items-center justify-center whitespace-nowrap rounded-[12px] px-1.5 text-[10.5px] font-semibold leading-[14px] xl:w-[110px] xl:px-2",
                               account.is_active
                                 ? "bg-ink text-onDark"
                                 : "bg-surface-muted text-muted",
