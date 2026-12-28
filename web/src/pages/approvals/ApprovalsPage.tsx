@@ -6,6 +6,7 @@ import { AuthContext } from "@/app/providers/auth-context";
 import { useSelectedYear } from "@/app/providers/useSelectedYear";
 import { useToast } from "@/app/providers/useToast";
 import {
+  APPROVAL_STATUS_FILTER_OPTIONS,
   ApprovalConfirmModal,
   ApprovalDetailCard,
   ApprovalListCard,
@@ -35,9 +36,17 @@ import {
   useApproveVacationRequestMutation,
 } from "@/entities/vacation-request";
 import { isApiError } from "@/shared/api/errors";
+import { isInteger, isOneOf, isString, useSessionState } from "@/shared/lib/useSessionState";
 import { Card, EmptyState, Skeleton } from "@/shared/ui";
 
 const FORCE_COMMENT = "Согласовано с подтверждённой коллизией взаимозаменяемости";
+const isApprovalGroupFilter = (value: unknown): value is number | "all" =>
+  value === "all" || isInteger(value);
+
+const isApprovalStatusFilter = isOneOf<ApprovalStatusFilter>(
+  "all",
+  ...APPROVAL_STATUS_FILTER_OPTIONS.map((option) => option.value),
+);
 
 /**
  * R4 · «На согласовании» (`/admin/approvals`).
@@ -50,9 +59,21 @@ export function ApprovalsPage() {
   const { selectedYear } = useSelectedYear();
   const approveMutation = useApproveVacationRequestMutation();
 
-  const [groupFilter, setGroupFilter] = useState<number | "all">("all");
-  const [employeeSearch, setEmployeeSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<ApprovalStatusFilter>("pending");
+  const [groupFilter, setGroupFilter] = useSessionState<number | "all">(
+    "vp:approvals:group",
+    "all",
+    isApprovalGroupFilter,
+  );
+  const [employeeSearch, setEmployeeSearch] = useSessionState(
+    "vp:approvals:employee",
+    "",
+    isString,
+  );
+  const [statusFilter, setStatusFilter] = useSessionState<ApprovalStatusFilter>(
+    "vp:approvals:status",
+    "pending",
+    isApprovalStatusFilter,
+  );
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [activeRequestId, setActiveRequestId] = useState<number | null>(null);
   const [confirmIds, setConfirmIds] = useState<number[] | null>(null);

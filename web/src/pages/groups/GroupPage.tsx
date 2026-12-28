@@ -22,6 +22,7 @@ import {
 import { isApiError } from "@/shared/api/errors";
 import type { ControlGroupMemberResponse } from "@/shared/api/types";
 import { pluralize } from "@/shared/lib/format";
+import { isString, useSessionState } from "@/shared/lib/useSessionState";
 import { Button, ConfirmModal, EmptyState, Skeleton } from "@/shared/ui";
 
 /**
@@ -53,7 +54,7 @@ export function GroupPage() {
     );
   }
 
-  return <GroupDetailView groupId={validGroupId} />;
+  return <GroupDetailView key={validGroupId} groupId={validGroupId} />;
 }
 
 function GroupDetailView({ groupId }: { groupId: number }) {
@@ -72,7 +73,7 @@ function GroupDetailView({ groupId }: { groupId: number }) {
   const updateMutation = useUpdateControlGroupMutation();
   const removeMemberMutation = useRemoveGroupMemberMutation();
 
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useSessionState(`vp:group:${groupId}:query`, "", isString);
   const [memberModalOpen, setMemberModalOpen] = useState(false);
   const [editingMember, setEditingMember] = useState<ControlGroupMemberResponse | null>(null);
   const [editGroupOpen, setEditGroupOpen] = useState(false);

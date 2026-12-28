@@ -35,6 +35,14 @@ import type {
 } from "@/shared/api/types";
 import { cn } from "@/shared/lib/cn";
 import { formatDateRu, formatDateShort } from "@/shared/lib/date";
+import {
+  isInteger,
+  isNullable,
+  isNumberArray,
+  isOneOf,
+  isString,
+  useSessionState,
+} from "@/shared/lib/useSessionState";
 import { Button, EmptyState, SearchInput, Skeleton } from "@/shared/ui";
 
 import { GroupMultiSelect } from "./GroupMultiSelect";
@@ -684,14 +692,34 @@ export function VacationGantt({
   );
   const holidays = useMemo(() => calendarQuery.data?.days ?? [], [calendarQuery.data?.days]);
 
-  const [selectedGroupIds, setSelectedGroupIds] = useState<number[] | null>(null);
-  const [employeeQuery, setEmployeeQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<GanttStatusFilter>("all");
-  const [scale, setScale] = useState<GanttScale>("year");
-  const [anchorMonth, setAnchorMonth] = useState(0);
+  const [selectedGroupIds, setSelectedGroupIds] = useSessionState<number[] | null>(
+    "vp:gantt:groups",
+    null,
+    isNullable(isNumberArray),
+  );
+  const [employeeQuery, setEmployeeQuery] = useSessionState("vp:gantt:employee", "", isString);
+  const [statusFilter, setStatusFilter] = useSessionState<GanttStatusFilter>(
+    "vp:gantt:status",
+    "all",
+    isOneOf<GanttStatusFilter>("all", "approved", "pending"),
+  );
+  const [scale, setScale] = useSessionState<GanttScale>(
+    "vp:gantt:scale",
+    "year",
+    isOneOf<GanttScale>("year", "quarter", "month"),
+  );
+  const [anchorMonth, setAnchorMonth] = useSessionState(
+    "vp:gantt:month",
+    0,
+    (value): value is number => isInteger(value) && value >= 0 && value <= 11,
+  );
   const [selection, setSelection] = useState<GanttSelection>(null);
   const [hoveredCollision, setHoveredCollision] = useState<HoveredCollision>(null);
-  const [collapsedGroupIds, setCollapsedGroupIds] = useState<number[]>([]);
+  const [collapsedGroupIds, setCollapsedGroupIds] = useSessionState<number[]>(
+    "vp:gantt:collapsed",
+    [],
+    isNumberArray,
+  );
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(0);
   const headerMonthGuideRef = useRef<HTMLSpanElement>(null);

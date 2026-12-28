@@ -8,6 +8,7 @@ import {
   DEFAULT_REPORT_FILTERS,
   ExportJournalModal,
   formatPendingDateRange,
+  isReportFilters,
   LastExportCard,
   ReportFiltersCard,
   ReportPreviewTable,
@@ -18,6 +19,7 @@ import {
   type ReportFilters,
 } from "@/features/export-to-excel";
 import { pluralize } from "@/shared/lib/format";
+import { useSessionState } from "@/shared/lib/useSessionState";
 import { Button, Modal } from "@/shared/ui";
 
 const LIST_PAGE_SIZE = 8;
@@ -29,10 +31,14 @@ const LIST_PAGE_SIZE = 8;
 export function ReportsPage() {
   const navigate = useNavigate();
   const { selectedYear, setSelectedYear, availableYears } = useSelectedYear();
-  const [filtersState, setFiltersState] = useState<ReportFilters>(() => ({
-    ...DEFAULT_REPORT_FILTERS,
-    year: selectedYear,
-  }));
+  const [filtersState, setFiltersState] = useSessionState<ReportFilters>(
+    "vp:reports:filters",
+    {
+      ...DEFAULT_REPORT_FILTERS,
+      year: selectedYear,
+    },
+    isReportFilters,
+  );
   const filters = useMemo<ReportFilters>(
     () => ({ ...filtersState, year: selectedYear }),
     [filtersState, selectedYear],
@@ -194,7 +200,7 @@ export function ReportsPage() {
         </div>
       ) : null}
 
-      <div className="mt-4">
+      <div className="mt-4 flex min-h-0 flex-1 flex-col">
         <ReportPreviewTable
           rows={dataset.rows}
           total={dataset.rows.length}

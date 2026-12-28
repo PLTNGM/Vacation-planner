@@ -2,6 +2,7 @@ import { ChevronDown, ChevronLeft, ChevronRight, Download, Filter } from "lucide
 import { useMemo, useState } from "react";
 
 import { cn } from "@/shared/lib/cn";
+import { isOneOf, isString, useSessionState } from "@/shared/lib/useSessionState";
 import { Button, EmptyState, SearchInput, Skeleton, StatusChip, type StatusTone } from "@/shared/ui";
 
 import type {
@@ -53,9 +54,13 @@ export function MonitoringCard({
   onRetry,
   onExport,
 }: MonitoringCardProps) {
-  const [query, setQuery] = useState("");
-  const [department, setDepartment] = useState("all");
-  const [statusChip, setStatusChip] = useState<MonitoringStatusFilter>("all");
+  const [query, setQuery] = useSessionState("vp:monitoring:query", "", isString);
+  const [department, setDepartment] = useSessionState("vp:monitoring:department", "all", isString);
+  const [statusChip, setStatusChip] = useSessionState<MonitoringStatusFilter>(
+    "vp:monitoring:status",
+    "all",
+    isOneOf("all", "pending", "approved", "rejected", "empty"),
+  );
   const [page, setPage] = useState(1);
 
   const effectiveDepartment =

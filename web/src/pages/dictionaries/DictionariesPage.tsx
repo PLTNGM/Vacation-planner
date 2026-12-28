@@ -38,6 +38,7 @@ import {
   type RoleFormValues,
 } from "@/features/dictionaries";
 import { applyFormApiError, isApiError, pickFieldErrors } from "@/shared/api/errors";
+import { isOneOf, isString, useSessionState } from "@/shared/lib/useSessionState";
 import type { DepartmentResponse, PositionResponse, RoleResponse } from "@/shared/api/types";
 import { Button, ConfirmModal } from "@/shared/ui";
 
@@ -68,8 +69,12 @@ export function DictionariesPage() {
   const { notify } = useToast();
   const isAdmin = user?.systemRole === "admin";
 
-  const [tab, setTab] = useState<DictionaryTab>("roles");
-  const [query, setQuery] = useState("");
+  const [tab, setTab] = useSessionState<DictionaryTab>(
+    "vp:dictionaries:tab",
+    "roles",
+    isOneOf("roles", "departments", "positions"),
+  );
+  const [query, setQuery] = useSessionState("vp:dictionaries:query", "", isString);
   const [selectedRoleId, setSelectedRoleId] = useState<number | null>(null);
   const [selectedDepartmentId, setSelectedDepartmentId] = useState<number | null>(null);
   const [selectedPositionId, setSelectedPositionId] = useState<number | null>(null);

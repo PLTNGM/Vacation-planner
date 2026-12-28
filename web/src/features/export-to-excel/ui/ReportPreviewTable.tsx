@@ -66,7 +66,7 @@ export function ReportPreviewTable({
   return (
     <section
       aria-label="Предпросмотр выгрузки"
-      className="flex h-[560px] w-full shrink-0 flex-col rounded-card border border-line bg-surface px-6 pt-4"
+      className="flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-card border border-line bg-surface px-6 pt-4"
     >
       <div className="flex shrink-0 items-baseline gap-4">
         <h2 className="text-[16px] leading-[19px] font-bold text-ink">

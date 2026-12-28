@@ -12,6 +12,7 @@ import {
 import { isApiError } from "@/shared/api/errors";
 import type { CampaignListParams, CampaignResponse } from "@/shared/api/types";
 import { pluralize } from "@/shared/lib/format";
+import { isOneOf, isString, useSessionState } from "@/shared/lib/useSessionState";
 import { useDebouncedValue } from "@/shared/lib/useDebouncedValue";
 import { Button, ConfirmModal } from "@/shared/ui";
 
@@ -22,8 +23,12 @@ import { Button, ConfirmModal } from "@/shared/ui";
  */
 export function CampaignsPage() {
   const navigate = useNavigate();
-  const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<CampaignStatusFilter>("all");
+  const [query, setQuery] = useSessionState("vp:campaigns:query", "", isString);
+  const [statusFilter, setStatusFilter] = useSessionState<CampaignStatusFilter>(
+    "vp:campaigns:status",
+    "all",
+    isOneOf("all", "draft", "active", "done"),
+  );
   const [campaignToPublish, setCampaignToPublish] = useState<CampaignResponse | null>(null);
   const [campaignToComplete, setCampaignToComplete] = useState<CampaignResponse | null>(null);
   const [campaignToDelete, setCampaignToDelete] = useState<CampaignResponse | null>(null);

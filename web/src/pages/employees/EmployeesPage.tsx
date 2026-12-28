@@ -15,6 +15,7 @@ import type { AccountResponse, EmployeeResponse, EntityStatusFilter } from "@/sh
 import { roleLabels } from "@/shared/config/permissions";
 import { cn } from "@/shared/lib/cn";
 import { pluralize } from "@/shared/lib/format";
+import { isOneOf, isString, useSessionState } from "@/shared/lib/useSessionState";
 import { useDebouncedValue } from "@/shared/lib/useDebouncedValue";
 import {
   Button,
@@ -59,8 +60,12 @@ export function EmployeesPage() {
   const { notify } = useToast();
   const isAdmin = user?.systemRole === "admin";
 
-  const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<EntityStatusFilter>("all");
+  const [query, setQuery] = useSessionState("vp:employees:query", "", isString);
+  const [statusFilter, setStatusFilter] = useSessionState<EntityStatusFilter>(
+    "vp:employees:status",
+    "all",
+    isOneOf("all", "active", "archived"),
+  );
   const [employeeToArchive, setEmployeeToArchive] = useState<EmployeeResponse | null>(null);
 
   const debouncedQuery = useDebouncedValue(query, 300);
