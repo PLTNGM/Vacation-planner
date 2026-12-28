@@ -115,7 +115,7 @@ export function AppHeader({ menuOpen = false, onToggleMenu, menuButtonRef }: App
   return (
     <header className="relative bg-ink">
       <div className="mx-auto flex h-16 w-full max-w-[1920px] items-center justify-between gap-3 px-4 sm:gap-6 xl:h-[80px]">
-        <div className="flex min-w-0 items-center gap-2 sm:gap-4">
+        <div className="flex min-w-0 items-center gap-2 lg:gap-4">
           {onToggleMenu ? (
             <button
               ref={menuButtonRef}
@@ -134,15 +134,17 @@ export function AppHeader({ menuOpen = false, onToggleMenu, menuButtonRef }: App
             </button>
           ) : null}
           <Logo />
-          <div className="hidden md:block">
-            <p className="text-brand font-bold text-onDark">Планирование отпусков</p>
-            <p className="mt-0.5 text-cell text-onDark-muted">
+          <div className="hidden min-w-0 md:block">
+            <p className="text-[15px] leading-[18px] font-bold text-onDark lg:text-brand">
+              Планирование отпусков
+            </p>
+            <p className="mt-0.5 text-[11px] leading-[14px] text-onDark-muted lg:text-cell">
               {getWorkspaceTitleForRole(user?.systemRole)}
             </p>
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2 sm:gap-4">
+        <div className="flex shrink-0 items-center gap-2 lg:gap-4">
           <div className="relative">
             <button
               type="button"

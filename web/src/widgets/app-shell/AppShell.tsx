@@ -85,7 +85,7 @@ export function AppShell() {
             <div className="fixed inset-0 z-50 lg:hidden">
               <div
                 aria-hidden
-                className="absolute inset-0 bg-[color:var(--color-overlay)]"
+                className="absolute inset-0 bg-[rgb(21_21_21_/_0.25)]"
                 onClick={closeMenu}
               />
               <div
@@ -95,7 +95,7 @@ export function AppShell() {
                 aria-modal="true"
                 aria-label="Навигация"
                 tabIndex={-1}
-                className="absolute inset-y-0 left-0 flex w-[284px] max-w-[85vw] flex-col overflow-hidden rounded-r-card border-r border-line bg-surface shadow-xl outline-none"
+                className="absolute inset-y-0 left-0 flex w-[284px] max-w-[85vw] flex-col overflow-hidden rounded-r-card bg-surface shadow-xl outline-none"
               >
                 <div className="flex h-16 shrink-0 items-center justify-between bg-ink px-4">
                   <Logo size={38} />
