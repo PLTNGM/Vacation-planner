@@ -114,7 +114,7 @@ export function AccessPage() {
   };
 
   return (
-    <div className="flex flex-col xl:min-h-0 xl:flex-1">
+    <div className="flex flex-col 2xl:min-h-0 2xl:flex-1">
       <header className="shrink-0">
         <h1 className="text-[26px] font-bold leading-[32px] tracking-[-0.01em] text-ink sm:text-[30px] sm:leading-[36px]">
           Пользователи и доступы
@@ -125,7 +125,7 @@ export function AccessPage() {
         </p>
       </header>
 
-      <div className="mt-4 flex flex-col gap-4 xl:mt-5 xl:min-h-0 xl:flex-1 xl:flex-row xl:items-stretch xl:gap-5">
+      <div className="mt-4 flex flex-col gap-4 xl:mt-5 xl:flex-row xl:items-stretch xl:gap-5 2xl:min-h-0 2xl:flex-1">
         <AccessTableCard
           accounts={accounts}
           total={total}
@@ -157,7 +157,7 @@ export function AccessPage() {
         ) : (
           <section
             aria-label="Карточка доступа"
-            className="flex min-w-0 items-center justify-center rounded-card border border-line bg-surface px-4 py-12 xl:min-h-0 xl:w-[clamp(320px,32%,506px)] xl:shrink-0 xl:px-6 xl:py-0"
+            className="flex min-w-0 items-center justify-center rounded-card border border-line bg-surface px-4 py-12 xl:w-[clamp(320px,32%,506px)] xl:shrink-0 xl:px-6 xl:py-0 2xl:min-h-0"
           >
             {accountsQuery.isLoading ? (
               <p className="text-caption text-muted">Загрузка карточки доступа…</p>
