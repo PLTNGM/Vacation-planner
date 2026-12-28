@@ -1,0 +1,298 @@
+name: OpenCode
+
+on:
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: "Номер issue или PR"
+        required: true
+        type: string
+      prompt:
+        description: "Инструкция для OpenCode"
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: opencode-${{ github.event.issue.number || inputs.issue_number || github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  opencode:
+    name: Run OpenCode
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    if: >-
+      (github.event_name == 'workflow_dispatch') ||
+      (
+        github.event_name == 'issue_comment' &&
+        github.event.comment.user.type != 'Bot' &&
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+        (
+          startsWith(github.event.comment.body, '/oc') ||
+          startsWith(github.event.comment.body, '/opencode')
+        )
+      )
+    steps:
+      - name: Validate trigger and extract instruction
+        id: trigger
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          ISSUE_EVENT_NUMBER: ${{ github.event.issue.number }}
+          DISPATCH_ISSUE_NUMBER: ${{ inputs.issue_number }}
+          DISPATCH_PROMPT: ${{ inputs.prompt }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          event_name = os.environ["EVENT_NAME"]
+          temp_dir = Path(os.environ["RUNNER_TEMP"])
+          out_path = Path(os.environ["GITHUB_OUTPUT"])
+
+          if event_name == "workflow_dispatch":
+              issue_number = os.environ["DISPATCH_ISSUE_NUMBER"].strip()
+              instruction = os.environ["DISPATCH_PROMPT"].strip()
+              should_run = bool(re.fullmatch(r"[0-9]+", issue_number)) and bool(instruction)
+          else:
+              issue_number = os.environ["ISSUE_EVENT_NUMBER"].strip()
+              body = os.environ["COMMENT_BODY"].strip()
+              match = re.match(r"^/(?:oc|opencode)(?:\s+([\s\S]*))?$", body)
+              if match and re.fullmatch(r"[0-9]+", issue_number):
+                  instruction = (match.group(1) or "").strip() or "Объясни этот issue и предложи дальнейшие шаги."
+                  should_run = True
+              else:
+                  instruction = ""
+                  should_run = False
+
+          (temp_dir / "opencode-instruction.txt").write_text(instruction, encoding="utf-8")
+          with out_path.open("a", encoding="utf-8") as fh:
+              fh.write(f"should_run={'true' if should_run else 'false'}\n")
+              fh.write(f"issue_number={issue_number if re.fullmatch(r'[0-9]+', issue_number) else ''}\n")
+          PY
+
+      - name: Checkout repository
+        if: steps.trigger.outputs.should_run == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7 (v7.0.1)
+        with:
+          persist-credentials: false
+
+      - name: Install OpenCode CLI
+        if: steps.trigger.outputs.should_run == 'true'
+        shell: bash
+        env:
+          OPENCODE_VERSION: "2.6.7"
+          OPENCODE_ARCHIVE: "opencode-linux-x64.tar.gz"
+          OPENCODE_SHA256: "528ca8f31e1260ac12e3a1898227637fec5254fd0286f0b56dbe740b8ba87217"
+        run: |
+          set -euo pipefail
+          ARCHIVE_PATH="$RUNNER_TEMP/${OPENCODE_ARCHIVE}"
+          EXTRACT_DIR="$RUNNER_TEMP/opencode-extract"
+          BIN_DIR="$RUNNER_TEMP/opencode-bin"
+          mkdir -p "$EXTRACT_DIR" "$BIN_DIR"
+
+          curl --fail --silent --show-error --location \
+            "https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}/${OPENCODE_ARCHIVE}" \
+            --output "$ARCHIVE_PATH"
+          printf '%s  %s\n' "$OPENCODE_SHA256" "$ARCHIVE_PATH" | sha256sum --check -
+          tar -xzf "$ARCHIVE_PATH" -C "$EXTRACT_DIR"
+
+          BIN_PATH="$(find "$EXTRACT_DIR" -maxdepth 2 -type f -name opencode -print -quit)"
+          if [ -z "$BIN_PATH" ]; then
+            echo "Не найден бинарник opencode в архиве ${OPENCODE_ARCHIVE}" >&2
+            exit 1
+          fi
+          chmod +x "$BIN_PATH"
+          mv "$BIN_PATH" "$BIN_DIR/opencode"
+          echo "$BIN_DIR" >> "$GITHUB_PATH"
+
+      - name: Collect issue context
+        id: context
+        if: steps.trigger.outputs.should_run == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ steps.trigger.outputs.issue_number }}
+        run: |
+          set -euo pipefail
+          ISSUE_JSON="$RUNNER_TEMP/issue.json"
+          COMMENTS_JSON="$RUNNER_TEMP/comments.json"
+          gh api "repos/${REPO}/issues/${ISSUE_NUMBER}" > "$ISSUE_JSON"
+          gh api --paginate --slurp "repos/${REPO}/issues/${ISSUE_NUMBER}/comments?per_page=100" > "$COMMENTS_JSON"
+
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          temp_dir = Path(os.environ["RUNNER_TEMP"])
+          issue = json.loads((temp_dir / "issue.json").read_text(encoding="utf-8"))
+          pages = json.loads((temp_dir / "comments.json").read_text(encoding="utf-8"))
+          comments = [item for page in pages for item in page][-20:]
+
+          is_pr = "pull_request" in issue
+          instruction = (temp_dir / "opencode-instruction.txt").read_text(encoding="utf-8").strip()
+
+          def clip(text: str | None, limit: int) -> str:
+              value = (text or "").strip()
+              if len(value) > limit:
+                  return value[:limit] + "\n\n[...обрезано...]"
+              return value
+
+          comments_block = []
+          for c in comments:
+              author = (c.get("user") or {}).get("login") or "unknown"
+              comments_block.append(f"### @{author}\n{clip(c.get('body'), 4000)}")
+
+          prompt = "\n".join([
+              "Ты облачный агент OpenCode в репозитории Vacation-planner.",
+              "Соблюдай правила из AGENTS.md. Отвечай на русском языке, кратко и по делу.",
+              "Если пользователь просит объяснить issue, сделать триаж, гриллинг, спеку, тикеты или ревью — НЕ изменяй файлы репозитория, только дай текстовый ответ в Markdown.",
+              "Изменяй файлы репозитория только если команда пользователя явно требует реализовать изменения или исправить код.",
+              "Не выводи секреты и переменные окружения.",
+              "",
+              f"Тип задачи: {'Pull Request' if is_pr else 'Issue'} #{issue.get('number')}",
+              f"Заголовок: {clip(issue.get('title'), 500)}",
+              f"Описание:\n{clip(issue.get('body'), 12000)}",
+              "",
+              "Последние комментарии:",
+              "\n\n".join(comments_block) if comments_block else "(комментариев нет)",
+              "",
+              "Команда пользователя:",
+              clip(instruction, 4000),
+          ])
+          (temp_dir / "opencode-prompt.md").write_text(prompt, encoding="utf-8")
+
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as fh:
+              fh.write(f"is_pr={'true' if is_pr else 'false'}\n")
+          PY
+
+      - name: Run OpenCode
+        if: steps.trigger.outputs.should_run == 'true'
+        shell: bash
+        env:
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          OPENCODE_MODEL: opencode/deepseek-v4.1-flash-free
+        run: |
+          set -euo pipefail
+          PROMPT="$(cat "$RUNNER_TEMP/opencode-prompt.md")"
+          opencode run --standalone --archived --auto --model "$OPENCODE_MODEL" "$PROMPT" \
+            > "$RUNNER_TEMP/opencode-response.raw.txt" \
+            2> "$RUNNER_TEMP/opencode-stderr.log" || {
+              echo "OpenCode завершился с ошибкой. Последние строки stderr:" >&2
+              tail -n 60 "$RUNNER_TEMP/opencode-stderr.log" >&2 || true
+              exit 1
+            }
+
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          temp_dir = Path(os.environ["RUNNER_TEMP"])
+          raw = (temp_dir / "opencode-response.raw.txt").read_text(encoding="utf-8", errors="replace")
+          cleaned = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", raw).strip()
+          if not cleaned:
+              cleaned = "OpenCode завершил выполнение без текстового вывода."
+          (temp_dir / "opencode-response.md").write_text(cleaned, encoding="utf-8")
+          PY
+
+      - name: Check repository changes
+        id: changes
+        if: steps.trigger.outputs.should_run == 'true' && steps.context.outputs.is_pr == 'false'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "has_changes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_changes=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create branch and pull request
+        if: steps.changes.outputs.has_changes == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.AGENT_GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ steps.trigger.outputs.issue_number }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          BRANCH="oc/issue-${ISSUE_NUMBER}-${RUN_ID}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "$BRANCH"
+          git add -A
+          git commit -m "feat: изменения OpenCode по задаче #${ISSUE_NUMBER}"
+
+          AUTH_HEADER="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${AUTH_HEADER}" \
+            git push origin "HEAD:refs/heads/${BRANCH}"
+
+          PR_URL="$(gh pr create \
+            --repo "$REPO" \
+            --head "$BRANCH" \
+            --title "OpenCode: изменения по задаче #${ISSUE_NUMBER}" \
+            --body "Автоматически создано OpenCode по задаче #${ISSUE_NUMBER}.")"
+          printf '%s' "$PR_URL" > "$RUNNER_TEMP/opencode-pr-url.txt"
+
+      - name: Post result comment
+        if: steps.trigger.outputs.should_run == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ steps.trigger.outputs.issue_number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          temp_dir = Path(os.environ["RUNNER_TEMP"])
+          body = (temp_dir / "opencode-response.md").read_text(encoding="utf-8")
+          pr_url_file = temp_dir / "opencode-pr-url.txt"
+          run_url = os.environ["RUN_URL"]
+
+          parts = [body]
+          if pr_url_file.exists():
+              pr_url = pr_url_file.read_text(encoding="utf-8").strip()
+              if pr_url:
+                  parts.append(f"\n\n---\nСоздан PR: {pr_url}")
+          parts.append(f"\n\n---\n<sub>Запуск OpenCode: {run_url}</sub>")
+
+          comment = "".join(parts)
+          if len(comment) > 64000:
+              comment = comment[:63000] + "\n\n[...ответ обрезан из-за лимита GitHub...]" + parts[-1]
+          (temp_dir / "opencode-comment.md").write_text(comment, encoding="utf-8")
+          PY
+          gh issue comment "$ISSUE_NUMBER" --repo "$REPO" --body-file "$RUNNER_TEMP/opencode-comment.md"
+
+      - name: Post failure comment
+        if: failure() && steps.trigger.outputs.should_run == 'true' && steps.trigger.outputs.issue_number != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ steps.trigger.outputs.issue_number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh issue comment "$ISSUE_NUMBER" --repo "$REPO" \
+            --body "OpenCode завершился с ошибкой. Подробности: ${RUN_URL}"
