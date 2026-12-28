@@ -115,9 +115,9 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
   return (
     <section
       aria-labelledby="access-card-title"
-      className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-card border border-line bg-surface"
+      className="flex min-w-0 flex-col rounded-card border border-line bg-surface xl:col-start-2 xl:row-span-2 xl:row-start-1 xl:min-h-0 xl:overflow-hidden 2xl:row-span-1 2xl:row-start-2"
     >
-      <div className="scrollbar-subtle flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-2 pt-4">
+      <div className="xl:scrollbar-subtle flex flex-col px-4 pb-2 pt-4 xl:min-h-0 xl:flex-1 xl:overflow-y-auto xl:px-6">
         <h2 id="access-card-title" className="text-[18px] font-bold leading-[22px] text-ink">
           Карточка доступа
         </h2>
@@ -141,7 +141,11 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
         <div aria-hidden className="mt-3 h-px w-full shrink-0 bg-line" />
 
         <p className="mt-3 text-[11.5px] leading-[14px] text-muted">Системная роль</p>
-        <div role="radiogroup" aria-label="Системная роль" className="mt-1.5 flex flex-col gap-1.5">
+        <div
+          role="radiogroup"
+          aria-label="Системная роль"
+          className="mt-1.5 flex flex-col gap-1.5 2xl:mt-2 2xl:gap-2"
+        >
           {ROLE_ORDER.map((option) => {
             const selected = role === option;
             return (
@@ -153,7 +157,7 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
                 disabled={isSaving}
                 onClick={() => changeRole(option)}
                 className={cn(
-                  "flex h-10 w-full items-center gap-3 rounded-control border px-3.5 text-left transition-colors",
+                  "flex min-h-10 w-full items-center gap-3 rounded-control border px-3.5 py-2 text-left transition-colors 2xl:px-4 2xl:py-3",
                   "disabled:pointer-events-none disabled:opacity-60",
                   selected
                     ? "border-accent bg-accent-soft"
@@ -227,7 +231,7 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
         </button>
       </div>
 
-      <div className="shrink-0 px-6 pb-4 pt-2">
+      <div className="shrink-0 px-4 pb-4 pt-2 xl:px-6">
         {formError ? (
           <div
             role="alert"

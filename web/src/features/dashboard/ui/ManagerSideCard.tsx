@@ -32,10 +32,10 @@ export function ManagerSideCard({
   return (
     <section
       aria-label="Кампания и контрольные группы"
-      className="flex min-h-[max-content] w-[296px] shrink-0 flex-col rounded-card border border-line bg-surface px-5 pb-[clamp(10px,1.5vh,16px)] pt-[clamp(13px,1.9vh,20px)]"
+      className="order-2 flex w-full flex-col rounded-card border border-line bg-surface px-4 pb-4 pt-4 min-[1440px]:order-1 min-[1440px]:min-h-[max-content] min-[1440px]:w-[260px] min-[1440px]:shrink-0 min-[1440px]:px-5 min-[1440px]:pb-[clamp(10px,1.5vh,16px)] min-[1440px]:pt-[clamp(13px,1.9vh,20px)] 2xl:w-[296px]"
     >
       <div className="flex items-center justify-between gap-2">
-        <p className="text-[10.5px] leading-[13px] font-bold tracking-[0.08em] text-faint uppercase">
+        <p className="text-[10.5px] font-bold uppercase leading-[13px] tracking-[0.08em] text-faint">
           Кампания
         </p>
         {statusMeta ? (
@@ -47,20 +47,20 @@ export function ManagerSideCard({
 
       {campaign ? (
         <>
-          <p className="mt-1 text-[clamp(26px,2.8vh,30px)] leading-[clamp(30px,3.4vh,36px)] font-bold text-ink">
+          <p className="mt-1 text-[clamp(26px,2.8vh,30px)] font-bold leading-[clamp(30px,3.4vh,36px)] text-ink">
             {campaign.year}
           </p>
           <div className="mt-2 flex flex-col gap-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11.5px] leading-[14px] text-muted">Приём пожеланий</span>
-              <span className="whitespace-nowrap text-[11.5px] leading-[15px] font-semibold text-ink">
+              <span className="whitespace-nowrap text-[11.5px] font-semibold leading-[15px] text-ink">
                 {formatDateShort(campaign.intake_start_date)} –{" "}
                 {formatDateShort(campaign.intake_end_date)}
               </span>
             </div>
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11.5px] leading-[14px] text-muted">Согласование</span>
-              <span className="whitespace-nowrap text-[11.5px] leading-[15px] font-semibold text-ink">
+              <span className="whitespace-nowrap text-[11.5px] font-semibold leading-[15px] text-ink">
                 {formatDateShort(campaign.approval_start_date)} –{" "}
                 {formatDateShort(campaign.approval_end_date)}
               </span>
@@ -85,11 +85,11 @@ export function ManagerSideCard({
       <div className="mt-[clamp(10px,1.6vh,16px)] border-t border-line" />
 
       <div className="mt-[clamp(10px,1.6vh,16px)] flex items-center justify-between gap-2">
-        <p className="text-[9.5px] leading-[11px] font-bold tracking-[0.08em] text-faint uppercase">
+        <p className="text-[9.5px] font-bold uppercase leading-[11px] tracking-[0.08em] text-faint">
           Мои контрольные группы
         </p>
         {!isGroupsLoading && !isGroupsError ? (
-          <span className="text-[11px] leading-[14px] font-semibold text-muted">
+          <span className="text-[11px] font-semibold leading-[14px] text-muted">
             {groups.length}
           </span>
         ) : null}
@@ -120,7 +120,7 @@ export function ManagerSideCard({
                   <Layers size={15} strokeWidth={1.5} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[12px] leading-[15px] font-semibold text-ink">
+                  <span className="block truncate text-[12px] font-semibold leading-[15px] text-ink">
                     {group.name}
                   </span>
                   <span className="mt-0.5 block text-[10.5px] leading-[13px] text-muted">

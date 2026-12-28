@@ -62,7 +62,7 @@ export function CampaignsSideCard({
   return (
     <section
       aria-label="Кампании"
-      className="flex min-h-[max-content] w-[296px] shrink-0 flex-col rounded-card border border-line bg-surface px-5 pb-[clamp(10px,1.5vh,16px)] pt-[clamp(13px,1.9vh,20px)]"
+      className="order-2 flex w-full flex-col rounded-card border border-line bg-surface px-4 pb-4 pt-4 min-[1440px]:order-1 min-[1440px]:min-h-[max-content] min-[1440px]:w-[260px] min-[1440px]:shrink-0 min-[1440px]:px-5 min-[1440px]:pb-[clamp(10px,1.5vh,16px)] min-[1440px]:pt-[clamp(13px,1.9vh,20px)] 2xl:w-[296px]"
     >
       <div className="flex items-center justify-between gap-2">
         <p className="text-[10.5px] font-bold uppercase leading-[13px] tracking-[0.08em] text-faint">
@@ -94,7 +94,7 @@ export function CampaignsSideCard({
                 aria-pressed={isSelected}
                 onClick={() => onSelect(campaign.year)}
                 className={cn(
-                  "flex h-[clamp(48px,calc(7.22vh_-_14px),64px)] w-full items-center justify-between rounded-control border px-4 text-left transition-colors",
+                  "flex min-h-[52px] w-full items-center justify-between rounded-control border px-4 py-2 text-left transition-colors min-[1440px]:h-[clamp(48px,calc(7.22vh_-_14px),64px)] min-[1440px]:min-h-0 min-[1440px]:py-0",
                   isSelected ? "border-ink bg-ink" : "border-line bg-surface hover:bg-surface-soft",
                 )}
               >

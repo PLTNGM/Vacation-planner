@@ -196,9 +196,7 @@ export function CalendarPage() {
 
   let subline: string;
   if (isMonthView && month !== null) {
-    subline = `Производственный календарь · месяц · ${formatDays(
-      getMonthDays(year, month),
-    )}`;
+    subline = `Производственный календарь · месяц · ${formatDays(getMonthDays(year, month))}`;
   } else if (isPending) {
     subline = "Загрузка календаря…";
   } else if (isError) {
@@ -225,7 +223,7 @@ export function CalendarPage() {
         <Button
           variant="secondary"
           onClick={handleOpenAddException}
-          className="h-11 w-[220px] shrink-0 px-4 text-[13px] font-semibold whitespace-nowrap"
+          className="h-10 w-full shrink-0 whitespace-nowrap px-4 text-[13px] font-semibold sm:h-11 sm:w-[220px]"
         >
           <Plus aria-hidden size={16} strokeWidth={1.8} />
           Добавить исключение
@@ -234,11 +232,11 @@ export function CalendarPage() {
     }
   } else {
     headerActions = (
-      <div className="flex items-center gap-3">
+      <div className="flex w-full items-center gap-2 sm:w-auto sm:gap-3">
         <Button
           variant="secondary"
           onClick={handleDownloadXml}
-          className="h-11 w-[160px] px-4 text-[13px] font-semibold"
+          className="h-10 min-w-0 flex-1 px-3 text-[13px] font-semibold sm:h-11 sm:w-[160px] sm:flex-none sm:px-4"
         >
           <Download aria-hidden size={16} strokeWidth={1.6} />
           Скачать XML
@@ -246,7 +244,7 @@ export function CalendarPage() {
         {canEdit ? (
           <Button
             onClick={openImportFilePicker}
-            className="h-11 w-[170px] px-4 text-[13px] font-bold"
+            className="h-10 min-w-0 flex-1 px-3 text-[13px] font-bold sm:h-11 sm:w-[170px] sm:flex-none sm:px-4"
           >
             Загрузить XML
           </Button>
@@ -258,13 +256,13 @@ export function CalendarPage() {
   let content: ReactNode;
   if (isPending) {
     content = canEdit ? (
-      <div className="mt-3 grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-5 xl:grid-cols-[minmax(0,1fr)_506px]">
-        <Skeleton className="h-full min-h-0 w-full rounded-card" />
-        <Skeleton className="h-full min-h-0 w-full rounded-card" />
+      <div className="mt-3 grid gap-4 xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(0,1fr)_506px] xl:grid-rows-[minmax(0,1fr)] xl:gap-5">
+        <Skeleton className="h-[360px] w-full rounded-card xl:h-full xl:min-h-0" />
+        <Skeleton className="h-[360px] w-full rounded-card xl:h-full xl:min-h-0" />
       </div>
     ) : (
-      <div className="mt-3 grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-5">
-        <Skeleton className="h-full min-h-0 w-full rounded-card" />
+      <div className="mt-3 grid gap-4 xl:min-h-0 xl:flex-1 xl:grid-rows-[minmax(0,1fr)] xl:gap-5">
+        <Skeleton className="h-[360px] w-full rounded-card xl:h-full xl:min-h-0" />
       </div>
     );
   } else if (isError) {
@@ -273,7 +271,7 @@ export function CalendarPage() {
       : "Проверьте соединение и попробуйте ещё раз";
     content = (
       <section className="mt-3 flex min-h-[360px] w-full flex-col items-center justify-center gap-3 rounded-card border border-line bg-surface px-6 py-12 text-center">
-        <h2 className="text-[18px] leading-[22px] font-bold text-ink">
+        <h2 className="text-[18px] font-bold leading-[22px] text-ink">
           Не удалось загрузить производственный календарь
         </h2>
         <p className="max-w-[420px] text-[12.5px] leading-[17px] text-muted">{message}</p>
@@ -290,7 +288,7 @@ export function CalendarPage() {
   } else if (isMonthView && month !== null) {
     const activeDate = selectedDate ?? getDefaultDateForMonth(year, month);
     content = (
-      <div className="mt-3 grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-5 xl:grid-cols-[minmax(0,1fr)_506px]">
+      <div className="mt-3 grid gap-4 xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(0,1fr)_506px] xl:grid-rows-[minmax(0,1fr)] xl:gap-5">
         <MonthView
           year={year}
           month={month}
@@ -312,7 +310,7 @@ export function CalendarPage() {
     );
   } else {
     content = canEdit ? (
-      <div className="mt-3 grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-5 xl:grid-cols-[minmax(0,1fr)_506px]">
+      <div className="mt-3 grid gap-4 xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(0,1fr)_506px] xl:grid-rows-[minmax(0,1fr)] xl:gap-5">
         <CalendarCard
           year={year}
           days={days}
@@ -321,7 +319,7 @@ export function CalendarPage() {
           onOpenAllDays={() => setAllDaysOpen(true)}
           onAddException={handleOpenAddException}
         />
-        <div ref={importSectionRef} className="h-full min-h-0 w-full">
+        <div ref={importSectionRef} className="w-full xl:h-full xl:min-h-0">
           <ImportCard
             key={year}
             year={year}
@@ -332,7 +330,7 @@ export function CalendarPage() {
         </div>
       </div>
     ) : (
-      <div className="mt-3 grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-5">
+      <div className="mt-3 grid gap-4 xl:min-h-0 xl:flex-1 xl:grid-rows-[minmax(0,1fr)] xl:gap-5">
         <CalendarCard
           year={year}
           days={days}
@@ -346,17 +344,19 @@ export function CalendarPage() {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex flex-col xl:min-h-0 xl:flex-1">
       <div className="shrink-0">
-        <header className="flex items-start justify-between gap-4">
+        <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
           <div className="min-w-0">
-            <h1 className="text-[30px] leading-[36px] font-bold tracking-[-0.01em] text-ink">
+            <h1 className="text-[26px] font-bold leading-[32px] tracking-[-0.01em] text-ink sm:text-[30px] sm:leading-[36px]">
               {title}
             </h1>
             <p className="mt-2 text-[13.5px] leading-[18px] text-muted">{subline}</p>
           </div>
           {headerActions ? (
-            <div className="flex shrink-0 items-center gap-3 pt-2.5">{headerActions}</div>
+            <div className="flex w-full shrink-0 flex-wrap items-center gap-2 sm:w-auto sm:flex-nowrap sm:gap-3 sm:pt-2.5">
+              {headerActions}
+            </div>
           ) : null}
         </header>
       </div>

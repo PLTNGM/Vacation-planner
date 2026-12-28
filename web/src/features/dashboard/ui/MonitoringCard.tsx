@@ -1,9 +1,16 @@
 import { ChevronDown, ChevronLeft, ChevronRight, Download, Filter } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { cn } from "@/shared/lib/cn";
 import { isOneOf, isString, useSessionState } from "@/shared/lib/useSessionState";
-import { Button, EmptyState, SearchInput, Skeleton, StatusChip, type StatusTone } from "@/shared/ui";
+import {
+  Button,
+  EmptyState,
+  SearchInput,
+  Skeleton,
+  StatusChip,
+  type StatusTone,
+} from "@/shared/ui";
 
 import type {
   MonitoringEmployeeRow,
@@ -12,9 +19,20 @@ import type {
   MonitoringSummary,
 } from "../model/monitoring";
 
-const GRID =
-  "grid grid-cols-[minmax(0,1.25fr)_minmax(0,0.8fr)_minmax(0,1fr)_245px_150px] items-center gap-x-3";
-const PAGE_SIZE = 10;
+const GRID_COLUMNS =
+  "min-[1440px]:grid-cols-[minmax(0,1.25fr)_minmax(0,0.9fr)_minmax(0,1fr)_minmax(175px,180px)_minmax(120px,140px)] 2xl:grid-cols-[minmax(0,1.25fr)_minmax(0,0.8fr)_minmax(0,1fr)_245px_150px]";
+const DESKTOP_ROW =
+  "min-[1440px]:grid min-[1440px]:min-h-0 min-[1440px]:flex-1 min-[1440px]:items-center min-[1440px]:gap-x-2 min-[1440px]:gap-y-0 2xl:gap-x-3";
+const DESKTOP_PAGE_SIZE = 10;
+const COMPACT_PAGE_SIZE = 7;
+const COMPACT_PAGE_QUERY = "(max-width: 1479px)";
+
+function readPageSize(): number {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return DESKTOP_PAGE_SIZE;
+  }
+  return window.matchMedia(COMPACT_PAGE_QUERY).matches ? COMPACT_PAGE_SIZE : DESKTOP_PAGE_SIZE;
+}
 
 type MonitoringCardProps = {
   selectedYear: number;
@@ -62,6 +80,21 @@ export function MonitoringCard({
     isOneOf("all", "pending", "approved", "rejected", "empty"),
   );
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(readPageSize);
+
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+
+    const mediaQuery = window.matchMedia(COMPACT_PAGE_QUERY);
+    const updatePageSize = () => {
+      setPageSize(mediaQuery.matches ? COMPACT_PAGE_SIZE : DESKTOP_PAGE_SIZE);
+      setPage(1);
+    };
+
+    updatePageSize();
+    mediaQuery.addEventListener?.("change", updatePageSize);
+    return () => mediaQuery.removeEventListener?.("change", updatePageSize);
+  }, []);
 
   const effectiveDepartment =
     department !== "all" && !departments.includes(department) ? "all" : department;
@@ -103,7 +136,10 @@ export function MonitoringCard({
     const normalized = query.trim().toLowerCase();
     return rows.filter((row) => {
       if (statusChip !== "all" && row.status !== statusChip) return false;
-      if (effectiveDepartment !== "all" && (row.employee.department?.trim() ?? "") !== effectiveDepartment) {
+      if (
+        effectiveDepartment !== "all" &&
+        (row.employee.department?.trim() ?? "") !== effectiveDepartment
+      ) {
         return false;
       }
       if (!normalized) return true;
@@ -116,28 +152,27 @@ export function MonitoringCard({
     });
   }, [rows, query, effectiveDepartment, statusChip]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredRows.length / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
   const currentPage = Math.min(page, totalPages);
   const pageRows = useMemo(() => {
-    const start = (currentPage - 1) * PAGE_SIZE;
-    return filteredRows.slice(start, start + PAGE_SIZE);
-  }, [filteredRows, currentPage]);
+    const start = (currentPage - 1) * pageSize;
+    return filteredRows.slice(start, start + pageSize);
+  }, [filteredRows, currentPage, pageSize]);
 
   return (
-    <section className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-card border border-line bg-surface px-6 pt-[clamp(14px,1.9vh,20px)] pb-[clamp(56px,7vh,64px)]">
-      <header className="flex shrink-0 flex-wrap items-start justify-between gap-4">
+    <section className="relative order-1 flex min-w-0 flex-col overflow-hidden rounded-card border border-line bg-surface px-4 pb-4 pt-4 min-[1440px]:order-2 min-[1440px]:min-h-0 min-[1440px]:flex-1 min-[1440px]:px-6 min-[1440px]:pb-[clamp(56px,7vh,64px)] min-[1440px]:pt-[clamp(14px,1.9vh,20px)]">
+      <header className="flex shrink-0 flex-col gap-3 min-[1440px]:flex-row min-[1440px]:flex-wrap min-[1440px]:items-start min-[1440px]:justify-between min-[1440px]:gap-4">
         <div className="min-w-0">
-          <h2 className="text-[18px] leading-[22px] font-bold text-ink">
-            Мониторинг планирования
-          </h2>
+          <h2 className="text-[18px] font-bold leading-[22px] text-ink">Мониторинг планирования</h2>
           <p className="mt-1 text-[11.5px] leading-[14px] text-muted">
             Активные сотрудники и заявки на отпуск за {selectedYear} год
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full shrink-0 flex-wrap items-center gap-2 min-[1440px]:w-auto min-[1440px]:justify-end 2xl:justify-start">
           <SearchInput
-            className="h-9 w-[216px] text-[11.5px]"
+            containerClassName="w-full sm:w-auto"
+            className="h-9 w-full text-[11.5px] sm:w-[216px]"
             placeholder="Поиск сотрудника"
             value={query}
             onChange={(event) => {
@@ -146,12 +181,12 @@ export function MonitoringCard({
             }}
           />
 
-          <div className="relative">
+          <div className="relative min-w-0 flex-1 sm:flex-none">
             <Filter
               aria-hidden
               size={14}
               strokeWidth={1.5}
-              className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted"
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted"
             />
             <select
               aria-label="Подразделение"
@@ -160,7 +195,7 @@ export function MonitoringCard({
                 setDepartment(event.target.value);
                 setPage(1);
               }}
-              className="h-9 w-[196px] appearance-none rounded-control border border-line bg-surface pr-8 pl-8 text-[11.5px] font-medium text-ink-soft focus:border-accent focus:outline-none"
+              className="h-9 w-full appearance-none rounded-control border border-line bg-surface pl-8 pr-8 text-[11.5px] font-medium text-ink-soft focus:border-accent focus:outline-none sm:w-[196px]"
             >
               <option value="all">Все подразделения</option>
               {departments.map((item) => (
@@ -173,14 +208,14 @@ export function MonitoringCard({
               aria-hidden
               size={14}
               strokeWidth={1.8}
-              className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-muted"
+              className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-muted"
             />
           </div>
 
           <button
             type="button"
             onClick={onExport}
-            className="flex h-9 items-center gap-1.5 rounded-control border border-line bg-surface px-3 text-[11.5px] leading-[14px] font-semibold text-ink transition-colors hover:bg-surface-soft"
+            className="flex h-9 shrink-0 items-center gap-1.5 rounded-control border border-line bg-surface px-3 text-[11.5px] font-semibold leading-[14px] text-ink transition-colors hover:bg-surface-soft"
           >
             <Download aria-hidden size={14} strokeWidth={1.8} />
             Excel
@@ -236,7 +271,10 @@ export function MonitoringCard({
       </div>
 
       <div
-        className={`${GRID} mt-[clamp(8px,1.1vh,12px)] shrink-0 border-b border-line-soft pt-1.5 pb-2 text-table-head font-bold whitespace-nowrap text-faint uppercase`}
+        className={cn(
+          "mt-[clamp(8px,1.1vh,12px)] hidden shrink-0 whitespace-nowrap border-b border-line-soft pb-2 pt-1.5 text-table-head font-bold uppercase text-faint min-[1440px]:grid min-[1440px]:items-center min-[1440px]:gap-x-2 2xl:gap-x-3",
+          GRID_COLUMNS,
+        )}
       >
         <span>Сотрудник</span>
         <span>Подразделение</span>
@@ -245,22 +283,34 @@ export function MonitoringCard({
         <span>Статус</span>
       </div>
 
-      <div className="mt-0.5 min-h-0 flex-1 overflow-hidden">
+      <div className="mt-0.5 overflow-hidden min-[1440px]:min-h-0 min-[1440px]:flex-1">
         {isLoading ? (
           <div
             aria-label="Загрузка мониторинга сотрудников"
-            className="flex h-full flex-col"
+            className="flex flex-col min-[1440px]:h-full"
           >
-            {Array.from({ length: 10 }).map((_, index) => (
+            {Array.from({ length: 6 }).map((_, index) => (
               <div
                 key={index}
-                className={`${GRID} max-h-[clamp(46px,5.55vh,60px)] min-h-0 flex-1 border-b border-line-soft`}
+                className={cn(
+                  "flex flex-col gap-2.5 border-b border-line-soft py-3.5 min-[1440px]:max-h-[clamp(46px,5.55vh,60px)] min-[1440px]:gap-y-0 min-[1440px]:py-0",
+                  DESKTOP_ROW,
+                  GRID_COLUMNS,
+                )}
               >
-                <Skeleton className="h-4 w-44" />
-                <Skeleton className="h-4 w-24" />
-                <Skeleton className="h-4 w-28" />
-                <Skeleton className="h-2 w-36" />
-                <Skeleton className="h-6 w-24" />
+                <div className="flex min-w-0 items-center gap-3 min-[1440px]:col-start-1">
+                  <Skeleton className="h-8 w-8 rounded-pill" />
+                  <div className="min-w-0 flex-1">
+                    <Skeleton className="h-4 w-36 max-w-full" />
+                    <Skeleton className="mt-1.5 h-3 w-44 max-w-full" />
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 min-[1440px]:contents">
+                  <Skeleton className="hidden h-4 w-24 min-[1440px]:col-start-2 min-[1440px]:block" />
+                  <Skeleton className="hidden h-4 w-28 min-[1440px]:col-start-3 min-[1440px]:block" />
+                  <Skeleton className="h-2 w-28 max-w-full min-[1440px]:col-start-4 min-[1440px]:w-36" />
+                  <Skeleton className="h-6 w-24 min-[1440px]:col-start-5" />
+                </div>
               </div>
             ))}
           </div>
@@ -275,81 +325,94 @@ export function MonitoringCard({
             }
           />
         ) : (
-          <ul className="flex h-full flex-col">
+          <ul className="flex flex-col min-[1440px]:h-full">
             {pageRows.map((row) => {
-                const { employee } = row;
-                const normDays = employee.annual_vacation_days;
-                const ratio =
-                  normDays > 0
-                    ? Math.min(100, Math.round((row.plannedDays / normDays) * 100))
-                    : row.plannedDays > 0
-                      ? 100
-                      : 0;
-                const chipMeta = STATUS_CHIP_META[row.status];
+              const { employee } = row;
+              const normDays = employee.annual_vacation_days;
+              const ratio =
+                normDays > 0
+                  ? Math.min(100, Math.round((row.plannedDays / normDays) * 100))
+                  : row.plannedDays > 0
+                    ? 100
+                    : 0;
+              const chipMeta = STATUS_CHIP_META[row.status];
 
-                return (
-                  <li
-                    key={employee.id}
-                    className={`${GRID} max-h-[clamp(46px,5.55vh,60px)] min-h-0 flex-1 border-b border-line-soft`}
-                  >
-                    <span className="flex min-w-0 items-center gap-3">
-                      <span
-                        className={cn(
-                          "flex h-8 w-8 shrink-0 items-center justify-center rounded-pill text-[10.5px] leading-[13px] font-semibold",
-                          row.avatarClass,
-                        )}
-                      >
-                        {row.initials}
+              return (
+                <li
+                  key={employee.id}
+                  className={cn(
+                    "flex flex-col gap-2.5 border-b border-line-soft py-3.5 min-[1440px]:max-h-[clamp(46px,5.55vh,60px)] min-[1440px]:py-0",
+                    DESKTOP_ROW,
+                    GRID_COLUMNS,
+                  )}
+                >
+                  <span className="flex min-w-0 items-center gap-3 min-[1440px]:col-start-1">
+                    <span
+                      className={cn(
+                        "flex h-8 w-8 shrink-0 items-center justify-center rounded-pill text-[10.5px] font-semibold leading-[13px]",
+                        row.avatarClass,
+                      )}
+                    >
+                      {row.initials}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block truncate text-[12.5px] font-semibold leading-[15px] text-ink">
+                        {employee.full_name}
                       </span>
-                      <span className="min-w-0">
-                        <span className="block truncate text-[12.5px] leading-[15px] font-semibold text-ink">
-                          {employee.full_name}
-                        </span>
-                        <span className="block truncate text-[11px] leading-[14px] text-muted">
-                          {employee.email}
-                        </span>
+                      <span className="block truncate text-[11px] leading-[14px] text-muted">
+                        {employee.email}
                       </span>
                     </span>
+                  </span>
 
-                    <span className="truncate text-[12px] leading-[15px] text-muted">
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] leading-[15px] min-[1440px]:contents">
+                    <span className="min-w-0 text-muted min-[1440px]:col-start-2 min-[1440px]:truncate">
                       {employee.department ?? "—"}
                     </span>
-
-                    <span className="truncate text-[12px] leading-[15px] text-ink-soft">
+                    <span aria-hidden className="text-faint min-[1440px]:hidden">
+                      ·
+                    </span>
+                    <span className="min-w-0 text-ink-soft min-[1440px]:col-start-3 min-[1440px]:truncate">
                       {employee.position ?? "—"}
                     </span>
+                  </div>
 
-                    <span className="flex items-center gap-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 min-[1440px]:contents">
+                    <span className="flex items-center gap-2.5 min-[1440px]:col-start-4">
                       <span className="h-1.5 w-[110px] shrink-0 overflow-hidden rounded-dot bg-line-muted">
                         <span
-                          className={cn("block h-full rounded-dot", PROGRESS_TONE_CLASS[row.status])}
+                          className={cn(
+                            "block h-full rounded-dot",
+                            PROGRESS_TONE_CLASS[row.status],
+                          )}
                           style={{ width: `${ratio}%` }}
                         />
                       </span>
-                      <span className="text-[11.5px] leading-[14px] font-medium text-muted">
+                      <span className="text-[11.5px] font-medium leading-[14px] text-muted">
                         {row.plannedDays}/{normDays} дн.
                       </span>
                     </span>
 
-                    <span>
+                    <span className="min-[1440px]:col-start-5">
                       <StatusChip tone={chipMeta.tone} className="min-w-[116px]">
                         {chipMeta.label}
                       </StatusChip>
                     </span>
-                  </li>
-                );
-              })}
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         )}
 
         {!isLoading && !isError && pageRows.length === 0 ? (
-          <p className="px-6 py-10 text-center text-caption text-muted">
+          <p className="px-4 py-10 text-center text-caption text-muted min-[1440px]:px-6">
             Сотрудники не найдены
           </p>
         ) : null}
       </div>
 
-      <div className="absolute right-6 bottom-4 flex items-center gap-3">
+      <div className="mt-3 flex shrink-0 items-center justify-end gap-3 min-[1440px]:absolute min-[1440px]:bottom-4 min-[1440px]:right-6 min-[1440px]:mt-0">
         <button
           type="button"
           aria-label="Предыдущая страница"
@@ -359,7 +422,7 @@ export function MonitoringCard({
         >
           <ChevronLeft aria-hidden size={16} strokeWidth={1.8} />
         </button>
-        <span className="text-[11.5px] leading-[15px] font-semibold text-ink-soft">
+        <span className="text-[11.5px] font-semibold leading-[15px] text-ink-soft">
           {currentPage} / {totalPages}
         </span>
         <button

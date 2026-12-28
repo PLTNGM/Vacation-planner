@@ -58,9 +58,9 @@ export function EmployeeForm({
       id="employee-form"
       noValidate
       onSubmit={onSubmit}
-      className="flex min-h-0 min-w-0 flex-col overflow-hidden rounded-card border border-line bg-surface"
+      className="flex min-w-0 flex-col rounded-card border border-line bg-surface xl:min-h-0 xl:overflow-hidden"
     >
-      <div className="scrollbar-subtle flex min-h-0 flex-1 flex-col justify-between overflow-y-auto px-5 pb-4 pt-4">
+      <div className="flex flex-col justify-between px-5 pb-4 pt-4 xl:scrollbar-subtle xl:min-h-0 xl:flex-1 xl:overflow-y-auto">
         <section className="shrink-0">
           <h2 className="text-[16px] font-bold leading-5 text-ink">Основные данные</h2>
 

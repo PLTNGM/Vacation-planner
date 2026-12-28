@@ -478,7 +478,7 @@ export function EmployeeCreatePage() {
           )}
         />
 
-        <div className="flex min-h-0 flex-col gap-2.5">
+        <div className="flex flex-col gap-2.5 xl:min-h-0">
           <EmployeeBalanceCard year={selectedYear} balance={employee.balance} />
 
           <EmployeeAccountCard

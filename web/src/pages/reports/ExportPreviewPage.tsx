@@ -41,8 +41,13 @@ export function ExportPreviewPage() {
   const isOneCTemplate = filters.template === "1c-zup-3.1";
   const { groups, dataset, groupMemberships, isLoading, isError, errorMessage, retry } =
     useReportData(filters, { includeGroupMemberships: isOneCTemplate });
-  const { isExporting, error, clearError, retry: retryExport, exportForFilters } =
-    useReportExport();
+  const {
+    isExporting,
+    error,
+    clearError,
+    retry: retryExport,
+    exportForFilters,
+  } = useReportExport();
   const oneCRows = useMemo(
     () => (isOneCTemplate ? buildReport1cRows(dataset.rows, groupMemberships) : []),
     [dataset.rows, groupMemberships, isOneCTemplate],
@@ -78,22 +83,24 @@ export function ExportPreviewPage() {
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex shrink-0 flex-wrap items-start justify-between gap-4">
+    <div className="flex flex-col xl:min-h-0 xl:flex-1">
+      <header className="flex shrink-0 flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-4">
         <div className="min-w-0">
-          <h1 className="text-h1 font-bold text-ink">Предпросмотр выгрузки</h1>
+          <h1 className="text-[26px] font-bold leading-[32px] text-ink sm:text-h1">
+            Предпросмотр выгрузки
+          </h1>
           <p className="mt-2 text-body text-muted">
-            {filters.year} · {departmentLabel.toLowerCase()} ·{" "}
-            {groupLabel.toLowerCase()} · {statusLabelFor(filters.statusFilter).toLowerCase()} ·{" "}
+            {filters.year} · {departmentLabel.toLowerCase()} · {groupLabel.toLowerCase()} ·{" "}
+            {statusLabelFor(filters.statusFilter).toLowerCase()} ·{" "}
             {templateLabelFor(filters.template).toLowerCase()}
           </p>
         </div>
 
-        <div className="flex shrink-0 items-center gap-3 pt-2.5">
+        <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:gap-3 sm:pt-2.5">
           <Button
             variant="secondary"
             onClick={() => navigate("/admin/reports")}
-            className="h-11 w-[190px] text-[13px] font-semibold"
+            className="h-10 min-w-0 flex-1 px-3 text-[13px] font-semibold sm:h-11 sm:w-[190px] sm:flex-none sm:px-4"
           >
             Назад к параметрам
           </Button>
@@ -102,14 +109,14 @@ export function ExportPreviewPage() {
               void exportForFilters(filters, groups);
             }}
             disabled={isExporting || isLoading || isError}
-            className="h-11 w-[200px] text-[13px] font-bold"
+            className="h-10 min-w-0 flex-1 px-3 text-[13px] font-bold sm:h-11 sm:w-[200px] sm:flex-none sm:px-4"
           >
             {isExporting ? "Формируем…" : "Сформировать Excel"}
           </Button>
         </div>
       </header>
 
-      <div className="mt-6">
+      <div className="mt-4 sm:mt-6">
         <ReportParamsSummaryCard
           filters={filters}
           groups={groups}
@@ -135,7 +142,7 @@ export function ExportPreviewPage() {
       {pendingWarning ? (
         <div
           role="status"
-          className="mt-3 flex min-h-24 w-full shrink-0 items-center justify-between gap-6 rounded-[12px] border border-accent-border bg-accent-soft px-6 py-4"
+          className="mt-3 flex min-h-24 w-full shrink-0 flex-col items-start justify-between gap-4 rounded-[12px] border border-accent-border bg-accent-soft px-4 py-4 sm:flex-row sm:items-center sm:gap-6 sm:px-6"
         >
           <div className="flex min-w-0 items-start gap-2.5">
             <AlertTriangle
@@ -145,7 +152,7 @@ export function ExportPreviewPage() {
               className="mt-0.5 shrink-0 text-accent-deep"
             />
             <div className="min-w-0">
-              <p className="text-[12.5px] leading-[15px] font-bold text-ink">
+              <p className="text-[12.5px] font-bold leading-[15px] text-ink">
                 {formatNumber(dataset.pendingCount)} {pendingWord}
               </p>
               <p className="mt-1.5 text-[11.5px] leading-[17px] text-ink-soft">
@@ -160,7 +167,7 @@ export function ExportPreviewPage() {
           <div
             role="radiogroup"
             aria-label="Действие с несогласованными заявками"
-            className="flex shrink-0 flex-col gap-2.5 pr-2"
+            className="flex shrink-0 flex-col gap-2.5 sm:pr-2"
           >
             <label className="flex cursor-pointer items-center gap-2.5">
               <input
@@ -176,7 +183,7 @@ export function ExportPreviewPage() {
               >
                 <span className="h-1.5 w-1.5 rounded-full bg-ink" />
               </span>
-              <span className="text-[11.5px] leading-[14px] font-semibold text-ink">
+              <span className="text-[11.5px] font-semibold leading-[14px] text-ink">
                 Только согласованные
               </span>
             </label>
@@ -192,7 +199,7 @@ export function ExportPreviewPage() {
                 aria-hidden
                 className="flex h-4 w-4 items-center justify-center rounded-full border border-faint bg-surface"
               />
-              <span className="text-[11.5px] leading-[14px] font-medium text-ink-soft">
+              <span className="text-[11.5px] font-medium leading-[14px] text-ink-soft">
                 Отменить и вернуться к согласованию
               </span>
             </label>
@@ -203,7 +210,7 @@ export function ExportPreviewPage() {
       {error ? (
         <div
           role="alert"
-          className="mt-3 flex min-h-11 shrink-0 items-center justify-between gap-3 rounded-[10px] border border-danger-border bg-danger-soft px-3.5 py-2.5 text-[11.5px] leading-[15px] text-danger"
+          className="mt-3 flex min-h-11 shrink-0 flex-wrap items-center justify-between gap-3 rounded-[10px] border border-danger-border bg-danger-soft px-3.5 py-2.5 text-[11.5px] leading-[15px] text-danger"
         >
           <span>Не удалось сформировать Excel: {error}</span>
           <button

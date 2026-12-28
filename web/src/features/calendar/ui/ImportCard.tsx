@@ -1,11 +1,5 @@
 import { Check, Info, Upload } from "lucide-react";
-import {
-  useRef,
-  useState,
-  type DragEvent,
-  type KeyboardEvent,
-  type RefObject,
-} from "react";
+import { useRef, useState, type DragEvent, type KeyboardEvent, type RefObject } from "react";
 
 import { useToast } from "@/app/providers/useToast";
 import { useImportCalendarMutation } from "@/entities/calendar";
@@ -70,9 +64,7 @@ export function ImportCard({
     setErrorDetails([]);
     if (!nextFile) return;
 
-    const isXml =
-      nextFile.name.toLowerCase().endsWith(".xml") ||
-      nextFile.type.includes("xml");
+    const isXml = nextFile.name.toLowerCase().endsWith(".xml") || nextFile.type.includes("xml");
     if (!isXml) {
       setFile(null);
       setFileError("Выберите файл в формате XML");
@@ -120,10 +112,7 @@ export function ImportCard({
         )
         .filter(Boolean);
       return {
-        message:
-          caught.issues[0]?.msg ??
-          caught.message ??
-          "Некорректный XML или структура файла",
+        message: caught.issues[0]?.msg ?? caught.message ?? "Некорректный XML или структура файла",
         details,
       };
     }
@@ -245,9 +234,9 @@ export function ImportCard({
     <>
       <section
         aria-label="Загрузка XML"
-        className="scrollbar-subtle block h-full max-h-full min-h-0 w-full max-w-[506px] overflow-y-auto overscroll-contain rounded-card border border-line bg-surface px-6 pt-5"
+        className="xl:scrollbar-subtle block w-full rounded-card border border-line bg-surface px-4 pt-4 xl:h-full xl:max-h-full xl:min-h-0 xl:max-w-[506px] xl:overflow-y-auto xl:overscroll-contain xl:px-6 xl:pt-5"
       >
-        <h2 className="text-[18px] leading-[22px] font-bold text-ink">Загрузка XML</h2>
+        <h2 className="text-[18px] font-bold leading-[22px] text-ink">Загрузка XML</h2>
         <p className="mt-1 text-[11.5px] leading-[14px] text-muted">
           Официальный производственный календарь РФ
         </p>
@@ -291,27 +280,25 @@ export function ImportCard({
           }`}
         >
           <Upload aria-hidden size={28} strokeWidth={1.5} className="text-muted" />
-          <p className="mt-3 max-w-full truncate text-[13px] leading-[16px] font-semibold text-ink">
+          <p className="mt-3 max-w-full truncate text-[13px] font-semibold leading-[16px] text-ink">
             {file ? file.name : "Перетащите XML-файл"}
           </p>
           <p className="mt-[6px] text-[11px] leading-[14px] text-muted">
-            {file
-              ? `${formatFileSize(file.size)} · нажмите, чтобы заменить`
-              : "или выберите файл"}
+            {file ? `${formatFileSize(file.size)} · нажмите, чтобы заменить` : "или выберите файл"}
           </p>
           <p className="mt-3.5 text-[10px] leading-[13px] text-faint">.xml · до 1 МБ</p>
           {fileError ? (
             <p
               role="alert"
-              className="absolute top-full right-0 left-0 mt-1 text-left text-[11px] leading-[14px] text-danger"
+              className="absolute left-0 right-0 top-full mt-1 text-left text-[11px] leading-[14px] text-danger"
             >
               {fileError}
             </p>
           ) : null}
         </div>
 
-        <div className="mt-5 flex flex-wrap items-start gap-x-3.5 gap-y-2">
-          <div className="w-[210px] max-w-full shrink-0">
+        <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-start sm:gap-x-3.5 sm:gap-y-2">
+          <div className="w-full max-w-full sm:w-[210px] sm:shrink-0">
             <Input
               id="calendar-import-expected-year"
               label="Ожидаемый год"
@@ -331,10 +318,8 @@ export function ImportCard({
 
           {expectedYear.trim() !== "" ? (
             <span
-              className={`mt-[30px] inline-flex h-6 w-[92px] items-center justify-center rounded-[12px] text-[10px] leading-[13px] font-semibold ${
-                yearMatches
-                  ? "bg-accent-soft text-ink"
-                  : "bg-surface-muted text-muted"
+              className={`inline-flex h-6 w-[92px] items-center justify-center rounded-[12px] text-[10px] font-semibold leading-[13px] sm:mt-[30px] ${
+                yearMatches ? "bg-accent-soft text-ink" : "bg-surface-muted text-muted"
               }`}
             >
               {yearMatches ? "Совпадает" : "Другой год"}
@@ -364,7 +349,7 @@ export function ImportCard({
             </span>
           </span>
           <span className="-mt-0.5 min-w-0">
-            <span className="block text-[12.5px] leading-[15px] font-medium text-ink">
+            <span className="block text-[12.5px] font-medium leading-[15px] text-ink">
               Перезаписать ручные правки
             </span>
             <span className="mt-[5px] block text-[10.5px] leading-[13px] text-muted">
@@ -375,12 +360,8 @@ export function ImportCard({
 
         <div className="mt-6 border-t border-line" />
 
-        <h3 className="mt-4 text-[14px] leading-[17px] font-bold text-ink">
-          Последний импорт
-        </h3>
-        <p className="mt-[5px] text-[10px] leading-[12px] text-faint">
-          {lastImportMeta}
-        </p>
+        <h3 className="mt-4 text-[14px] font-bold leading-[17px] text-ink">Последний импорт</h3>
+        <p className="mt-[5px] text-[10px] leading-[12px] text-faint">{lastImportMeta}</p>
 
         <div className="mt-4 flex flex-col">
           {rows.map((row) => (
@@ -390,7 +371,7 @@ export function ImportCard({
             >
               <span className="text-ink-soft">{row.label}</span>
               <span
-                className={`w-[160px] shrink-0 text-right font-semibold ${
+                className={`w-[120px] shrink-0 text-right font-semibold sm:w-[160px] ${
                   typeof row.value === "number" ? "text-ink" : "text-faint"
                 }`}
               >
@@ -401,10 +382,10 @@ export function ImportCard({
         </div>
 
         {manualCount > 0 ? (
-          <div className="relative mt-1 flex min-h-16 items-start gap-2.5 rounded-[10px] border border-accent-border bg-accent-soft py-3 pr-[108px] pl-3.5">
+          <div className="relative mt-1 flex min-h-16 items-start gap-2.5 rounded-[10px] border border-accent-border bg-accent-soft py-3 pl-3.5 pr-[108px]">
             <Info aria-hidden size={16} strokeWidth={1.6} className="mt-0.5 shrink-0 text-ink" />
             <div className="min-w-0">
-              <p className="text-[11.5px] leading-[14px] font-semibold text-ink">
+              <p className="text-[11.5px] font-semibold leading-[14px] text-ink">
                 {manualCount}{" "}
                 {pluralize(manualCount, [
                   "ручная правка в календаре",
@@ -426,14 +407,14 @@ export function ImportCard({
             <button
               type="button"
               onClick={() => setSkippedOpen(true)}
-              className="absolute top-3 right-3.5 text-[11px] leading-[13px] font-semibold text-ink hover:underline"
+              className="absolute right-3.5 top-3 text-[11px] font-semibold leading-[13px] text-ink hover:underline"
             >
               Показать правки
             </button>
           </div>
         ) : null}
 
-        <div className="sticky bottom-0 -mx-6 mt-5 border-t border-line-soft bg-surface px-6 pt-4 pb-5">
+        <div className="-mx-4 mt-5 border-t border-line-soft bg-surface px-4 pb-4 pt-4 xl:sticky xl:bottom-0 xl:-mx-6 xl:px-6 xl:pb-5 xl:pt-4">
           {error ? (
             <div
               role="alert"

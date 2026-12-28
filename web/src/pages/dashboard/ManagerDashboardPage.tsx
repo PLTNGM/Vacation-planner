@@ -50,19 +50,13 @@ export function ManagerDashboardPage() {
     date_to: `${selectedYear}-12-31`,
   });
 
-  const campaigns = useMemo(
-    () => campaignsQuery.data?.items ?? [],
-    [campaignsQuery.data?.items],
-  );
+  const campaigns = useMemo(() => campaignsQuery.data?.items ?? [], [campaignsQuery.data?.items]);
   const selectedCampaign = useMemo(
     () => campaigns.find((item) => item.year === selectedYear) ?? null,
     [campaigns, selectedYear],
   );
   const hasActiveCampaign = selectedCampaign?.status === "active";
-  const employees = useMemo(
-    () => employeesQuery.data?.items ?? [],
-    [employeesQuery.data?.items],
-  );
+  const employees = useMemo(() => employeesQuery.data?.items ?? [], [employeesQuery.data?.items]);
   const groups = useMemo(
     () => controlGroupsQuery.data?.items ?? [],
     [controlGroupsQuery.data?.items],
@@ -76,8 +70,7 @@ export function ManagerDashboardPage() {
   const activeGroupsTotal = controlGroupsQuery.data?.total ?? groups.length;
 
   const monitoring = useMemo(
-    () =>
-      buildMonitoringData(employees, activeEmployeesTotal, activeGroupsTotal, requests),
+    () => buildMonitoringData(employees, activeEmployeesTotal, activeGroupsTotal, requests),
     [employees, activeEmployeesTotal, activeGroupsTotal, requests],
   );
 
@@ -85,7 +78,8 @@ export function ManagerDashboardPage() {
     employeesQuery.isPending || controlGroupsQuery.isPending || vacationRequestsQuery.isPending;
   const isError =
     employeesQuery.isError || controlGroupsQuery.isError || vacationRequestsQuery.isError;
-  const firstError = employeesQuery.error ?? controlGroupsQuery.error ?? vacationRequestsQuery.error;
+  const firstError =
+    employeesQuery.error ?? controlGroupsQuery.error ?? vacationRequestsQuery.error;
   const errorMessage = isApiError(firstError) ? firstError.message : undefined;
 
   const retryAll = () => {
@@ -102,17 +96,23 @@ export function ManagerDashboardPage() {
     !controlGroupsQuery.isPending && !controlGroupsQuery.isError && groups.length === 0;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div className="flex flex-col min-[1440px]:min-h-0 min-[1440px]:flex-1 min-[1440px]:overflow-hidden">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="text-h1 font-bold text-ink">Дашборд руководителя</h1>
+          <h1 className="text-[26px] font-bold leading-[32px] text-ink sm:text-h1">
+            Дашборд руководителя
+          </h1>
           <p className="mt-2 text-body text-muted">
             {getHeaderSubtitle(selectedYear, selectedCampaign, campaignsQuery.isPending)}
           </p>
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2.5">
-          <Button variant="secondary" onClick={() => navigate("/admin/reports")}>
+          <Button
+            variant="secondary"
+            className="w-full sm:w-auto"
+            onClick={() => navigate("/admin/reports")}
+          >
             <Download aria-hidden size={16} strokeWidth={1.5} className="text-ink" />
             Выгрузить в Excel
           </Button>
@@ -121,7 +121,7 @@ export function ManagerDashboardPage() {
 
       <section
         aria-label="Сводные показатели"
-        className="mt-4 grid shrink-0 grid-cols-2 gap-[14px] lg:grid-cols-3 xl:grid-cols-5"
+        className="mt-4 hidden shrink-0 gap-[14px] min-[1440px]:grid min-[1440px]:grid-cols-5"
       >
         <MonitorKpiTile
           label="Сотрудники"
@@ -164,7 +164,7 @@ export function ManagerDashboardPage() {
         />
       </section>
 
-      <div className="mt-4 flex min-h-0 flex-1 gap-4">
+      <div className="mt-4 flex flex-col gap-4 min-[1440px]:min-h-0 min-[1440px]:flex-1 min-[1440px]:flex-row">
         <ManagerSideCard
           selectedYear={selectedYear}
           campaign={selectedCampaign}
@@ -176,7 +176,10 @@ export function ManagerDashboardPage() {
         />
 
         {isLoading && groups.length === 0 ? (
-          <Card className="min-h-0 min-w-0 flex-1" bodyClassName="py-6">
+          <Card
+            className="order-1 min-w-0 min-[1440px]:order-2 min-[1440px]:min-h-0 min-[1440px]:flex-1"
+            bodyClassName="py-6"
+          >
             <div className="flex flex-col gap-3" aria-label="Загрузка дашборда руководителя">
               {Array.from({ length: 6 }).map((_, index) => (
                 <Skeleton key={index} className="h-10 w-full" />
@@ -184,7 +187,7 @@ export function ManagerDashboardPage() {
             </div>
           </Card>
         ) : noGroups ? (
-          <Card className="min-h-0 min-w-0 flex-1">
+          <Card className="order-1 min-w-0 min-[1440px]:order-2 min-[1440px]:min-h-0 min-[1440px]:flex-1">
             <EmptyState
               icon={<AlertCircle size={32} strokeWidth={1.5} />}
               title="Нет назначенных контрольных групп"

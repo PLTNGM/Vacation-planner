@@ -18,7 +18,7 @@ import {
 import { getWorkspaceTitleForRole, roleLabels } from "@/shared/config/permissions";
 import { cn } from "@/shared/lib/cn";
 import { isOneOf, useSessionState } from "@/shared/lib/useSessionState";
-import { Logo } from "@/shared/ui";
+import { Logo, LogoutConfirmModal } from "@/shared/ui";
 
 function initials(name: string): string {
   return name
@@ -59,6 +59,7 @@ export function AppHeader({ menuOpen = false, onToggleMenu, menuButtonRef }: App
     isOneOf("all", "unread"),
   );
   const [yearMenuOpen, setYearMenuOpen] = useState(false);
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
 
   const notificationsParams = { limit: 20 };
   const notificationsEnabled = Boolean(user);
@@ -83,8 +84,7 @@ export function AppHeader({ menuOpen = false, onToggleMenu, menuButtonRef }: App
       }),
     [notificationsData?.items, user?.systemRole],
   );
-  const unreadCount =
-    notificationsData?.unread_count ?? countUnreadNotifications(notifications);
+  const unreadCount = notificationsData?.unread_count ?? countUnreadNotifications(notifications);
   const filteredNotifications = useMemo(
     () => filterUnifiedNotifications(notifications, notificationFilter),
     [notifications, notificationFilter],
@@ -115,7 +115,7 @@ export function AppHeader({ menuOpen = false, onToggleMenu, menuButtonRef }: App
   return (
     <header className="relative bg-ink">
       <div className="mx-auto flex h-16 w-full max-w-[1920px] items-center justify-between gap-3 px-4 sm:gap-6 xl:h-[80px]">
-        <div className="flex min-w-0 items-center gap-2 sm:gap-4">
+        <div className="flex min-w-0 items-center gap-2 lg:gap-4">
           {onToggleMenu ? (
             <button
               ref={menuButtonRef}
@@ -134,15 +134,17 @@ export function AppHeader({ menuOpen = false, onToggleMenu, menuButtonRef }: App
             </button>
           ) : null}
           <Logo />
-          <div className="hidden md:block">
-            <p className="text-brand font-bold text-onDark">Планирование отпусков</p>
-            <p className="mt-0.5 text-cell text-onDark-muted">
+          <div className="hidden min-w-0 md:block">
+            <p className="text-[15px] font-bold leading-[18px] text-onDark lg:text-brand">
+              Планирование отпусков
+            </p>
+            <p className="mt-0.5 text-[11px] leading-[14px] text-onDark-muted lg:text-cell">
               {getWorkspaceTitleForRole(user?.systemRole)}
             </p>
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2 sm:gap-4">
+        <div className="flex shrink-0 items-center gap-2 lg:gap-4">
           <div className="relative">
             <button
               type="button"
@@ -157,12 +159,7 @@ export function AppHeader({ menuOpen = false, onToggleMenu, menuButtonRef }: App
             >
               <CalendarDays aria-hidden size={18} strokeWidth={1.5} className="text-accent" />
               <span className="text-button font-semibold">{selectedYear}</span>
-              <ChevronDown
-                aria-hidden
-                size={16}
-                strokeWidth={1.8}
-                className="text-onDark-muted"
-              />
+              <ChevronDown aria-hidden size={16} strokeWidth={1.8} className="text-onDark-muted" />
             </button>
 
             {yearMenuOpen ? (
@@ -178,7 +175,7 @@ export function AppHeader({ menuOpen = false, onToggleMenu, menuButtonRef }: App
               aria-label="Выбор года"
               aria-hidden={!yearMenuOpen}
               className={cn(
-                "absolute top-full right-0 z-50 mt-2 w-[140px] origin-top-right rounded-card border border-white/10 bg-dark-elevated p-1.5 transition-[opacity,transform] duration-200 ease-out",
+                "absolute right-0 top-full z-50 mt-2 w-[140px] origin-top-right rounded-card border border-white/10 bg-dark-elevated p-1.5 transition-[opacity,transform] duration-200 ease-out",
                 yearMenuOpen
                   ? "pointer-events-auto translate-y-0 scale-100 opacity-100"
                   : "pointer-events-none -translate-y-1 scale-95 opacity-0",
@@ -213,9 +210,7 @@ export function AppHeader({ menuOpen = false, onToggleMenu, menuButtonRef }: App
             <button
               type="button"
               className="relative flex h-10 w-10 items-center justify-center rounded-pill bg-dark-elevated text-onDark transition-colors hover:bg-dark-pill"
-              aria-label={
-                unreadCount > 0 ? `Уведомления, ${unreadCount} новых` : "Уведомления"
-              }
+              aria-label={unreadCount > 0 ? `Уведомления, ${unreadCount} новых` : "Уведомления"}
               aria-expanded={notificationsOpen}
               onClick={() => {
                 setYearMenuOpen(false);
@@ -224,7 +219,7 @@ export function AppHeader({ menuOpen = false, onToggleMenu, menuButtonRef }: App
             >
               <Bell aria-hidden size={20} strokeWidth={1.5} />
               {unreadCount > 0 ? (
-                <span className="absolute -top-1.5 -right-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-pill bg-accent px-1 text-[11px] leading-none font-bold text-ink">
+                <span className="absolute -right-1.5 -top-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-pill bg-accent px-1 text-[11px] font-bold leading-none text-ink">
                   {unreadCount}
                 </span>
               ) : null}
@@ -241,14 +236,14 @@ export function AppHeader({ menuOpen = false, onToggleMenu, menuButtonRef }: App
             <div
               aria-hidden={!notificationsOpen}
               className={cn(
-                "absolute top-full right-0 z-50 mt-2 w-[min(360px,calc(100vw-2rem))] origin-top-right rounded-card border border-white/10 bg-dark-elevated p-2 transition-[opacity,transform] duration-200 ease-out",
+                "absolute right-0 top-full z-50 mt-2 w-[min(360px,calc(100vw-2rem))] origin-top-right rounded-card border border-white/10 bg-dark-elevated p-2 transition-[opacity,transform] duration-200 ease-out",
                 notificationsOpen
                   ? "pointer-events-auto translate-y-0 scale-100 opacity-100"
                   : "pointer-events-none -translate-y-1 scale-95 opacity-0",
               )}
             >
-              <div className="flex items-center justify-between gap-2 px-3 pt-2 pb-1.5">
-                <p className="text-[14px] leading-[18px] font-bold text-onDark">Уведомления</p>
+              <div className="flex items-center justify-between gap-2 px-3 pb-1.5 pt-2">
+                <p className="text-[14px] font-bold leading-[18px] text-onDark">Уведомления</p>
                 {user ? (
                   <button
                     type="button"
@@ -256,7 +251,7 @@ export function AppHeader({ menuOpen = false, onToggleMenu, menuButtonRef }: App
                     onClick={() => {
                       markAllReadMutation.mutate();
                     }}
-                    className="text-[12px] leading-[16px] font-semibold text-accent transition-opacity hover:underline disabled:cursor-default disabled:opacity-45 disabled:no-underline"
+                    className="text-[12px] font-semibold leading-[16px] text-accent transition-opacity hover:underline disabled:cursor-default disabled:no-underline disabled:opacity-45"
                   >
                     Прочитать все
                   </button>
@@ -283,7 +278,7 @@ export function AppHeader({ menuOpen = false, onToggleMenu, menuButtonRef }: App
                       aria-selected={active}
                       onClick={() => setNotificationFilter(option.value)}
                       className={cn(
-                        "inline-flex h-7 items-center rounded-[8px] px-2.5 text-[11px] leading-[14px] font-semibold transition-colors",
+                        "inline-flex h-7 items-center rounded-[8px] px-2.5 text-[11px] font-semibold leading-[14px] transition-colors",
                         active
                           ? "bg-accent text-ink"
                           : "bg-dark-elevated text-onDark-muted hover:text-onDark",
@@ -307,7 +302,7 @@ export function AppHeader({ menuOpen = false, onToggleMenu, menuButtonRef }: App
                         <div className="flex items-baseline justify-between gap-3">
                           <p
                             className={cn(
-                              "flex items-center gap-2 text-[13px] leading-[17px] font-semibold",
+                              "flex items-center gap-2 text-[13px] font-semibold leading-[17px]",
                               notification.isRead ? "text-onDark-muted" : "text-onDark",
                             )}
                           >
@@ -332,7 +327,7 @@ export function AppHeader({ menuOpen = false, onToggleMenu, menuButtonRef }: App
                 </ul>
               ) : null}
 
-              <p className="mt-1 border-t border-white/10 px-3 pt-2 pb-1 text-[11.5px] leading-[15px] text-onDark-muted">
+              <p className="mt-1 border-t border-white/10 px-3 pb-1 pt-2 text-[11.5px] leading-[15px] text-onDark-muted">
                 {notificationsLoading
                   ? "Загрузка уведомлений..."
                   : notificationsError
@@ -346,11 +341,11 @@ export function AppHeader({ menuOpen = false, onToggleMenu, menuButtonRef }: App
                           : `Непрочитанных уведомлений: ${unreadCount}`}
               </p>
 
-              <div className="border-t border-white/10 px-3 pt-2 pb-1">
+              <div className="border-t border-white/10 px-3 pb-1 pt-2">
                 <Link
                   to="/notifications"
                   onClick={() => setNotificationsOpen(false)}
-                  className="text-[12px] leading-[16px] font-semibold text-accent hover:underline"
+                  className="text-[12px] font-semibold leading-[16px] text-accent hover:underline"
                 >
                   Открыть центр уведомлений
                 </Link>
@@ -376,7 +371,11 @@ export function AppHeader({ menuOpen = false, onToggleMenu, menuButtonRef }: App
           {user ? (
             <button
               type="button"
-              onClick={() => void signOut()}
+              onClick={() => {
+                setNotificationsOpen(false);
+                setYearMenuOpen(false);
+                setLogoutConfirmOpen(true);
+              }}
               className={cn(
                 "h-10 w-10 items-center justify-center rounded-pill text-onDark-muted transition-colors hover:bg-dark-elevated hover:text-onDark",
                 onToggleMenu ? "hidden sm:flex" : "flex",
@@ -391,6 +390,15 @@ export function AppHeader({ menuOpen = false, onToggleMenu, menuButtonRef }: App
       </div>
 
       <div className="h-[3px] w-full bg-accent" />
+
+      <LogoutConfirmModal
+        open={logoutConfirmOpen}
+        onCancel={() => setLogoutConfirmOpen(false)}
+        onConfirm={() => {
+          setLogoutConfirmOpen(false);
+          void signOut();
+        }}
+      />
     </header>
   );
 }

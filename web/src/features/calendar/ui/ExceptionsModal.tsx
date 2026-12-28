@@ -13,13 +13,7 @@ type ExceptionsModalProps = {
 };
 
 /** Модальное окно «Все дни года»: полный прокручиваемый список дней-исключений. */
-export function ExceptionsModal({
-  open,
-  year,
-  days,
-  onClose,
-  onSelectDay,
-}: ExceptionsModalProps) {
+export function ExceptionsModal({ open, year, days, onClose, onSelectDay }: ExceptionsModalProps) {
   const sortedDays = sortDaysByDate(days);
   const summary = getYearSummary(year, sortedDays);
 
@@ -37,7 +31,7 @@ export function ExceptionsModal({
       }
     >
       <div className="py-2">
-        <div className="mb-4 grid grid-cols-4 gap-3">
+        <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
           {[
             { value: summary.totalDays, label: "дней в году" },
             { value: summary.workingDays, label: "рабочих" },
@@ -46,11 +40,9 @@ export function ExceptionsModal({
           ].map((stat) => (
             <div
               key={stat.label}
-              className="flex items-baseline gap-2 rounded-[10px] bg-surface-soft px-3 py-2"
+              className="flex flex-col gap-0.5 rounded-[10px] bg-surface-soft px-3 py-2 sm:flex-row sm:items-baseline sm:gap-2"
             >
-              <span className="text-[16px] leading-[20px] font-bold text-ink">
-                {stat.value}
-              </span>
+              <span className="text-[16px] font-bold leading-[20px] text-ink">{stat.value}</span>
               <span className="text-[10.5px] leading-[13px] text-muted">{stat.label}</span>
             </div>
           ))}

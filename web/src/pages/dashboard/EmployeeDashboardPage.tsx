@@ -20,11 +20,20 @@ import {
 import type { EmployeeVacationStatus } from "@/shared/api/types";
 import { formatDateRu } from "@/shared/lib/date";
 import { formatNumber, pluralize } from "@/shared/lib/format";
-import { Button, Card, EmptyState, Skeleton, StatTile, StatusChip, type StatusTone } from "@/shared/ui";
+import {
+  Button,
+  Card,
+  EmptyState,
+  Skeleton,
+  StatTile,
+  StatusChip,
+  type StatusTone,
+} from "@/shared/ui";
 
-function statusOfLatestRequest(
-  requests: EmployeeRequestView[],
-): { label: string; tone: StatusTone } {
+function statusOfLatestRequest(requests: EmployeeRequestView[]): {
+  label: string;
+  tone: StatusTone;
+} {
   const latest = requests[0];
   if (!latest) {
     return { label: "Не подана", tone: "outline" };
@@ -45,10 +54,7 @@ export function EmployeeDashboardPage() {
   const campaignsQuery = useAllCampaignsQuery({}, { enabled: Boolean(user) });
   const employeeId = user?.employeeId ?? undefined;
 
-  const campaigns = useMemo(
-    () => campaignsQuery.data?.items ?? [],
-    [campaignsQuery.data?.items],
-  );
+  const campaigns = useMemo(() => campaignsQuery.data?.items ?? [], [campaignsQuery.data?.items]);
   const activeCampaign = useMemo(
     () =>
       currentCampaignQuery.data?.campaign ??
@@ -57,10 +63,7 @@ export function EmployeeDashboardPage() {
     [campaigns, currentCampaignQuery.data?.campaign],
   );
   const latestCampaign = useMemo(
-    () =>
-      activeCampaign ??
-      [...campaigns].sort((a, b) => b.year - a.year)[0] ??
-      null,
+    () => activeCampaign ?? [...campaigns].sort((a, b) => b.year - a.year)[0] ?? null,
     [activeCampaign, campaigns],
   );
   const displayYear = latestCampaign?.year ?? selectedYear;
@@ -88,9 +91,7 @@ export function EmployeeDashboardPage() {
   const requestStatus = statusOfLatestRequest(requests);
   const hasPendingRequest = requests.some(
     (request) =>
-      request.status === "pending" ||
-      request.status === "draft" ||
-      request.status === "revision",
+      request.status === "pending" || request.status === "draft" || request.status === "revision",
   );
   const balance = balanceQuery.data;
   const isLoading =
@@ -98,14 +99,12 @@ export function EmployeeDashboardPage() {
 
   if (user && employeeId === undefined) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="flex flex-col xl:min-h-0 xl:flex-1 xl:overflow-hidden">
         <header className="shrink-0">
-          <h1 className="text-h1 font-bold text-ink">Мои отпуска</h1>
-          <p className="mt-2 text-body text-muted">
-            Кампания планирования и статус вашей заявки
-          </p>
+          <h1 className="text-[26px] font-bold leading-[32px] text-ink sm:text-h1">Мои отпуска</h1>
+          <p className="mt-2 text-body text-muted">Кампания планирования и статус вашей заявки</p>
         </header>
-        <Card className="mt-4 min-h-0 flex-1">
+        <Card className="mt-4 min-w-0 xl:min-h-0 xl:flex-1">
           <EmptyState
             title="Учётная запись не привязана к сотруднику"
             description="Обратитесь к администратору, чтобы привязать учётную запись к карточке сотрудника."
@@ -123,10 +122,8 @@ export function EmployeeDashboardPage() {
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="text-h1 font-bold text-ink">Мои отпуска</h1>
-          <p className="mt-2 text-body text-muted">
-            Кампания планирования и статус вашей заявки
-          </p>
+          <h1 className="text-[26px] font-bold leading-[32px] text-ink sm:text-h1">Мои отпуска</h1>
+          <p className="mt-2 text-body text-muted">Кампания планирования и статус вашей заявки</p>
         </div>
       </header>
 
@@ -135,6 +132,7 @@ export function EmployeeDashboardPage() {
         className="mt-4 grid shrink-0 grid-cols-1 gap-[14px] md:grid-cols-3"
       >
         <StatTile
+          className="h-auto min-h-[84px] xl:h-[84px]"
           label="Кампания"
           value={displayYear}
           hint={
@@ -144,6 +142,7 @@ export function EmployeeDashboardPage() {
           }
         />
         <StatTile
+          className="h-auto min-h-[84px] xl:h-[84px]"
           label="Статус заявки"
           value={requestStatus.label}
           hint={
@@ -153,8 +152,9 @@ export function EmployeeDashboardPage() {
           }
         />
         <StatTile
+          className="h-auto min-h-[84px] xl:h-[84px]"
           label="Остаток отпуска"
-          value={balance ? `${formatNumber(balance.available_balance)} дн.` : "—"}
+          value={balance ? `${formatNumber(balance.available_balance)} дн.` : "-"}
           hint={
             balance
               ? `Норма ${balance.annual_vacation_days} дн. · зарезервировано ${formatNumber(balance.reserved_days)} дн.`
@@ -165,7 +165,7 @@ export function EmployeeDashboardPage() {
         />
       </section>
 
-      <div className="mt-4 grid min-h-0 flex-1 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div className="mt-4 grid grid-cols-1 gap-4 xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <Card
           title={latestCampaign ? `Кампания ${latestCampaign.year}` : "Кампания планирования"}
           subtitle={
@@ -266,9 +266,7 @@ export function EmployeeDashboardPage() {
                         {request.periods.map(formatEmployeePeriodLabel).join("; ") ||
                           "Периоды не указаны"}
                       </p>
-                      <p className="mt-0.5 text-micro text-muted">
-                        {vacationDays} дн. отпуска
-                      </p>
+                      <p className="mt-0.5 text-micro text-muted">{vacationDays} дн. отпуска</p>
                     </div>
                     <StatusChip tone={meta.tone}>{meta.label}</StatusChip>
                   </li>

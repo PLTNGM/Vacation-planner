@@ -1,4 +1,5 @@
 import { LogOut } from "lucide-react";
+import { useState } from "react";
 import { Link, NavLink } from "react-router-dom";
 
 import { useAuth } from "@/app/providers/useAuth";
@@ -9,7 +10,7 @@ import { hasExactRole, hasRole, roleLabels } from "@/shared/config/permissions";
 import { cn } from "@/shared/lib/cn";
 import { formatDateRu, parseCalendarDate } from "@/shared/lib/date";
 import { daysWord, formatNumber } from "@/shared/lib/format";
-import { buttonClassName, StatusChip } from "@/shared/ui";
+import { buttonClassName, LogoutConfirmModal, StatusChip } from "@/shared/ui";
 
 function getLocalTodayIso(now: Date = new Date()): string {
   const year = now.getFullYear();
@@ -52,7 +53,7 @@ function CampaignCard({
   if (!campaign) {
     return (
       <div className="mt-auto rounded-button border border-line bg-surface-soft p-3.5">
-        <p className="text-[9.5px] font-bold tracking-[0.08em] text-faint uppercase">
+        <p className="text-[9.5px] font-bold uppercase tracking-[0.08em] text-faint">
           Текущая кампания
         </p>
         <p className="mt-1.5 text-cell font-semibold text-ink">Активная кампания не запущена</p>
@@ -80,7 +81,7 @@ function CampaignCard({
     <div className="mt-auto rounded-button border border-line bg-surface-soft p-3.5">
       <div className="flex items-start justify-between gap-2">
         <div>
-          <p className="text-[9.5px] font-bold tracking-[0.08em] text-faint uppercase">
+          <p className="text-[9.5px] font-bold uppercase tracking-[0.08em] text-faint">
             Текущая кампания
           </p>
           <p className="text-kpi font-bold text-ink">{campaign.year}</p>
@@ -124,17 +125,16 @@ export function AdminSidebarContent({
   className,
 }: AdminSidebarContentProps) {
   const { user, signOut } = useAuth();
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const { data } = useCurrentCampaignQuery({ enabled: Boolean(user) });
   const campaign = data?.campaign ?? null;
   const items = adminNavigation.filter((item) =>
-    item.roles
-      ? hasExactRole(user?.systemRole, item.roles)
-      : hasRole(user?.systemRole, item.role),
+    item.roles ? hasExactRole(user?.systemRole, item.roles) : hasRole(user?.systemRole, item.role),
   );
 
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col overflow-y-auto p-3.5 pb-4", className)}>
-      <p className="px-4 pt-2 text-overline font-bold tracking-[0.08em] text-faint uppercase">
+      <p className="px-4 pt-2 text-overline font-bold uppercase tracking-[0.08em] text-faint">
         Разделы
       </p>
 
@@ -191,7 +191,7 @@ export function AdminSidebarContent({
           </div>
           <button
             type="button"
-            onClick={() => void signOut()}
+            onClick={() => setLogoutConfirmOpen(true)}
             className={buttonClassName({
               variant: "secondary",
               fullWidth: true,
@@ -203,6 +203,16 @@ export function AdminSidebarContent({
           </button>
         </div>
       ) : null}
+
+      <LogoutConfirmModal
+        open={logoutConfirmOpen}
+        onCancel={() => setLogoutConfirmOpen(false)}
+        onConfirm={() => {
+          setLogoutConfirmOpen(false);
+          onNavigate?.();
+          void signOut();
+        }}
+      />
     </div>
   );
 }
