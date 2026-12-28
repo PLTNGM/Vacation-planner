@@ -141,7 +141,11 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
         <div aria-hidden className="mt-3 h-px w-full shrink-0 bg-line" />
 
         <p className="mt-3 text-[11.5px] leading-[14px] text-muted">Системная роль</p>
-        <div role="radiogroup" aria-label="Системная роль" className="mt-1.5 flex flex-col gap-1.5">
+        <div
+          role="radiogroup"
+          aria-label="Системная роль"
+          className="mt-1.5 flex flex-col gap-1.5 2xl:mt-2 2xl:gap-2"
+        >
           {ROLE_ORDER.map((option) => {
             const selected = role === option;
             return (
@@ -153,7 +157,7 @@ export function AccessCard({ account, departments, groups, onSaved }: AccessCard
                 disabled={isSaving}
                 onClick={() => changeRole(option)}
                 className={cn(
-                  "flex min-h-10 w-full items-center gap-3 rounded-control border px-3.5 py-2 text-left transition-colors 2xl:h-10 2xl:py-0",
+                  "flex min-h-10 w-full items-center gap-3 rounded-control border px-3.5 py-2 text-left transition-colors 2xl:px-4 2xl:py-3",
                   "disabled:pointer-events-none disabled:opacity-60",
                   selected
                     ? "border-accent bg-accent-soft"
